@@ -1,0 +1,6 @@
+/.lab/
+/.ltr/
+/plan.md
+__pycache__/
+*.py[cod]
+/tmp*/

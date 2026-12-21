@@ -1,0 +1,18 @@
+{
+  "parallel": 2,
+  "memory_mb": 512,
+  "tasks": [
+    {
+      "id": "slow",
+      "argv": ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 5; Write-Output slow"],
+      "memory_mb": 128,
+      "timeout": 30
+    },
+    {
+      "id": "quick",
+      "argv": ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 1; Write-Output quick"],
+      "memory_mb": 128,
+      "timeout": 30
+    }
+  ]
+}

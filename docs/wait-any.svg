@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 192" width="960" height="192" role="img" aria-labelledby="title desc">
+  <title id="title">Local Task Runner · wait_any</title>
+  <desc id="desc">Both jobs start together. The first wait returns when quick finishes at one second. Slow keeps running until five seconds.</desc>
+  <rect width="960" height="192" rx="14" fill="#101c2b"/>
+  <g font-family="Consolas, 'Liberation Mono', monospace" font-size="18" fill="#e1eaf5">
+    <path d="m32 26 9 8-9 8m15 0h12" stroke="#59e3b3" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <text x="76" y="40">ltr submit demo-1 example.json --wait</text>
+    <text x="904" y="40" text-anchor="end" fill="#92c6ff">ltr wait_any demo-1</text>
+    <path d="M34 59H926" stroke="#2e4258"/>
+    <path d="M160 76V146M308 76V146M456 76V146M604 76V146M752 76V146M900 76V146" stroke="#3b506a" stroke-dasharray="3 4"/>
+    <text x="34" y="98">quick</text>
+    <text x="34" y="139">slow</text>
+    <path d="M160 92H308" stroke="#59e3b3" stroke-width="10" stroke-linecap="round"/>
+    <path d="M160 133H900" stroke="#77bbff" stroke-width="10" stroke-linecap="round"/>
+    <circle cx="308" cy="92" r="13" fill="#59e3b3"/>
+    <circle cx="900" cy="133" r="13" fill="#77bbff"/>
+    <path d="m302 92 4 4 8-9m580 46 4 4 8-9" stroke="#101c2b" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <g text-anchor="middle" font-size="16" fill="#b3c5d9">
+      <text x="160" y="173">0 s</text><text x="308" y="173" fill="#59e3b3">1 s</text>
+      <text x="456" y="173">2 s</text><text x="604" y="173">3 s</text>
+      <text x="752" y="173">4 s</text><text x="900" y="173" fill="#92c6ff">5 s</text>
+    </g>
+  </g>
+</svg>
