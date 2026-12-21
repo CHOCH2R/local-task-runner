@@ -8,14 +8,14 @@
 
 适用于 64 位 Windows 10/11、64 位 CPython 3.11+、本地 NTFS 目录。需要可用的 `py -3` 或 `python.exe`。推荐使用常驻的 Python 安装。任务可以单独使用自己的虚拟环境。
 
-1. 下载 [v1.0.0 源码 ZIP](https://github.com/CHOCH2R/local-task-runner/archive/refs/tags/v1.0.0.zip)，解压到本地，双击 **install.cmd**。请在普通用户账户下执行。
+1. 下载 [v1.1.0 源码 ZIP](https://github.com/CHOCH2R/local-task-runner/archive/refs/tags/v1.1.0.zip)，解压到本地，双击 **install.cmd**。请在普通用户账户下执行。
 2. 完全退出并重新打开终端和 Codex。新开 PowerShell，执行 `ltr --version` 和 `ltr --home`。可从任意工作目录调用。
 3. 在任意受信任的项目中新建 Codex 会话，输入 `$local-task-runner`。也可以让 Codex 按任务自动选择 [Skill](.agents/skills/local-task-runner/SKILL.md)。
 
 已安装 Git 和 Python 的用户也可在 PowerShell 运行一行命令。
 
 ```powershell
-git clone --depth 1 --branch v1.0.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.1.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
 默认安装在 `%LOCALAPPDATA%\local-task-runner`。安装器只给当前用户的 PATH 追加专用 bin 目录，在 [Codex 用户 Skill 目录](https://developers.openai.com/codex/skills/) 创建指向安装目录的 NTFS 目录联接。不会修改 AGENTS.md、config.toml、系统 PATH 或其他人的配置。已有同名 Skill、其他 ltr 命令或非本工具管理的目录会阻止安装。
@@ -29,7 +29,7 @@ python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 
 ## 第一次运行
 
-在解压的源码目录执行。运行其他项目时，使用计划文件的绝对路径或相对当前目录的路径。
+在解压的源码目录执行。安装版还会在安装目录的 `app` 下放置 `example.json`。运行其他项目时，使用计划文件的绝对路径或相对当前目录的路径。
 
 ```powershell
 ltr submit demo-1 example.json --wait
@@ -57,7 +57,7 @@ quick 约 1 秒完成，slow 约 5 秒。已同时完成时，第一次等待会
 | `wait_any BATCH [ID ...]` | 在一个批次中等待任意指定任务。省略 ID 时等整个批次中的任意任务。默认合并 200 ms 内到达的结果。 |
 | `collect BATCH ID [ID ...]` | 原子确认已经结束的任务，返回结果。每个 ID 只有首次确认时得到 `new:true`。重复调用也能查看结果。 |
 | `cancel BATCH ID [ID ...]` | 请求取消排队或运行中的任务。返回的是请求状态，继续等待以确认终态。已在校验产物的进程已结束。 |
-| `recover BATCH [ID ...]` | 返回当前状态和历史结果，不消费。根据监督器 PID 和创建时间识别中断。 |
+| `recover BATCH [ID ...]` | 返回当前状态和历史结果，不消费。已结束项按结束时间在前，其余按提交顺序。 |
 
 两种等待方式都接受 `--timeout 秒数` 和 `--merge-ms 毫秒数`。等待超时时返回 `timed_out:true`，后台任务继续。已全部消费时返回 `drained:true`。只要尚未 collect，下一次等待仍会交付同一结果。批次 ID 和任务 ID 用 1 到 64 位小写字母、数字、下划线、短横线，开头用字母或数字。
 
@@ -71,11 +71,13 @@ quick 约 1 秒完成，slow 约 5 秒。已同时完成时，第一次等待会
   "memory_mb": 4096,
   "reserve_mb": 256,
   "log_mb": 16,
+  "log_overflow": "truncate",
   "tasks": [
     {
       "id": "build",
       "argv": ["python", "build.py"],
       "timeout": 3600,
+      "env": {"OMP_NUM_THREADS": "2"},
       "memory_mb": 2048,
       "artifacts": {"out/report.json": null}
     },
@@ -90,12 +92,13 @@ quick 约 1 秒完成，slow 约 5 秒。已同时完成时，第一次等待会
 ```
 
 - `argv` 直接启动可执行文件，参数按数组传递。用绝对路径可固定工具版本。PowerShell 脚本请显式调用 `pwsh.exe -NoProfile -File ...`。标准输入关闭。`cwd` 相对提交目录解析，默认是提交目录。带目录的相对程序路径（如 `./.venv/Scripts/python.exe`）相对任务 cwd 解析，裸程序名只查 PATH 中的绝对目录。仅安装 py 启动器时，可用 `py -3 -c "import sys; print(sys.executable)"` 查到绝对路径。
-- 每批 1 至 256 项，默认并行 2 项，最多 32 项。仅当所有前置任务均为 `succeeded` 时才运行，否则为 `blocked`。设置 `decision_exit` 后，指定非零退出码产生 `needs_input`，等待用户决定如何继续。其他非零退出码为 `failed`。
-- 每批按配置预留内存，默认总量 4096 MiB，单任务默认取 2048 MiB 和批次总量中的较小值。为小预算并行任务显式设置单项上限。每个 Job Object 对整棵进程树限制提交内存。分配失败的退出行为取决于程序。不同批次独立计量。
+- 每批 1 至 256 项，默认并行 2 项，最多 32 项。仅当所有前置任务均为 `succeeded` 时才运行，否则为 `blocked`。设置 `decision_exit` 后，指定非零退出码产生 `needs_input`，依赖它的项会标记 `blocked`。取得决定并检查副作用后，用新批次显式提交允许继续的部分。其他非零退出码为 `failed`。
+- 每批按配置预留内存，默认总量 4096 MiB，单任务默认取 2048 MiB 和批次总量中的较小值。为小预算并行任务显式设置单项上限。每个 Job Object 对整棵进程树限制提交内存。Windows 报告 Job 内存限制事件时，终态附带 `memory_limit_hit:true`。这是观察到的分配拒绝，程序可以捕获并继续，最终状态仍以退出码和产物为准。事件不保证送达，缺少字段不能排除内存不足。不同批次独立计量。
 - `timeout` 默认 86400 秒，只计算任务执行时间。超时、取消、根进程退出时回收子孙进程。请让根进程等待其工作完成。SHA-256 校验在进程树退出之后进行。
-- `artifacts` 的键是工作目录内相对路径，值为 null 时只检查非空普通文件，或填 64 位小写 SHA-256。校验失败为 `invalid_artifact`。避免复用旧产物，存在性检查无法证明文件由本轮创建。
-- `log_mb` 默认每路日志最多 16 MiB，超限记为 `log_limit`。状态盘或对应工作盘可用空间低于 `reserve_mb`（默认 256 MiB）时停止受影响的任务。约每秒检查一次空间，无法硬限制第三方程序的任意文件写入。磁盘写满可能导致无法落盘。
-- 工具继承当前权限和环境，适用于可信且已获准执行的命令。Job Object 负责资源与生命周期，无法隔离恶意程序。请勿提交来自不可信来源的计划或明文凭据。工具把子进程 TEMP、TMP、TMPDIR 指向批次目录。外部程序自己的缓存和输出位置由其配置决定。
+- `artifacts` 的键是工作目录内相对路径，值为 null 时只检查非空普通文件，或填 64 位小写 SHA-256。显式给出空文件的 SHA-256 时允许零字节标记文件。校验失败为 `invalid_artifact`。避免复用旧产物，存在性检查无法证明文件由本轮创建。
+- `log_mb` 默认每路日志最多 16 MiB，默认超限后继续读取管道，保留每路前段及最后 64 KiB，合计不超过限额。终态的 `stdout_log`、`stdout_bytes`、`stdout_truncated` 分别为路径、累计读取字节和截断标记，stderr 同理。截断日志在拼接处可能跨行或切开多字节字符。需要完整原始证据时让工具另写文件，或增大限额。设 `log_overflow` 为 `terminate` 可恢复旧版超限即终止的 `log_limit` 行为。
+- 状态盘或对应工作盘可用空间低于 `reserve_mb`（默认 256 MiB）时停止受影响的任务。约每秒检查一次空间，无法硬限制第三方程序的任意文件写入。磁盘写满可能导致无法落盘。
+- 工具继承当前权限和环境，适用于可信且已获准执行的命令。Job Object 负责资源与生命周期，无法隔离恶意程序。请勿提交来自不可信来源的计划或明文凭据。`env` 可覆盖每个任务的环境变量，键不区分大小写，值为字符串。三个保留键 TEMP、TMP、TMPDIR 指向任务独有的 `t-ID/tmp`。进程树退出后清理该临时目录，无法清理时标注 `temp_retained:true`。需要保存的产物须写到其他位置。外部程序自己的缓存和输出位置由其配置决定。
 
 ## 可靠性与恢复
 
@@ -114,7 +117,9 @@ quick 约 1 秒完成，slow 约 5 秒。已同时完成时，第一次等待会
 
 1. 客户端中断后先 `recover BATCH`。仍在执行就继续 `wait_any`。丢失通知也能从数据库取回。已确认的结果也可用 recover 重读。
 2. 监督器异常退出会触发 Windows 回收进程树。下一次查询将未完成项标为 `interrupted`，包括排队中的任务。先核实外部副作用和产物，确认重试安全后再用新批次提交必要部分。工具不主动重跑。
-3. 磁盘耗尽时先释放空间，保留状态库再恢复。数据库损坏或状态不确定时停止自动重试。删除状态库会同时删除防重依据。
+3. 若 PID 查询被拒绝，新版用监督器持有的文件锁独立核验。旧版没有锁证据时，recover 会标记 `owner_unverified`，请以原提交账户核查。不可据此推断任务已经停止。
+4. `cleanup_error` 表示未能确认进程树和管道完成回收。先核对进程身份、资源占用与外部产物，再决定是否重试。取消和超时会直接终止仍在执行的进程树。程序需要保存检查点时，优先使用程序自己的正常停止机制。退出已被观察到时，后到的取消请求不覆盖实际退出结果。
+5. 磁盘耗尽时先释放空间，保留状态库再恢复。数据库损坏或状态不确定时停止自动重试。删除状态库会同时删除防重依据。
 
 ## 检查、升级与卸载
 
@@ -126,7 +131,7 @@ python -I -S -B install.py install
 python -I -S -B install.py uninstall
 ```
 
-分别用于核验、更新、卸载。检查会核对安装文件摘要、用户 PATH、Skill 目标和启动器。需要升级时从新版本源码重新安装。操作前先完成或取消在途批次，勿同时运行多个安装器。安装器会拒绝覆盖校验不符的文件。
+分别用于核验、更新、卸载。检查会核对安装文件摘要、用户 PATH、Skill 目标和启动器。需要升级时从新版本源码重新安装。操作前先完成或取消在途批次，勿同时运行多个安装器。安装器会拒绝覆盖校验不符的文件。启动器不改终端代码页。Python 路径含非 ASCII 字符时，优先使用用户目录变量或 Windows 短路径。若两者不可用，需从纯 ASCII 路径下的解释器安装。
 
 卸载会移除受管程序、专用命令入口和 Skill 联接，保留任务状态、安装标记和用户文件。重开终端和 Codex 以刷新环境。确认不需要结果和防重记录后，可手动删除专用目录。没有计划任务、常驻服务或系统级安装。
 
@@ -134,4 +139,4 @@ python -I -S -B install.py uninstall
 - 无法发现 Skill 时，检查 Codex 是否使用同一个 Windows 账户及项目是否限制 Skill。查看用户的 `.agents\skills\local-task-runner` 联接目标，避免手动复制出重名项。
 - 若要使用其他解释器，在任务 argv 首项指定其绝对路径。不要把任务脚本的参数直接拼成 shell 命令。传给 ltr 的批次名和计划路径应由调用者控制。脚本含中文时优先传 UTF-8 文件，避免 Windows PowerShell 5.1 管道转码。
 
-在仓库目录运行 `python -B -m unittest -v test_runner`，使用真实 Windows 子进程和独立临时目录。详见 [验证记录](VALIDATION.md)。MIT 许可。
+在仓库目录运行 `python -B -m unittest -v test_runner test_install`，使用真实 Windows 子进程和独立临时目录。安装测试使用临时 HKCU 子键和独立 Skill 路径，不改用户 PATH。详见 [验证记录](VALIDATION.md)。MIT 许可。

@@ -3,6 +3,7 @@ import concurrent.futures
 import hashlib
 import json
 import os
+import sqlite3
 from pathlib import Path
 import subprocess
 import sys
@@ -94,7 +95,7 @@ class Integration(unittest.TestCase):
             task("ask", "exit(42)", decision_exit=42),
             task("log", "import sys; sys.stdout.buffer.write(b'x'*2000000)"),
             task("memory", "x=bytearray(160*1024*1024)"),
-        ], parallel=3, memory_mb=64, log_mb=1)
+        ], parallel=3, memory_mb=64, log_mb=1, log_overflow="terminate")
         self.wait("memory")
         rows = self.run_cli("recover")["tasks"]
         self.assertEqual({r["id"]: r["state"] for r in rows}, dict(
@@ -105,6 +106,43 @@ class Integration(unittest.TestCase):
         self.assertFalse((self.root / "oops").exists())
         self.assertEqual((self.folder / "t-log/stdout.log").stat().st_size, 1048576)
         self.assertEqual((self.folder / "t-failure/stderr.log").read_text().strip(), "bad")
+
+    def test_overflow_drains_both_pipes_and_preserves_edges(self):
+        self.submit([task("noisy", "import sys\nfor f in (sys.stdout,sys.stderr):\n"
+                          " f.buffer.write(b'HEAD'+b'a'*2000000+b'TAIL')\n"
+                          "open('stamp','wb').close()",
+                          artifacts={"stamp": hashlib.sha256(b"").hexdigest()})], log_mb=1)
+        row = self.wait()["tasks"][0]
+        self.assertEqual(row["state"], "succeeded")
+        for stream in ("stdout", "stderr"):
+            self.assertTrue(row[stream + "_truncated"])
+            self.assertEqual(row[stream + "_bytes"], 2000008)
+            self.assertEqual(Path(row[stream + "_log"]).read_bytes(),
+                             b"HEAD" + b"a" * (1048576 - 8) + b"TAIL")
+
+    def test_task_environment_and_temp_isolation(self):
+        self.env.pop("PYTHONDONTWRITEBYTECODE", None)
+        code = ("import os,pathlib; p=pathlib.Path(os.environ['TEMP']); "
+                "assert str(p)==os.environ['TMP']==os.environ['TMPDIR']; "
+                "assert 'PYTHONDONTWRITEBYTECODE' not in os.environ; "
+                "assert p.parent.name=='t-'+os.environ['TASK_NAME']; "
+                "(p/'state.db').touch(exist_ok=False)")
+        self.submit([task(k, code, env={"task_name": k}) for k in ("a", "b")])
+        for k in ("a", "b"):
+            self.assertEqual(self.wait(k)["tasks"][0]["state"], "succeeded")
+            self.assertFalse((self.folder / ("t-" + k) / "tmp").exists())
+
+    def test_recover_while_writer_reserved(self):
+        self.submit([sleep("slow", 2), sleep("fast", 0.1)])
+        self.wait("fast")
+        db = sqlite3.connect(self.folder / "state.db")
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            rows = self.run_cli("recover")["tasks"]
+            self.assertEqual([t["id"] for t in rows], ["fast", "slow"])
+        finally:
+            db.close()
+        self.assertEqual(self.wait("slow")["tasks"][0]["state"], "succeeded")
 
     def test_disk(self):
         result = self.run_cli("submit", "-", "--wait", "--timeout", "8", data={
@@ -128,14 +166,17 @@ class Integration(unittest.TestCase):
         self.assertEqual(self.wait()["tasks"][0]["id"], "c")
 
     def test_memory_reservation(self):
-        self.submit([sleep("first", 1.5, memory_mb=96), sleep("second", 0.2, memory_mb=96)],
+        first = task("first", "import time, pathlib; time.sleep(1.5); "
+                     "pathlib.Path('first-done').write_text(str(time.time_ns()))", memory_mb=96)
+        self.submit([first, sleep("second", 0.2, memory_mb=96)],
                     parallel=2, memory_mb=128)
-        first, second = self.run_cli("recover")["tasks"]
-        self.assertEqual(second["state"], "queued")
-        self.wait("second")
-        first, second = self.run_cli("recover")["tasks"]
-        self.assertEqual([first["id"], second["id"]], ["first", "second"])
-        self.assertGreaterEqual(second["born"] / 1e7 - 11644473600, first["ended"] - 0.02)
+        self.assertEqual(self.run_cli("recover", "second")["tasks"][0]["state"], "queued")
+        second = self.wait("second")["tasks"][0]
+        self.assertEqual(self.wait("first")["tasks"][0]["state"], "succeeded")
+        self.assertEqual(second["state"], "succeeded")
+        # Process memory is released before asynchronous artifact and temp cleanup.
+        first_done = int((self.root / "first-done").read_text())
+        self.assertGreaterEqual((second["born"] - 116444736000000000) * 100, first_done - 20_000_000)
 
     def tree(self, seconds):
         return task("tree", "import subprocess,sys,time; "

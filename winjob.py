@@ -58,6 +58,12 @@ class ProcessInfo(c.Structure):
     _fields_ = [("process", HANDLE), ("thread", HANDLE), ("pid", DWORD), ("tid", DWORD)]
 
 
+class CompletionPort(c.Structure):
+    _fields_ = [("key", LPVOID), ("port", HANDLE)]
+
+
+create_port = api("CreateIoCompletionPort", HANDLE, HANDLE, HANDLE, SIZE, DWORD)
+dequeue = api("GetQueuedCompletionStatus", BOOL, HANDLE, LPVOID, LPVOID, LPVOID, DWORD)
 close = api("CloseHandle", BOOL, HANDLE)
 create_event = api("CreateEventW", HANDLE, LPVOID, BOOL, BOOL, LPCWSTR)
 signal = api("SetEvent", BOOL, HANDLE)
@@ -100,7 +106,7 @@ def identity(pid):
         close(h)
 
 
-def launch(job, argv, cwd, fds):
+def launch(job, argv, cwd, fds, environment):
     # Attach the job during CreateProcess. Even a crash before it returns cannot
     # leave a child outside the job. Only the three stdio handles are inherited.
     handles = (HANDLE * 3)(*(msvcrt.get_osfhandle(fd) for fd in fds))
@@ -118,8 +124,10 @@ def launch(job, argv, cwd, fds):
                      stdout=handles[1], stderr=handles[2], attributes=c.addressof(attrs))
         pi = ProcessInfo()
         command = c.create_unicode_buffer(subprocess.list2cmdline(argv))
+        block = c.create_unicode_buffer("".join(
+            f"{k}={v}\0" for k, v in sorted(environment.items())))
         check(create(argv[0], command, None, None, True,
-                     subprocess.CREATE_NO_WINDOW | 0x80000, None, cwd,
+                     subprocess.CREATE_NO_WINDOW | 0x80000 | 0x400, block, cwd,
                      c.byref(si), c.byref(pi)))
         close(pi.thread)
         return pi
@@ -128,15 +136,27 @@ def launch(job, argv, cwd, fds):
 
 
 class Job:
-    def __init__(self, task, folder, log_limit):
+    def __init__(self, task, folder, log_limit, overflow):
+        self.tmp = folder / "tmp"
+        self.tmp.mkdir()
+        env = dict(os.environ, **task.get("env", {}))
+        env.update(TEMP=str(self.tmp), TMP=str(self.tmp), TMPDIR=str(self.tmp))
         self.job = check(create_job(None, None))
+        self.port = None
         self.readers = []
+        self.logs = {}
+        self.overflow = overflow
         self.problem = None
+        self.deadline = None
+        self.reason = None
         self.process = None
         self.start = time.monotonic()
         try:
             limits = Limits(flags=0x2000 | 0x200, job_memory=task["memory_mb"] * MIB)
             check(set_job(self.job, 9, c.byref(limits), c.sizeof(limits)))
+            self.port = check(create_port(-1, None, 0, 1))
+            association = CompletionPort(1, self.port)
+            check(set_job(self.job, 7, c.byref(association), c.sizeof(association)))
             with ExitStack() as writers:
                 stdin = writers.enter_context(open(os.devnull, "rb"))
                 fds = [stdin.fileno()]
@@ -144,11 +164,11 @@ class Job:
                     read, write = os.pipe()
                     writers.callback(os.close, write)
                     fds.append(write)
-                    reader = threading.Thread(target=self.drain, args=(
-                        read, folder / (name + ".log"), log_limit))
+                    reader = threading.Thread(target=self.drain, daemon=True,
+                                              args=(read, folder / (name + ".log"), log_limit))
                     reader.start()
                     self.readers.append(reader)
-                pi = launch(self.job, task["argv"], task["cwd"], fds)
+                pi = launch(self.job, task["argv"], task["cwd"], fds, env)
                 self.process = pi.process
                 self.pid = pi.pid
                 self.created = birth(pi.process)
@@ -156,42 +176,64 @@ class Job:
             self.close()
             raise
 
-    def drain(self, fd, path, remaining):
+    def drain(self, fd, path, limit):
+        total = 0
+        tail = b""
         try:
             with os.fdopen(fd, "rb", buffering=0) as source, path.open("xb") as out:
                 while chunk := source.read(65536):
-                    out.write(chunk[:remaining])
-                    remaining -= len(chunk)
-                    if remaining < 0:
+                    if total < limit:
+                        out.write(chunk[:limit - total])
+                    total += len(chunk)
+                    if total > limit and self.overflow == "terminate":
                         self.problem = "log_limit"
                         return
+                    if total > limit - 65536:
+                        tail = (tail + chunk)[-65536:]
+                if total > limit:
+                    out.seek(limit - len(tail))
+                    out.write(tail)
         except OSError as exc:
             self.problem = f"log_error:{exc.errno}"
+        finally:
+            self.logs[path.stem + "_bytes"] = total
+            self.logs[path.stem + "_truncated"] = total > limit
 
     def query(self, kind, cls):
         info = cls()
         check(query_job(self.job, kind, c.byref(info), c.sizeof(info), None))
         return info
 
-    def finish(self):
-        # The root defines completion. No detached descendants survive it.
+    def begin_finish(self, reason):
+        self.reason = reason
         check(terminate(self.job, 1))
-        deadline = time.monotonic() + 10
-        while (stats := self.query(1, Accounting)).active:
-            if time.monotonic() >= deadline:
-                raise TimeoutError("process tree still active")
-            time.sleep(0.01)
-        for reader in self.readers:
-            reader.join()
+        self.deadline = time.monotonic() + 10
+
+    def finish(self):
+        # Reap incrementally so a slow descendant cannot stall other deadlines.
+        stats = self.query(1, Accounting)
+        if stats.active or any(reader.is_alive() for reader in self.readers):
+            if time.monotonic() >= self.deadline:
+                raise TimeoutError("process tree or log pipe still active")
+            return None
         code = DWORD()
         check(exit_code(self.process, c.byref(code)))
-        return dict(exit_code=code.value, seconds=round(time.monotonic() - self.start, 3),
-                    cpu_ms=round((stats.user + stats.system) / 10000, 2),
-                    peak_bytes=self.query(9, Limits).peak_job)
+        result = dict(exit_code=code.value, seconds=round(time.monotonic() - self.start, 3),
+                      cpu_ms=round((stats.user + stats.system) / 10000, 2),
+                      peak_bytes=self.query(9, Limits).peak_job, **self.logs)
+        message, key, payload = DWORD(), SIZE(), LPVOID()
+        while dequeue(self.port, c.byref(message), c.byref(key), c.byref(payload), 0):
+            if message.value == 10:  # JOB_OBJECT_MSG_JOB_MEMORY_LIMIT
+                result["memory_limit_hit"] = True
+                break
+        else:
+            if c.get_last_error() != 258:
+                raise c.WinError(c.get_last_error())
+        return result
 
     def close(self):
         close(self.job)
+        if self.port:
+            close(self.port)
         if self.process:
             close(self.process)
-        for reader in self.readers:
-            reader.join()

@@ -5,11 +5,13 @@ from contextlib import closing
 import hashlib
 import json
 import math
+import msvcrt
 import os
 from pathlib import Path
 import re
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import time
@@ -23,7 +25,7 @@ HERE = Path(__file__).resolve().parent
 INSTALLED = Path(__file__).name == "__main__.py"
 ROOT = Path(os.getenv("LTR_HOME", HERE.parent / "state" if INSTALLED else HERE / ".ltr"))
 ACTIVE = ("queued", "running", "checking")
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 
 def require(condition, message):
@@ -37,7 +39,7 @@ def name(value):
     return value
 
 
-def executable(program, cwd):
+def executable(program, cwd, env):
     # Explicit paths belong to the task. Bare names use absolute PATH entries
     # only, never an implicit search in the directory that submitted the batch.
     require(program and not program.endswith(("/", "\\")), "missing executable")
@@ -46,7 +48,7 @@ def executable(program, cwd):
                 "use a fully qualified or relative executable path")
         candidates = [cwd / program]
     else:
-        dirs = (Path(p.strip('"')) for p in os.get_exec_path())
+        dirs = (Path(p.strip('"')) for p in os.get_exec_path(env if "PATH" in env else None))
         candidates = (d / program for d in dirs if d.is_absolute())
     for path in candidates:
         if path.suffix.lower() != ".exe":
@@ -63,7 +65,8 @@ def positive(value, maximum):
 
 def plan(data):
     require(isinstance(data, dict) and set(data) <= {
-        "tasks", "parallel", "memory_mb", "log_mb", "reserve_mb"}, "invalid plan keys")
+        "tasks", "parallel", "memory_mb", "log_mb", "log_overflow", "reserve_mb"}, "invalid plan keys")
+    require(data.get("log_overflow", "truncate") in ("truncate", "terminate"), "invalid log_overflow")
     positive(data.setdefault("parallel", 2), 32)
     budget = positive(data.setdefault("memory_mb", 4096), 1048576)
     positive(data.setdefault("log_mb", 16), 1024)
@@ -73,7 +76,7 @@ def plan(data):
     ids = set()
     for t in tasks:
         require(isinstance(t, dict) and set(t) <= {
-            "id", "argv", "cwd", "after", "timeout", "memory_mb", "artifacts", "decision_exit"
+            "id", "argv", "cwd", "after", "timeout", "memory_mb", "artifacts", "decision_exit", "env"
         }, "invalid task keys")
         key = name(t["id"])
         deps = t.setdefault("after", [])
@@ -85,7 +88,16 @@ def plan(data):
             isinstance(s, str) and "\0" not in s for s in argv), "expected argv array")
         cwd = Path(t.get("cwd", ".")).resolve()
         require(cwd.is_dir(), "invalid working directory")
-        argv[0] = executable(argv[0], cwd)
+        env = t.get("env", {})
+        require(isinstance(env, dict), "env must be a JSON object")
+        for k, v in env.items():
+            require(k and "=" not in k and "\0" not in k and isinstance(v, str) and "\0" not in v,
+                    "invalid environment key or value")
+            require(k.upper() not in ("TEMP", "TMP", "TMPDIR"), "temporary directories are managed")
+        if env:
+            t["env"] = {k.upper(): v for k, v in env.items()}
+            require(len(t["env"]) == len(env), "duplicate case-insensitive environment names")
+        argv[0] = executable(argv[0], cwd, t.get("env", {}))
         require(len(subprocess.list2cmdline(argv).encode("utf-16-le")) < 65534,
                 "command exceeds the Windows command line limit")
         t["cwd"] = str(cwd)
@@ -131,8 +143,9 @@ def submit(folder, spec):
             cancelled INTEGER DEFAULT 0, ended REAL, received REAL, consumed REAL)""")
         db.executemany("INSERT INTO task(id,state) VALUES (?,'queued')",
                        [(t["id"],) for t in spec["tasks"]])
-        env = dict(os.environ, LTR_HOME=str(ROOT), TEMP=str(folder), TMP=str(folder),
-                   TMPDIR=str(folder), PYTHONDONTWRITEBYTECODE="1")
+        temp = folder / "tmp"
+        temp.mkdir(exist_ok=True)
+        env = dict(os.environ, LTR_HOME=str(ROOT), TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp))
         with (folder / "supervisor.log").open("ab") as log:
             entry = ["-I", str(HERE)] if INSTALLED else ["-E", "-s", str(Path(__file__).resolve())]
             # Windows venv launchers can proxy a different PID. Start the
@@ -154,16 +167,40 @@ def artifacts_ok(task):
     cwd = Path(task["cwd"])
     for path, expected in task["artifacts"].items():
         file = (cwd / path).resolve()
-        if not file.is_relative_to(cwd) or not file.is_file() or not file.stat().st_size:
+        if not file.is_relative_to(cwd) or not file.is_file():
             return False
-        if expected:
+        if expected is None:
+            if not file.stat().st_size:
+                return False
+        else:
             with file.open("rb") as data:
                 if hashlib.file_digest(data, "sha256").hexdigest() != expected:
                     return False
     return True
 
 
-def supervise(folder):
+def finalize(task, tmp, result):
+    """Keep directory removal and hashing off the process wait loop."""
+    try:
+        if tmp.resolve() != tmp or tmp.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            retained = True
+        else:
+            shutil.rmtree(tmp)
+            retained = False
+    except FileNotFoundError:
+        retained = tmp.exists()
+    except (OSError, RuntimeError, RecursionError):
+        retained = True
+    if result == "succeeded":
+        try:
+            if not artifacts_ok(task):
+                result = "invalid_artifact"
+        except (OSError, RuntimeError):
+            result = "invalid_artifact"
+    return result, retained
+
+
+def supervise(folder, lease):
     raw = sys.stdin.buffer.read()
     spec = json.loads(raw)
     db = connect(folder)
@@ -174,6 +211,8 @@ def supervise(folder):
         require(owner and owner["pid"] == os.getpid()
                 and owner["born"] == win.identity(os.getpid())
                 and owner["fingerprint"] == hashlib.sha256(raw).hexdigest(), "invalid owner")
+        msvcrt.locking(lease.fileno(), msvcrt.LK_NBLCK, 1)
+        db.execute("PRAGMA user_version=1")
     wake = event(folder, "result")
     control = event(folder, "control")
     tasks = {t["id"]: t for t in spec["tasks"]}
@@ -204,46 +243,56 @@ def supervise(folder):
             for key, (future, stats) in list(checks.items()):
                 if not future.done():
                     continue
-                try:
-                    valid = future.result()
-                except OSError:
-                    valid = False
-                finish(key, "succeeded" if valid else "invalid_artifact", **stats)
+                result, retained = future.result()
+                if retained:
+                    stats["temp_retained"] = True
+                finish(key, result, **stats)
                 del checks[key]
             for key, job in list(jobs.items()):
                 t = tasks[key]
-                reason = job.problem
-                if key in cancelled:
-                    reason = "cancelled"
-                elif low or volumes[key] in full:
-                    reason = "disk_limit"
-                if not reason and not win.wait([job.process], 0):
-                    if time.monotonic() - job.start < t["timeout"]:
+                try:
+                    if job.deadline is None:
+                        reason = None
+                        if not win.wait([job.process], 0):
+                            if key in cancelled:
+                                reason = "cancelled"
+                            elif low or volumes[key] in full:
+                                reason = "disk_limit"
+                            elif job.problem:
+                                reason = job.problem
+                            elif time.monotonic() - job.start >= t["timeout"]:
+                                reason = "timeout"
+                            else:
+                                continue
+                        job.begin_finish(reason)
+                    stats = job.finish()
+                    if stats is None:
                         continue
-                    reason = "timeout"
-                stats = job.finish()
+                except OSError as exc:
+                    job.close()
+                    del jobs[key]
+                    finish(key, "cleanup_error", pid=job.pid, born=job.created,
+                           error="timeout" if isinstance(exc, TimeoutError)
+                           else getattr(exc, "winerror", None) or exc.errno)
+                    continue
                 job.close()
                 del jobs[key]
                 code = stats["exit_code"]
                 stats.update(pid=job.pid, born=job.created)
-                result = reason or job.problem
+                result = job.reason or job.problem
                 if not result:
                     if code == t.get("decision_exit"):
                         result = "needs_input"
                     elif code:
                         result = "failed"
-                    elif t["artifacts"]:
-                        # Large digests must not delay other process deadlines.
-                        state[key] = "checking"
-                        db.execute("UPDATE task SET state='checking',detail=? WHERE id=?",
-                                   (json.dumps(stats), key))
-                        future = pool.submit(artifacts_ok, t)
-                        checks[key] = future, stats
-                        future.add_done_callback(lambda _: win.signal(control))
-                        continue
                     else:
                         result = "succeeded"
-                finish(key, result, **stats)
+                state[key] = "checking"
+                db.execute("UPDATE task SET state='checking',detail=? WHERE id=?",
+                           (json.dumps(stats), key))
+                future = pool.submit(finalize, t, job.tmp, result)
+                checks[key] = future, stats
+                future.add_done_callback(lambda _: win.signal(control))
 
             for key, t in tasks.items():
                 if state[key] != "queued":
@@ -267,7 +316,8 @@ def supervise(folder):
                 try:
                     dest = folder / ("t-" + key)
                     dest.mkdir()
-                    job = win.Job(t, dest, spec["log_mb"] * win.MIB)
+                    job = win.Job(t, dest, spec["log_mb"] * win.MIB,
+                                  spec.get("log_overflow", "truncate"))
                 except OSError as exc:
                     finish(key, "launch_error", error=getattr(exc, "winerror", None) or exc.errno)
                     continue
@@ -276,10 +326,13 @@ def supervise(folder):
                 db.execute("UPDATE task SET detail=? WHERE id=?",
                            (json.dumps(dict(pid=job.pid, born=job.created)), key))
             if jobs or checks:
-                remaining = min((j.start + tasks[k]["timeout"] for k, j in jobs.items()),
+                running = {k: j for k, j in jobs.items() if j.deadline is None}
+                remaining = min((j.start + tasks[k]["timeout"] for k, j in running.items()),
                                 default=time.monotonic() + 1)
                 ms = max(0, min(1000, math.ceil((remaining - time.monotonic()) * 1000)))
-                win.wait([control, *(j.process for j in jobs.values())], ms)
+                if len(running) != len(jobs):
+                    ms = min(ms, 20)
+                win.wait([control, *(j.process for j in running.values())], ms)
     finally:
         for job in jobs.values():
             job.close()
@@ -289,17 +342,44 @@ def supervise(folder):
         db.close()
 
 
-def snapshot(db, command, ids):
+def owner_alive(db, folder):
+    owner = db.execute("SELECT * FROM owner").fetchone()
+    require(owner, "batch never committed")
+    try:
+        return win.identity(owner["pid"]) == owner["born"]
+    except PermissionError:
+        # Access denial alone says nothing about PID reuse. Only a released
+        # lock from a supervisor known to have acquired it proves its death.
+        if not db.execute("PRAGMA user_version").fetchone()[0]:
+            return None
+        try:
+            lease = (folder / "owner.lock").open("r+b")
+        except (FileNotFoundError, PermissionError):
+            return None
+        with lease:
+            try:
+                msvcrt.locking(lease.fileno(), msvcrt.LK_NBLCK, 1)
+            except PermissionError:
+                return True
+            return False
+
+
+def snapshot(db, folder, command, ids):
+    query = "SELECT * FROM task ORDER BY ended IS NULL, ended, rowid"
+    rows = list(db.execute(query))
+    require(ids <= {r["id"] for r in rows}, "unknown task")
+    alive = owner_alive(db, folder) if any(r["ended"] is None for r in rows) else True
+    write = command in ("collect", "cancel") or alive is False or (
+        command == "wait_any" and any(r["ended"] and not r["consumed"] and not r["received"]
+                                      and (not ids or r["id"] in ids) for r in rows))
     with db:
-        db.execute("BEGIN IMMEDIATE")
-        owner = db.execute("SELECT * FROM owner").fetchone()
-        require(owner, "batch never committed")
-        active = db.execute("SELECT 1 FROM task WHERE ended IS NULL").fetchone()
-        if active and win.identity(owner["pid"]) != owner["born"]:
+        if write:
+            db.execute("BEGIN IMMEDIATE")
+        if alive is False:
             db.execute("""UPDATE task SET state='interrupted',ended=?
                           WHERE ended IS NULL""", (time.time(),))
-        rows = list(db.execute("SELECT * FROM task ORDER BY ended, rowid"))
-        require(ids <= {r["id"] for r in rows}, "unknown task")
+        if write:
+            rows = list(db.execute(query))
         result = []
         for r in rows:
             key = r["id"]
@@ -307,6 +387,11 @@ def snapshot(db, command, ids):
                 continue
             item = dict(r)
             item.update(json.loads(item.pop("detail")))
+            if "pid" in item:
+                for stream in ("stdout", "stderr"):
+                    item[stream + "_log"] = str(folder / ("t-" + key) / (stream + ".log"))
+            if alive is None and r["ended"] is None:
+                item["owner_unverified"] = True
             if command == "wait_any" and (not r["ended"] or r["consumed"]):
                 continue
             if command == "cancel" and r["state"] in ("queued", "running"):
@@ -322,7 +407,10 @@ def snapshot(db, command, ids):
                     item["consumed"] = time.time()
                     db.execute("UPDATE task SET consumed=? WHERE id=?", (item["consumed"], key))
             result.append(item)
-        return result, any(not r["ended"] and (not ids or r["id"] in ids) for r in rows)
+        active = any(not r["ended"] and (not ids or r["id"] in ids) for r in rows)
+        if command == "wait_any" and active and not result:
+            require(alive is not None, "supervisor not verifiable; use recover with the submitting account")
+        return result, active
 
 
 def operate(folder, args):
@@ -332,17 +420,17 @@ def operate(folder, args):
     handle = event(folder, "control" if cmd == "cancel" else "result")
     try:
         if cmd != "wait_any":
-            rows, _ = snapshot(db, cmd, set(args.ids))
+            rows, _ = snapshot(db, folder, cmd, set(args.ids))
             if cmd == "cancel":
                 win.check(win.signal(handle))
             return {"tasks": rows}
         deadline = time.monotonic() + args.timeout if args.timeout is not None else math.inf
         while True:
-            rows, active = snapshot(db, cmd, set(args.ids))
+            rows, active = snapshot(db, folder, cmd, set(args.ids))
             if rows:
                 if active and args.merge_ms:
                     time.sleep(min(args.merge_ms / 1000, max(0, deadline - time.monotonic())))
-                    rows, active = snapshot(db, cmd, set(args.ids))
+                    rows, active = snapshot(db, folder, cmd, set(args.ids))
                 if rows:
                     return {"tasks": rows, "active": active}
             if not active:
@@ -388,7 +476,8 @@ def main():
     folder = ROOT.resolve() / ("b-" + name(args.batch))
     require(folder.resolve() == folder, "batch directory cannot be a link")
     if args.command == "_run":
-        supervise(folder)
+        with (folder / "owner.lock").open("w+b") as lease:
+            supervise(folder, lease)
         return
     if args.command == "submit":
         raw = sys.stdin.buffer.read() if args.file == "-" else Path(args.file).read_bytes()

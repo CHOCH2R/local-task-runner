@@ -22,6 +22,11 @@ SKILL = Path.home() / ".agents" / "skills" / "local-task-runner"
 SYSTEM = Path(os.environ["SystemRoot"]) / "System32"
 DEFAULT = Path(os.environ["LOCALAPPDATA"]) / "local-task-runner"
 MARKER = ".local-task-runner.json"
+# Only complete, published layouts are valid. A marker may never nominate
+# arbitrary files to delete, or omit an executable that check will launch.
+V1_FILES = {"app/__main__.py", "app/winjob.py", "app/README.md", "app/LICENSE",
+            "bin/ltr.cmd", "skill/SKILL.md"}
+CURRENT_FILES = V1_FILES | {"app/example.json"}
 
 
 def require(ok, error):
@@ -48,17 +53,28 @@ def private_directory(path, rollback):
                    check=True, stdout=subprocess.DEVNULL)
 
 
+def launcher_path(interpreter):
+    # Keep batch source ASCII; cmd expands profile variables as Unicode.
+    path = Path(interpreter)
+    if str(path).isascii():
+        return str(path).replace("%", "%%")
+    for key in ("LOCALAPPDATA", "USERPROFILE", "ProgramFiles"):
+        if key in os.environ and path.is_relative_to(os.environ[key]):
+            suffix = str(path.relative_to(os.environ[key]))
+            if suffix.isascii():
+                return f"%{key}%\\" + suffix.replace("%", "%%")
+    buffer = ctypes.create_unicode_buffer(32768)
+    size = ctypes.WinDLL("kernel32").GetShortPathNameW(str(path), buffer, len(buffer))
+    require(0 < size < len(buffer) and buffer.value.isascii(),
+            "use a Python installation under your profile or an ASCII path")
+    return buffer.value.replace("%", "%%")
+
+
 def files(root):
     interpreter = sys._base_executable
     require(Path(interpreter).is_file(), "base CPython executable is missing")
     launcher = ('@setlocal DisableDelayedExpansion\r\n'
-                f'@"{interpreter.replace("%", "%%")}" -X utf8 -I -S -B "%~dp0..\\app" %*\r\n')
-    if not launcher.isascii():
-        launcher = ('@setlocal DisableDelayedExpansion\r\n'
-                    '@for /f "tokens=2 delims=:" %%c in (\'chcp\') do @set "_ltr_cp=%%c"\r\n'
-                    '@chcp 65001 >nul\r\n' + launcher +
-                    '@set "_ltr_code=%errorlevel%"\r\n@chcp %_ltr_cp% >nul\r\n'
-                    '@exit /b %_ltr_code%\r\n')
+                f'@"{launcher_path(interpreter)}" -X utf8 -I -S -B "%~dp0..\\app" %*\r\n')
     skill = (SOURCE / ".agents/skills/local-task-runner/SKILL.md").read_text(encoding="utf-8")
 
     def quote(value):
@@ -67,16 +83,18 @@ def files(root):
     entry = f"& {quote(interpreter)} -X utf8 -I -S -B {quote(root / 'app')}"
     start = skill.index("Use `ltr` in the commands")
     end = skill.index("## Execution", start)
-    skill = (skill[:start] + f"Replace `ltr` with this installed PowerShell command, including "
-             f"when PATH is stale.\n\n```powershell\n{entry}\n```\n\n"
+    skill = (skill[:start] + "Use ltr on PATH (ltr.cmd in Git Bash). If PATH is stale, "
+             "use the following absolute invocation in PowerShell only. In other shells "
+             "use the equivalent quoted executable and arguments without the PowerShell call operator."
+             f"\n\n```powershell\n{entry}\n```\n\n"
              f"Use the same state directory across calls. See `{root / 'app/README.md'}` for limits.\n\n"
              + skill[end:])
-    skill = skill.replace('"ltr submit BATCH FILE --wait"', json.dumps(entry + " submit BATCH FILE --wait"))
     return {
         "app/__main__.py": (SOURCE / "runner.py").read_bytes(),
         "app/winjob.py": (SOURCE / "winjob.py").read_bytes(),
         "app/README.md": (SOURCE / "README.md").read_bytes(),
         "app/LICENSE": (SOURCE / "LICENSE").read_bytes(),
+        "app/example.json": (SOURCE / "example.json").read_bytes(),
         "bin/ltr.cmd": launcher.encode("utf-8"),
         "skill/SKILL.md": skill.encode("utf-8"),
     }
@@ -134,7 +152,9 @@ def notify():
 def run(action, root, key):
     target = root / "skill"
     marker = root / MARKER
-    content = files(root)
+    content = files(root) if action == "install" else {}
+    if action == "install":
+        require(content.keys() == CURRENT_FILES, "incomplete release layout")
     current = read_path(key)
     path, kind = current
     bin_dir = str(root / "bin")
@@ -146,7 +166,7 @@ def run(action, root, key):
     exists = os.path.lexists(root)
     require(root.is_absolute() and root == root.resolve() and not any(c in str(root) for c in ";%"),
             "use a dedicated absolute directory without links, ';' or '%'")
-    for item in [marker, target, root / "app", root / "bin", *(root / f for f in content)]:
+    for item in [marker, target, root / "app", root / "bin", *(root / f for f in CURRENT_FILES | V1_FILES)]:
         if os.path.lexists(item):
             require(not item.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT,
                     f"refusing linked install file: {item}")
@@ -154,13 +174,19 @@ def run(action, root, key):
     if exists:
         require(old, f"unmanaged directory: {root}. Choose a new --root.")
     metadata = json.loads(old) if old else {"files": {}, "path_added": False}
-    require(set(metadata["files"]) in (set(), set(content)), "unexpected install manifest")
+    managed = metadata["files"]
+    require(isinstance(managed, dict) and set(managed) in (set(), V1_FILES, CURRENT_FILES),
+            "unexpected install manifest")
+    names = sorted(managed.keys() | content.keys())
     previous = {}
-    for name in content:
+    for name in names:
         file = root / name
         data = file.read_bytes() if file.is_file() else None
-        actual = hashlib.sha256(data).hexdigest() if data is not None else None
-        require(actual == metadata["files"].get(name), f"missing or modified: {file}")
+        if name in managed:
+            require(data is not None and hashlib.sha256(data).hexdigest() == managed[name],
+                    f"missing or modified: {file}")
+        elif action == "install":
+            require(not file.exists(), f"unmanaged file: {file}")
         previous[name] = data
 
     if action == "check":
@@ -180,7 +206,7 @@ def run(action, root, key):
                 raise ValueError(f"another ltr command exists in {directory}")
     added = metadata["path_added"]
     if removing and added and matches:
-        require(len(matches) == 1 and parts[matches[0]] == bin_dir,
+        require(len(matches) == 1 and parts[matches[0]].casefold() == bin_dir.casefold(),
                 "user PATH entry was changed or duplicated; restore the original entry first")
         del parts[matches[0]]
     if not removing and not matches:
@@ -202,8 +228,10 @@ def run(action, root, key):
         if removing and linked:
             unlink(target)
             rollback.callback(link, target)
-        for name, data in content.items():
-            desired = None if removing else data
+        for name in names:
+            if removing and name not in managed:
+                continue
+            desired = None if removing else content.get(name)
             if previous[name] != desired:
                 replace(root / name, desired)
                 rollback.callback(replace, root / name, previous[name])
