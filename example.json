@@ -1,0 +1,18 @@
+{
+  "parallel": 2,
+  "memory_mb": 512,
+  "tasks": [
+    {
+      "id": "slow",
+      "argv": ["python", "-c", "import time; time.sleep(5); print('slow')"],
+      "memory_mb": 128,
+      "timeout": 30
+    },
+    {
+      "id": "quick",
+      "argv": ["python", "-c", "import time; time.sleep(1); print('quick')"],
+      "memory_mb": 128,
+      "timeout": 30
+    }
+  ]
+}
