@@ -1,4 +1,48 @@
-# 本机验证记录
+# Local validation · 本机验证记录
+
+[English guide](README.md) · [中文指南](docs/README.zh-CN.md) · [v1.1.0](https://github.com/CHOCH2R/local-task-runner/releases/tag/v1.1.0)
+
+## What does the runner add to PowerShell?
+
+On one Windows machine, we ran the same two test suites twice. Both approaches returned the first result while the other suite was running. Both kept the wait inside one tool invocation. **The extra behavior tested with Local Task Runner was recovery across shells and duplicate submission handling.**
+
+| Run | Matching tests passed | Elapsed | Metered model responses during run |
+|---|---:|---:|---:|
+| PowerShell with `Start-Process` and `Wait-Process -Any` | 14 | 26.13 s | 0 |
+| `ltr` with a shell change, recovery, resubmission and acknowledgements | 14 | 31.53 s | 0 |
+
+This was a single functional comparison, with PowerShell first. The second run included extra shell launches and checks. The time difference does not isolate the cost of the runner. The baseline did not implement its own recovery ledger. The results support neither a speedup claim nor a universal reduction in token usage.
+
+### Reproduce the comparison
+
+Use a disposable working directory and the [v1.1.0 Windows ZIP](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.1.0/local-task-runner-1.1.0-windows.zip). The SHA-256 we checked was `4d25bd07c41ef28d50dedcb5798da6736480c80d219ab889237390122f88bd5a`. The installed supervisor and the one in the archive matched after normalizing line endings. The tests use real child processes. Installation tests use a separate registry key and skill directory.
+
+1. In PowerShell 7.7 on Windows x64 with CPython 3.11.9, run `python -B -m unittest -v test_runner` and `python -B -m unittest -v test_install` in parallel. Use `Start-Process -PassThru` with separate logs, `Wait-Process -Any` for the first exit and then wait for both processes. Check the exit codes and test names.
+2. In the extracted source directory, save the following plan as `trial.json`. Replace both Python paths with the same absolute path you used above. Keep the same working directory and state location in both terminals.
+
+```json
+{
+  "parallel": 2,
+  "tasks": [
+    {"id": "test_runner", "argv": ["C:/Python311/python.exe", "-B", "-m", "unittest", "-v", "test_runner"], "memory_mb": 1024, "timeout": 120},
+    {"id": "test_install", "argv": ["C:/Python311/python.exe", "-B", "-m", "unittest", "-v", "test_install"], "memory_mb": 1024, "timeout": 120}
+  ]
+}
+```
+
+3. In a fresh shell, run `ltr submit trial trial.json --wait`. Note the supervisor PID. Close that shell after the first result. Use a new batch ID if you have already run this example.
+4. In a second shell, run `ltr recover trial`. In our run, the two installation tests had passed and the other 12 tests were still running. Save both task PIDs. Run `ltr submit trial trial.json` again and check that `duplicate` is true and the supervisor PID matches. Completion order and timing can vary.
+5. For each completed task, verify its exit code and the test names in `stderr_log`, then run `ltr collect trial ID`. Use `ltr wait_any trial` to get any remaining results. A final `ltr recover trial` showed the same two task PIDs, both results acknowledged and the same 14 passing test names as the baseline. A subsequent wait returned `drained:true`.
+
+We counted unique `response_id` values in the current Codex session's `token_usage_record` entries between the start and end of each run. The log contained records on both sides of the measurement window. This counts recorded responses, not transport retries, subscription charges or the model turns before and after execution. Without equivalent logs, the count is unknown. No conversation logs are included here.
+
+## PowerShell 与任务监督器的对照
+
+在同一台 Windows 机器上先用 PowerShell 原生进程等待，再用已发布的 v1.1.0 跑相同的两组测试。两组都能先返回最早完成的结果，14 个通过的测试名称完全一致，运行期间都没有记录到模型计量响应。
+
+PowerShell 用时 26.13 秒。工具这轮用时 31.53 秒，额外包含新开终端、恢复、重提和确认结果。第一个终端退出后，第二个终端读到了已完成的安装测试和仍在运行的其余测试。重复提交后，监督器与两个任务的 PID 都保持不变。最后确认了两项结果，再等时返回 `drained:true`。
+
+这次验证的是跨终端恢复和防止重复启动。两轮操作不同，各执行一次，无法由此推算工具的性能开销或普遍节省的额度。以下为先前各阶段的详细记录。
 
 2026-12-21，Windows x64，Python 3.11.9，Codex CLI 0.178.0，Desktop 26.1215.5372.0。以下是一次本机实测，不能直接外推到其他版本、主机或订阅额度。
 
