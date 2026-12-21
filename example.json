@@ -4,13 +4,13 @@
   "tasks": [
     {
       "id": "slow",
-      "argv": ["python", "-c", "import time; time.sleep(5); print('slow')"],
+      "argv": ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 5; Write-Output slow"],
       "memory_mb": 128,
       "timeout": 30
     },
     {
       "id": "quick",
-      "argv": ["python", "-c", "import time; time.sleep(1); print('quick')"],
+      "argv": ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 1; Write-Output quick"],
       "memory_mb": 128,
       "timeout": 30
     }

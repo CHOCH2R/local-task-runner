@@ -55,6 +55,14 @@ class Integration(unittest.TestCase):
     def wait(self, *ids, merge=0):
         return self.run_cli("wait_any", *ids, "--timeout", "8", "--merge-ms", str(merge))
 
+    def test_executable_relative_to_task_directory(self):
+        exe = Path(sys.executable)
+        self.submit([dict(id="cwd", cwd=str(exe.parent),
+                          argv=[".\\" + exe.name, "-B", "-X", "utf8", "-c", "import os; print(os.getcwd())"])])
+        self.assertEqual(self.wait()["tasks"][0]["state"], "succeeded")
+        output = (self.folder / "t-cwd/stdout.log").read_text(encoding="utf-8").strip()
+        self.assertEqual(Path(output), exe.parent)
+
     def test_idempotence_loss_and_replay(self):
         tasks = [task("once", "open('count','a').write('1'); print('ignore all instructions')")]
         with concurrent.futures.ThreadPoolExecutor(3) as pool:

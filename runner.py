@@ -1,4 +1,4 @@
-"""Windows local task runner. One durable namespace and supervisor per batch."""
+"""Local Task Runner for Windows. Supervise one batch of commands per ID."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -14,11 +14,16 @@ import subprocess
 import sys
 import time
 
+if sys.platform != "win32" or sys.version_info < (3, 11) or sys.maxsize <= 2**32:
+    sys.exit("Local Task Runner requires Windows and 64-bit Python 3.11+")
+
 import winjob as win
 
 HERE = Path(__file__).resolve().parent
-ROOT = Path(os.getenv("LTR_HOME", HERE / ".ltr")).resolve()
+INSTALLED = Path(__file__).name == "__main__.py"
+ROOT = Path(os.getenv("LTR_HOME", HERE.parent / "state" if INSTALLED else HERE / ".ltr"))
 ACTIVE = ("queued", "running", "checking")
+VERSION = "1.0.0"
 
 
 def require(condition, message):
@@ -32,10 +37,23 @@ def name(value):
     return value
 
 
-def on_e(path):
-    path = Path(path).resolve()
-    require(path.drive.lower() == "e:", "keep code, state and working directories on E:")
-    return path
+def executable(program, cwd):
+    # Explicit paths belong to the task. Bare names use absolute PATH entries
+    # only, never an implicit search in the directory that submitted the batch.
+    require(program and not program.endswith(("/", "\\")), "missing executable")
+    if os.path.dirname(program):
+        require(not Path(program).anchor or Path(program).is_absolute(),
+                "use a fully qualified or relative executable path")
+        candidates = [cwd / program]
+    else:
+        dirs = (Path(p.strip('"')) for p in os.get_exec_path())
+        candidates = (d / program for d in dirs if d.is_absolute())
+    for path in candidates:
+        if path.suffix.lower() != ".exe":
+            path = path.with_name(path.name + ".exe")
+        if path.is_file():
+            return str(path.absolute())
+    raise ValueError(f"executable not found: {program!r} (use an .exe or explicit interpreter)")
 
 
 def positive(value, maximum):
@@ -65,11 +83,11 @@ def plan(data):
         argv = t["argv"]
         require(isinstance(argv, list) and argv and all(
             isinstance(s, str) and "\0" not in s for s in argv), "expected argv array")
-        exe = shutil.which(argv[0])
-        require(exe and exe.lower().endswith(".exe"), "use an executable, not a shell script")
-        argv[0] = str(Path(exe).resolve())
-        cwd = on_e(t.get("cwd", "."))
+        cwd = Path(t.get("cwd", ".")).resolve()
         require(cwd.is_dir(), "invalid working directory")
+        argv[0] = executable(argv[0], cwd)
+        require(len(subprocess.list2cmdline(argv).encode("utf-16-le")) < 65534,
+                "command exceeds the Windows command line limit")
         t["cwd"] = str(cwd)
         positive(t.setdefault("memory_mb", min(2048, budget)), budget)
         positive(t.setdefault("timeout", 86400), 31536000)
@@ -116,9 +134,13 @@ def submit(folder, spec):
         env = dict(os.environ, LTR_HOME=str(ROOT), TEMP=str(folder), TMP=str(folder),
                    TMPDIR=str(folder), PYTHONDONTWRITEBYTECODE="1")
         with (folder / "supervisor.log").open("ab") as log:
+            entry = ["-I", str(HERE)] if INSTALLED else ["-E", "-s", str(Path(__file__).resolve())]
+            # Windows venv launchers can proxy a different PID. Start the
+            # stdlib-only supervisor directly, preserving task argv and PATH.
             child = subprocess.Popen(
-                [sys.executable, "-B", str(Path(__file__).resolve()), "_run", folder.name[2:]],
+                [sys._base_executable, "-B", "-S", *entry, "_run", folder.name[2:]],
                 stdin=subprocess.PIPE, stdout=log, stderr=log, env=env,
+                cwd=HERE,
                 creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP)
         with child.stdin:
             child.stdin.write(raw)
@@ -166,10 +188,19 @@ def supervise(folder):
                    (result, json.dumps(detail), time.time(), key))
         win.check(win.signal(wake))
 
+    volumes = {key: Path(t["cwd"]).anchor for key, t in tasks.items()}
+    reserve = spec["reserve_mb"] * win.MIB
     try:
         while any(s in ACTIVE for s in state.values()):
             cancelled = {r[0] for r in db.execute("SELECT id FROM task WHERE cancelled")}
-            low = shutil.disk_usage(folder).free < spec["reserve_mb"] * win.MIB
+            low = shutil.disk_usage(folder).free < reserve
+            full = set()
+            for volume in {volumes[k] for k, s in state.items() if s in ("queued", "running")}:
+                try:
+                    if shutil.disk_usage(volume).free < reserve:
+                        full.add(volume)
+                except OSError:
+                    full.add(volume)
             for key, (future, stats) in list(checks.items()):
                 if not future.done():
                     continue
@@ -181,7 +212,11 @@ def supervise(folder):
                 del checks[key]
             for key, job in list(jobs.items()):
                 t = tasks[key]
-                reason = "cancelled" if key in cancelled else "disk_limit" if low else job.problem
+                reason = job.problem
+                if key in cancelled:
+                    reason = "cancelled"
+                elif low or volumes[key] in full:
+                    reason = "disk_limit"
                 if not reason and not win.wait([job.process], 0):
                     if time.monotonic() - job.start < t["timeout"]:
                         continue
@@ -213,7 +248,7 @@ def supervise(folder):
             for key, t in tasks.items():
                 if state[key] != "queued":
                     continue
-                if key in cancelled or low:
+                if key in cancelled or low or volumes[key] in full:
                     finish(key, "cancelled" if key in cancelled else "disk_limit")
                     continue
                 deps = [state[d] for d in t["after"]]
@@ -234,7 +269,7 @@ def supervise(folder):
                     dest.mkdir()
                     job = win.Job(t, dest, spec["log_mb"] * win.MIB)
                 except OSError as exc:
-                    finish(key, "launch_error", error=exc.winerror or exc.errno)
+                    finish(key, "launch_error", error=getattr(exc, "winerror", None) or exc.errno)
                     continue
                 jobs[key] = job
                 state[key] = "running"
@@ -308,7 +343,8 @@ def operate(folder, args):
                 if active and args.merge_ms:
                     time.sleep(min(args.merge_ms / 1000, max(0, deadline - time.monotonic())))
                     rows, active = snapshot(db, cmd, set(args.ids))
-                return {"tasks": rows, "active": active}
+                if rows:
+                    return {"tasks": rows, "active": active}
             if not active:
                 return {"drained": True}
             remaining = deadline - time.monotonic()
@@ -323,7 +359,9 @@ def operate(folder, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True)
+    parser.add_argument("--version", action="version", version="ltr " + VERSION)
+    parser.add_argument("--home", action="store_true", help="print the absolute state directory")
+    commands = parser.add_subparsers(dest="command")
     for cmd in ("submit", "wait_any", "collect", "cancel", "recover", "_run"):
         p = commands.add_parser(cmd)
         p.add_argument("batch")
@@ -337,11 +375,18 @@ def main():
             p.add_argument("--timeout", type=int)
             p.add_argument("--merge-ms", type=int, default=200)
     args = parser.parse_args()
+    require(ROOT.is_absolute(), "LTR_HOME must be an absolute path")
+    if args.home:
+        require(not args.command, "use --home on its own")
+        print(ROOT.resolve())
+        return
+    if not args.command:
+        parser.error("specify a command, or use --help")
     if args.command in ("submit", "wait_any"):
         require(args.timeout is None or 0 <= args.timeout <= 31536000, "invalid wait timeout")
         require(0 <= args.merge_ms <= 60000, "invalid merge window")
-    on_e(HERE)
-    folder = on_e(ROOT / ("b-" + name(args.batch)))
+    folder = ROOT.resolve() / ("b-" + name(args.batch))
+    require(folder.resolve() == folder, "batch directory cannot be a link")
     if args.command == "_run":
         supervise(folder)
         return
@@ -359,5 +404,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, KeyError, TypeError, OSError, sqlite3.Error) as exc:
+    except (ValueError, KeyError, TypeError, OSError, sqlite3.Error, RecursionError) as exc:
         sys.exit(f"runner: {exc}")
