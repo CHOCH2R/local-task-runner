@@ -5,7 +5,7 @@
 **Windows の長時間コマンドを AI エージェントに何度もポーリングさせてトークンを溶かすのは、もう終わりにしましょう。**  
 ビルド・テスト・シミュレーションをバッチで一気に投げ、先に終わったものから即ハンドリング。途中でターミナルを閉じても状態も結果も失いません。単体の `ltr` CLI としても、OpenAI Codex 用スキルとしても使えます。
 
-**[Windows 版をダウンロード · v1.1.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.1.0/local-task-runner-1.1.0-windows.zip)** · [リリースノート](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [検証とベンチマーク](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT ライセンス](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[Windows 版をダウンロード · v1.2.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.0/local-task-runner-1.2.0-windows.zip)** · [リリースノート](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [検証とベンチマーク](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT ライセンス](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![2 件のタスクが同時に始まり、quick は約 1 秒後、slow は約 5 秒後に終了します。](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
@@ -35,7 +35,7 @@ AI コーディングエージェント経由で重いローカル処理（コ�
 Git 派なら PowerShell 1 行で完了：
 
 ```powershell
-git clone --depth 1 --branch v1.1.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.2.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
 既定のインストール先は `%LOCALAPPDATA%\local-task-runner`。**ユーザー PATH** に `bin` を追加し、[Codex ユーザースキルディレクトリ](https://developers.openai.com/codex/skills/)に NTFS ジャンクションを張ります（システム PATH、`AGENTS.md`、`config.toml` は一切変更しません）。別ドライブ（`D:` や `E:`）に置く場合は代わりに以下を実行してください（リポジトリ外の `;`・`%` を含まない新規フォルダーを指定し、今後も同じ `--root` を渡します）：
@@ -69,7 +69,6 @@ ltr recover demo-1
 
 各コマンドはコンパクトな 1 行 JSON を返します。ソースから直接動かす場合は `ltr` を `python -B runner.py` に置き換えてください（既定の状態先は `.ltr`）。
 
-> **`run` と `summary` について：** これらのワークフローコマンドは `main` ブランチにあり（`ltr --version` で確認）、上の v1.1.0 ZIP より新しい機能です。使う場合は `main` からクローンまたはインストールしてください。
 
 一番シンプルな一気通貫フローは `ltr run demo-3 example.json`。投入・全ブランチ完了待ち・アトミックな受領・1 行サマリー出力までまとめて行います。途中で切断されたら `ltr summary demo-3` で確認し、計画ファイルなしの `ltr run demo-3` で合流できます（新しい処理は起動しません）。1 バッチにつきコンシューマーは 1 つにしてください。
 

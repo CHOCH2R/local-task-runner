@@ -7,7 +7,7 @@
 **Windows پر طویل کمانڈز کے لیے AI ایجنٹس کے بار بار polling کر کے ٹوکن ضائع کرنے کا سلسلہ بند کریں۔**  
 بلڈز، ٹیسٹ سوئٹس یا سیمولیشنز کا پورا بیچ ایک ہی بار چلائیں، جو کام پہلے مکمل ہو فوراً اس پر کارروائی کریں، اور ٹرمینل بند ہونے پر بھی ایک بھی نتیجہ ضائع کیے بغیر واپس جڑ جائیں۔ اسے اکیلے `ltr` CLI یا OpenAI Codex کے اسکل کے طور پر استعمال کریں۔
 
-**[Windows کے لیے ڈاؤن لوڈ کریں · v1.1.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.1.0/local-task-runner-1.1.0-windows.zip)** · [ریلیز نوٹس](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [ٹیسٹ اور توثیق](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT لائسنس](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[Windows کے لیے ڈاؤن لوڈ کریں · v1.2.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.0/local-task-runner-1.2.0-windows.zip)** · [ریلیز نوٹس](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [ٹیسٹ اور توثیق](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT لائسنس](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![دونوں کام ایک ساتھ شروع ہوتے ہیں۔ quick تقریباً 1 سیکنڈ میں اور slow 5 سیکنڈ میں مکمل ہوتا ہے۔](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
@@ -37,7 +37,7 @@
 Git پسند ہے؟ PowerShell میں ایک ہی کمانڈ:
 
 ```powershell
-git clone --depth 1 --branch v1.1.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.2.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
 ڈیفالٹ طور پر یہ `%LOCALAPPDATA%\local-task-runner` میں انسٹال ہوتا ہے، یوزر `PATH` میں `bin` شامل کرتا ہے اور [Codex یوزر اسکل ڈائریکٹری](https://developers.openai.com/codex/skills/) میں NTFS جنکشن بناتا ہے۔ یہ سسٹم `PATH`، `AGENTS.md` یا `config.toml` کو نہیں چھیڑتا۔ کسی دوسری ڈرائیو (`D:` یا `E:`) کے لیے ان زپ فولڈر سے نیچے دی گئی کمانڈز چلائیں (پروجیکٹس سے باہر `;` یا `%` کے بغیر نیا پرائیویٹ فولڈر چنیں اور آگے وہی `--root` دیں):
@@ -71,7 +71,6 @@ ltr recover demo-1
 
 ہر کمانڈ ایک سطر کا JSON پرنٹ کرتی ہے۔ انسٹال کیے بغیر سورس سے چلانے کے لیے `ltr` کی جگہ `python -B runner.py` لکھیں (ڈیفالٹ اسٹیٹ فولڈر `.ltr`)۔
 
-> **`run` اور `summary` کے بارے میں:** یہ ورک فلو کمانڈز `main` برانچ پر ہیں (`ltr --version` چیک کریں) اور اوپر موجود v1.1.0 ZIP سے نئی ہیں — استعمال کرنے کے لیے `main` سے کلون یا انسٹال کریں۔
 
 مکمل بیچ ایک ساتھ چلانے کے لیے `ltr run demo-3 example.json` استعمال کریں: یہ بیچ شروع کرتا ہے، تمام شاخیں مکمل ہونے تک رکتا ہے، نتائج کو ایٹامک طور پر اکٹھا کرتا ہے اور ایک JSON خلاصہ دیتا ہے۔ کنکشن ٹوٹ جائے تو `ltr summary demo-3` دیکھیں اور بغیر پلان فائل `ltr run demo-3` سے دوبارہ جڑیں۔
 

@@ -5,7 +5,7 @@
 **Stop letting AI agents burn tokens polling long Windows commands.**  
 Fire off a batch of builds, test suites, or simulations once, react to whichever job finishes first, and close your terminal without losing a single result. Works standalone as the `ltr` CLI or seamlessly as a skill for OpenAI Codex.
 
-**[Download for Windows · v1.1.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.1.0/local-task-runner-1.1.0-windows.zip)** · [Release notes](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Benchmarks & Validation](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT License](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[Download for Windows · v1.2.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.0/local-task-runner-1.2.0-windows.zip)** · [Release notes](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Benchmarks & Validation](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT License](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![The quick job finishes after about one second. The slow job continues to five seconds.](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
@@ -35,7 +35,7 @@ Requires **Windows 10/11 (x64)**, **64-bit CPython 3.11+** (`py -3` or `python.e
 Prefer Git? One-liner from PowerShell:
 
 ```powershell
-git clone --depth 1 --branch v1.1.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.2.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
 By default, `install.py` installs into `%LOCALAPPDATA%\local-task-runner`, appends `bin` to your **user** `PATH`, and creates an NTFS junction in your [Codex user skills directory](https://developers.openai.com/codex/skills/). It never touches system `PATH`, `AGENTS.md`, or `config.toml`.
@@ -71,7 +71,6 @@ If both tasks finish before you look, the first wait returns both at once. Resub
 
 Every command prints a single compact JSON line. Running straight from a source checkout? Swap `ltr` for `python -B runner.py` (note that source checkouts default to `.ltr` instead of the installed `state` folder).
 
-> **Note on `run` and `summary`:** These workflow commands live on `main` (check `ltr --version`) and are newer than the v1.1.0 ZIP linked above—clone or install from `main` to use them.
 
 Want the simplest end-to-end flow? `ltr run demo-3 example.json` submits a batch, waits for every branch to finish, acknowledges terminal tasks atomically, and emits one crisp JSON summary. Lost your terminal mid-run? Check `ltr summary demo-3` and rejoin with `ltr run demo-3` (omitting the plan file never launches new work). Stick to one consumer per batch.
 

@@ -5,7 +5,7 @@
 **Windows에서 오래 걸리는 명령을 AI 에이전트가 몇 초마다 폴링하며 토큰을 태우는 일은 이제 그만.**  
 빌드, 테스트, 시뮬레이션 배치를 한 번에 던지고 먼저 끝난 작업부터 바로 처리하세요. 터미널을 닫아도 결과는 하나도 사라지지 않습니다. 단독 CLI(`ltr`)로도, OpenAI Codex 스킬로도 깔끔하게 동작합니다.
 
-**[Windows용 다운로드 · v1.1.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.1.0/local-task-runner-1.1.0-windows.zip)** · [릴리스 노트](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [검증 및 비교 기록](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT 라이선스](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[Windows용 다운로드 · v1.2.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.0/local-task-runner-1.2.0-windows.zip)** · [릴리스 노트](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [검증 및 비교 기록](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT 라이선스](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![동시에 시작한 quick과 slow가 각각 약 1초와 5초 후에 끝납니다.](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
@@ -35,7 +35,7 @@ AI 코딩 에이전트로 Windows의 무거운 로컬 작업(컴파일, FPGA 합
 Git이 편하다면 PowerShell 한 줄로 끝:
 
 ```powershell
-git clone --depth 1 --branch v1.1.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.2.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
 기본 경로는 `%LOCALAPPDATA%\local-task-runner`이며 **사용자 PATH**에만 `bin`을 추가하고 [Codex 사용자 스킬 폴더](https://developers.openai.com/codex/skills/)에 NTFS 정션을 만듭니다(시스템 PATH, `AGENTS.md`, `config.toml`은 건드리지 않습니다). 다른 드라이브(`D:`/`E:`)에 설치하려면 압축을 푼 폴더에서 아래 명령을 대신 실행하세요(프로젝트 밖의 `;`·`%` 없는 새 개인 폴더를 지정하고 이후에도 같은 `--root` 사용):
@@ -69,7 +69,6 @@ ltr recover demo-1
 
 모든 명령은 한 줄짜리 간결한 JSON을 출력합니다. 설치 없이 소스에서 바로 돌릴 때는 `ltr` 대신 `python -B runner.py`를 사용하세요(기본 상태 폴더는 `.ltr`).
 
-> **`run`과 `summary` 참고:** 이 워크플로 명령들은 `main` 브랜치에 있으며(`ltr --version` 확인) 위의 v1.1.0 ZIP보다 최신입니다. 사용하려면 `main`에서 클론하거나 설치하세요.
 
 가장 단순한 원스톱 실행은 `ltr run demo-3 example.json`입니다. 제출부터 모든 분기 완료 대기, 원자적 수령, 한 줄 JSON 요약까지 한 번에 끝냅니다. 연결이 끊겼다면 `ltr summary demo-3`로 현황을 보고 계획 파일 없이 `ltr run demo-3`으로 다시 합류하세요(새 작업은 절대 시작하지 않습니다). 배치당 컨슈머는 하나만 두세요.
 

@@ -7,7 +7,7 @@
 **أوقف استنزاف التوكنز بسبب استعلام وكلاء الذكاء الاصطناعي المتكرر عن أوامر Windows الطويلة.**  
 أطلق دفعة كاملة من عمليات البناء أو الاختبارات أو المحاكاة دفعة واحدة، وتعامل مع أول مهمة تنتهي فورًا، وأغلق الطرفية متى شئت دون فقدان أي نتيجة. يعمل الأداة كواجهة سطر أوامر مستقلة `ltr` أو كمهارة (Skill) جاهزة لـ OpenAI Codex.
 
-**[تنزيل لنظام Windows · v1.1.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.1.0/local-task-runner-1.1.0-windows.zip)** · [ملاحظات الإصدار](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [نتائج الاختبارات والتحقق](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [رخصة MIT](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[تنزيل لنظام Windows · v1.2.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.0/local-task-runner-1.2.0-windows.zip)** · [ملاحظات الإصدار](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [نتائج الاختبارات والتحقق](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [رخصة MIT](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![تبدأ المهمتان معًا؛ تنتهي quick بعد ثانية تقريبًا وتواصل slow حتى خمس ثوانٍ.](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
@@ -37,7 +37,7 @@
 تفضّل Git؟ أمر واحد في PowerShell:
 
 ```powershell
-git clone --depth 1 --branch v1.1.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.2.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
 افتراضيًا يُثبّت في `%LOCALAPPDATA%\local-task-runner`، ويضيف `bin` إلى متغير `PATH` الخاص بـ **المستخدم فقط**، وينشئ وصلة NTFS في [مجلد مهارات مستخدم Codex](https://developers.openai.com/codex/skills/). لا يلمس `PATH` للنظام ولا `AGENTS.md` ولا `config.toml`.
@@ -73,7 +73,6 @@ ltr recover demo-1
 
 كل أمر يطبع سطر JSON واحدًا مضغوطًا. عند التشغيل من الشيفرة المصدرية دون تثبيت، استبدل `ltr` بـ `python -B runner.py` (مجلد الحالة الافتراضي يكون `.ltr`).
 
-> **ملاحظة حول `run` و`summary`:** هذان الأمران متوفران على فرع `main` (تحقق عبر `ltr --version`) وهما أحدث من أرشيف v1.1.0 أعلاه — استنسخ أو ثبّت من `main` لاستخدامهما.
 
 لأبسط سير عمل متكامل: `ltr run demo-3 example.json` يرسل الدفعة وينتظر جميع الفروع ويؤكد النتائج ذريًا ويطبع ملخص JSON واحدًا. إذا فُقدت الجلسة، راجع `ltr summary demo-3` ثم أعد الانضمام عبر `ltr run demo-3` دون ملف خطة (لا يبدأ عملًا جديدًا أبدًا). استخدم مستهلكًا واحدًا لكل دفعة.
 

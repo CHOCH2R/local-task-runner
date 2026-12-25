@@ -5,7 +5,7 @@
 **Deja de quemar tokens haciendo que tu agente de IA haga polling cada pocos segundos en Windows.**  
 Lanza de una vez un lote de compilaciones, pruebas o simulaciones, actúa en cuanto termine la primera tarea y cierra la terminal sin perder ni un solo resultado. Úsalo como CLI independiente (`ltr`) o como skill para OpenAI Codex.
 
-**[Descargar para Windows · v1.1.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.1.0/local-task-runner-1.1.0-windows.zip)** · [Notas de la versión](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Pruebas y validación](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [Licencia MIT](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[Descargar para Windows · v1.2.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.0/local-task-runner-1.2.0-windows.zip)** · [Notas de la versión](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Pruebas y validación](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [Licencia MIT](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![Ambas tareas arrancan juntas. quick termina en ~1 s y slow sigue hasta los 5 s.](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
@@ -35,7 +35,7 @@ Requiere **Windows 10/11 (x64)**, **CPython 3.11+ de 64 bits** (`py -3` o `pytho
 ¿Prefieres Git? Una sola línea en PowerShell:
 
 ```powershell
-git clone --depth 1 --branch v1.1.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.2.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
 Por defecto se instala en `%LOCALAPPDATA%\local-task-runner`, añade `bin` al `PATH` de **usuario** y enlaza el directorio de [skills de usuario de Codex](https://developers.openai.com/codex/skills/) mediante una unión NTFS. Nunca toca el `PATH` del sistema, `AGENTS.md` ni `config.toml`.
@@ -71,7 +71,6 @@ Si ambas tareas terminaron antes de consultar, la primera espera devuelve las do
 
 Cada comando imprime una sola línea JSON. Si ejecutas desde el código fuente sin instalar, sustituye `ltr` por `python -B runner.py` (el estado por defecto cambia de `state` a `.ltr`).
 
-> **Nota sobre `run` y `summary`:** Estos comandos de flujo completo están en `main` (comprueba `ltr --version`) y son posteriores al ZIP v1.1.0; clona o instala desde `main` para usarlos.
 
 Para el flujo más directo, `ltr run demo-3 example.json` envía el lote, espera todas las ramas, confirma las tareas terminadas de forma atómica e imprime un único resumen JSON. Si perdiste el cliente, revisa con `ltr summary demo-3` y reconéctate con `ltr run demo-3` (sin pasar archivo de plan nunca inicia trabajo nuevo). Usa un solo consumidor por lote.
 

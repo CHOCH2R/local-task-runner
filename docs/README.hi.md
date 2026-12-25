@@ -5,7 +5,7 @@
 **Windows पर लंबे कमांड्स के लिए AI एजेंट्स द्वारा बार-बार polling करके टोकन बर्बाद करना बंद करें।**  
 बिल्ड्स, टेस्ट सूट्स या सिमुलेशन का पूरा बैच एक साथ चलाएँ, जो टास्क पहले पूरा हो उस पर तुरंत काम करें, और टर्मिनल बंद हो जाने पर भी बिना कोई रिज़ल्ट खोए वापस जुड़ जाएँ। इसे अकेले `ltr` CLI के रूप में या OpenAI Codex के स्किल के साथ इस्तेमाल करें।
 
-**[Windows के लिए डाउनलोड करें · v1.1.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.1.0/local-task-runner-1.1.0-windows.zip)** · [रिलीज़ नोट्स](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [टेस्ट और सत्यापन](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT लाइसेंस](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[Windows के लिए डाउनलोड करें · v1.2.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.0/local-task-runner-1.2.0-windows.zip)** · [रिलीज़ नोट्स](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [टेस्ट और सत्यापन](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT लाइसेंस](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![दोनों टास्क एक साथ शुरू होते हैं। quick लगभग 1 सेकंड में और slow 5 सेकंड में पूरा होता है।](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
@@ -35,7 +35,7 @@
 Git पसंद है? PowerShell में यह एक कमांड चलाएँ:
 
 ```powershell
-git clone --depth 1 --branch v1.1.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.2.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
 डिफ़ॉल्ट रूप से यह `%LOCALAPPDATA%\local-task-runner` में इंस्टॉल होता है, यूज़र `PATH` में `bin` जोड़ता है और [Codex यूज़र स्किल डायरेक्टरी](https://developers.openai.com/codex/skills/) में NTFS जंक्शन बनाता है। यह सिस्टम `PATH`, `AGENTS.md` या `config.toml` को नहीं छूता।
@@ -71,7 +71,6 @@ ltr recover demo-1
 
 हर कमांड एक लाइन का JSON प्रिंट करता है। सोर्स फ़ोल्डर से बिना इंस्टॉल किए चलाने के लिए `ltr` की जगह `python -B runner.py` लिखें (सोर्स चेकआउट में डिफ़ॉल्ट स्टेट फ़ोल्डर `.ltr` होता है)।
 
-> **`run` और `summary` पर नोट:** ये नए वर्कफ़्लो कमांड `main` ब्रांच पर हैं (`ltr --version` से जांचें) और ऊपर दिए v1.1.0 ZIP के बाद जोड़े गए हैं—इन्हें इस्तेमाल करने के लिए `main` से क्लोन या इंस्टॉल करें।
 
 सीधे पूरे बैच के लिए `ltr run demo-3 example.json` चलाएँ: यह बैच शुरू करता है, सभी ब्रांच पूरे होने का इंतज़ार करता है, रिज़ल्ट्स को एटॉमिक रूप से कलेक्ट करता है और एक JSON सारांश देता है। कनेक्शन टूटने पर `ltr summary demo-3` से स्थिति देखें और बिना फ़ाइल दिए `ltr run demo-3` से उसी बैच से दोबारा जुड़ें। हर बैच के लिए एक ही कंज्यूमर रखें।
 
