@@ -1,43 +1,59 @@
-# Local Task Runner for Codex
+# Local Task Runner (`ltr`)
 
-[English](https://github.com/CHOCH2R/local-task-runner/blob/main/README.md) · [简体中文](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.zh-CN.md) · [Русский](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ru.md) · [한국어](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ko.md) · [Français](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.fr.md) · **Deutsch** · [日本語](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ja.md) · [Português (Brasil)](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.pt-BR.md)
+[English](https://github.com/CHOCH2R/local-task-runner/blob/main/README.md) · [简体中文](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.zh-CN.md) · [हिन्दी](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.hi.md) · [Español](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.es.md) · [العربية](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ar.md) · [Français](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.fr.md) · [বাংলা](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.bn.md) · [Português (Brasil)](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.pt-BR.md) · [Bahasa Indonesia](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.id.md) · [اردو](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ur.md) · [Русский](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ru.md) · **Deutsch** · [日本語](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ja.md) · [한국어](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ko.md)
 
-Starte Builds, Tests und Simulationen parallel unter Windows. **Prüfe das erste Ergebnis sofort und rufe die übrigen später in einem anderen Terminal ab.** `ltr` funktioniert als eigenständige CLI und als Skill für Codex.
+**Schluss damit, dass KI-Agenten bei langen Windows-Befehlen ständig pollen und Token verbrennen.**  
+Starte einen ganzen Batch aus Builds, Tests oder Simulationen auf einmal, reagiere sofort auf das erste fertige Ergebnis und schließe das Terminal, ohne auch nur ein Resultat zu verlieren. Läuft eigenständig als CLI (`ltr`) oder direkt als Skill für OpenAI Codex.
 
-**[Windows-Download · v1.1.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.1.0/local-task-runner-1.1.0-windows.zip)** · [Versionshinweise](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Testergebnisse](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[Windows-Download · v1.1.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.1.0/local-task-runner-1.1.0-windows.zip)** · [Versionshinweise](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Tests & Validierung](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT-Lizenz](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![Beide Aufgaben starten gleichzeitig. quick endet nach etwa einer Sekunde, slow nach fünf.](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
-Im Beispiel gibt `submit --wait` die Kontrolle zurück, sobald `quick` fertig ist. Während du das Ergebnis prüfst, läuft `slow` weiter. Mit `ltr recover demo-1` findest du den gesamten Auftrag wieder.
+## Warum dieses Tool existiert
 
-Auch PowerShell kann auf Prozesse warten. Bei einem lokalen Vergleich mit denselben 14 Tests wurden in beiden Durchläufen während der Ausführung keine Modellantworten erfasst. Mit `ltr` konnte ein zweites Terminal den Auftrag abrufen. Eine erneute Übermittlung behielt beide Prozess-IDs bei. Die maximale Wartezeit hängt vom Client ab. Eine beendete Codex-Unterhaltung wird nicht automatisch reaktiviert.
+Wer lang laufende lokale Jobs unter Windows — Compiler, FPGA-Synthese, Testmatrizen oder Simulationen — über einen KI-Agenten steuert, kennt zwei nervige Probleme:
 
-## Für das eigene Windows-Konto installieren
+1. **Die Polling-Steuer.** Kurze Shell-Timeouts geben die Kontrolle alle paar Sekunden ans Modell zurück und senden jedes Mal den gesamten Kontext erneut, nur um *„schon fertig?“* zu fragen.
+2. **Fragiler Terminal-Zustand.** Ein geschlossenes Fenster oder eine abgebrochene Sitzung hinterlässt pure Raterei: Was lief durch, welche verwaisten Prozesse hängen noch im Hintergrund und ist ein Neustart sicher?
 
-Voraussetzungen sind Windows 10 oder 11, 64-Bit-CPython ab 3.11 (`py -3` oder `python.exe`) und ein lokales NTFS-Verzeichnis. Keine zusätzlichen Python-Pakete oder Administratorrechte erforderlich.
+`ltr` löst das mit nüchternen, verlässlichen Bausteinen: **ein schlanker Python-Supervisor pro Batch (beendet sich danach selbst), Windows Job Objects für lückenlose Prozessbaum-Kontrolle und SQLite für persistenten Zustand.** Kein Hintergrund-Daemon, keine offenen Ports, keine Drittanbieter-Pakete, keine Admin-Rechte und keine API-Keys.
 
-1. Entpacke das ZIP-Archiv und öffne **install.cmd** per Doppelklick.
-2. Starte Terminal und Codex vollständig neu. Prüfe in PowerShell `ltr --version` und `ltr --home`.
-3. Rufe in einem vertrauenswürdigen Projekt `$local-task-runner` auf. Codex kann den Skill auch selbst auswählen.
+> **Ganz ehrlich:** Auf einen einzelnen Prozess kann auch PowerShell warten — in unserem [lokalen Vergleich](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) führten beide dieselben 14 Tests ohne eine einzige berechnete Modellantwort während der Wartezeit aus. Seine Stärke spielt `ltr` bei **Abhängigkeits-DAGs, `wait_any`, Wiederaufnahme in einem anderen Terminal, Duplikatschutz und sauberem Prozessbaum-Abbau** aus. Der Skill hält das Warten innerhalb eines langen Tool-Aufrufs, sofern der Client das erlaubt, kann aber keinen beendeten Codex-Thread von außen wecken.
 
-Alternativ kannst du mit Git und Python im PATH diesen PowerShell-Befehl ausführen.
+## In 30 Sekunden installiert
+
+Voraussetzungen: **Windows 10/11 (x64)**, **64-Bit-CPython 3.11+** (`py -3` oder `python.exe`) und ein lokales NTFS-Verzeichnis.
+
+1. ZIP entpacken und **`install.cmd`** mit normalem Benutzerkonto doppelt anklicken.
+2. Terminal und Codex vollständig neu starten und in PowerShell prüfen:
+   ```powershell
+   ltr --version
+   ltr --home
+   ```
+3. In einem vertrauenswürdigen Projekt `$local-task-runner` in Codex aufrufen (oder Codex den Skill automatisch wählen lassen).
+
+Lieber mit Git? Einzeiler in PowerShell:
 
 ```powershell
 git clone --depth 1 --branch v1.1.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
-Standardmäßig wird `%LOCALAPPDATA%\local-task-runner` verwendet. Das Installationsprogramm ergänzt `bin` im Benutzer-PATH und verknüpft den Skill. System-PATH, `AGENTS.md` und `config.toml` bleiben unverändert. Für ein anderes Laufwerk nutze stattdessen die folgenden Befehle im entpackten Ordner. Wähle ein neues privates Verzeichnis außerhalb des Projekts ohne `;` oder `%`. Gib später denselben `--root` an.
+Standardmäßig wird nach `%LOCALAPPDATA%\local-task-runner` installiert, `bin` im **Benutzer-PATH** ergänzt und eine NTFS-Junction im [Codex-Benutzer-Skill-Ordner](https://developers.openai.com/codex/skills/) angelegt — System-PATH, `AGENTS.md` und `config.toml` bleiben unberührt. Für ein anderes Laufwerk (`D:` oder `E:`) stattdessen Folgendes ausführen (neuen privaten Ordner außerhalb deiner Repos ohne `;` oder `%` wählen und später denselben `--root` angeben):
 
 ```powershell
 python -I -S -B install.py install --root "D:\MyTools\local-task-runner-user"
 python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 ```
 
-## In fünf Sekunden ausprobieren
+## 5-Sekunden-Testfahrt
 
-> Starte mit `$local-task-runner` den Plan `example.json` als `demo-2`. Prüfe und bestätige jedes Ergebnis, sobald es vorliegt. Warte innerhalb des Tools.
+Im [mitgelieferten Beispiel](https://github.com/CHOCH2R/local-task-runner/blob/main/example.json) starten `quick` (~1 s) und `slow` (~5 s) parallel. Sobald `quick` fertig ist, liefert `submit --wait` zurück, während `slow` weiterläuft. Selbst nach dem Schließen der Shell holt `ltr recover demo-1` alles zurück.
 
-Öffne PowerShell im entpackten Verzeichnis. Die Beispieldatei liegt auch im Ordner `app` der Installation.
+**Direkt in Codex:**
+
+> Starte mit `$local-task-runner` die Datei `example.json` als Batch `demo-2`. Prüfe und bestätige jedes Ergebnis bei Eintreffen und halte das Warten im Tool.
+
+**Oder manuell in PowerShell** (eine Kopie von `example.json` liegt auch in `app/` der Installation):
 
 ```powershell
 ltr submit demo-1 example.json --wait
@@ -47,25 +63,43 @@ ltr collect demo-1 slow
 ltr recover demo-1
 ```
 
-Wenn beide Aufgaben bereits fertig sind, erhältst du beide Ergebnisse zusammen. Bei derselben ID und demselben Plan erscheint `duplicate:true`. Verwende für einen neuen Durchlauf eine neue ID. Ein Projektpräfix verhindert Namenskonflikte.
+Sind beide Aufgaben schon fertig, kommen sie zusammen zurück. Identische ID + Plan sind idempotent (`duplicate:true`, gleiche PIDs); für einen bewussten Neustart einfach eine neue ID mit Projektpräfix wählen.
 
-## Befehle
+## Befehlsreferenz
 
-Eine bearbeitete Anfrage liefert eine JSON-Zeile. Exitcode 0 von `ltr` bestätigt die Bearbeitung. Prüfe für jede Aufgabe `state`. Beim Start aus dem Quellverzeichnis ersetzt `python -B runner.py` den Befehl `ltr`.
+Jeder Befehl gibt eine kompakte JSON-Zeile aus. Direkt aus dem Quellverzeichnis? Ersetze `ltr` durch `python -B runner.py` (Zustand liegt dort unter `.ltr`).
+
+> **Hinweis zu `run` und `summary`:** Diese Workflow-Befehle liegen auf `main` (`ltr --version` prüfen) und sind neuer als das oben verlinkte v1.1.0-ZIP — zum Nutzen direkt aus `main` klonen oder installieren.
+
+Für den unkompliziertesten Komplettdurchlauf reicht `ltr run demo-3 example.json`: übermittelt den Batch, wartet alle Zweige ab, bestätigt abgeschlossene Aufgaben atomar und liefert eine kompakte JSON-Zusammenfassung. Client verloren? Mit `ltr summary demo-3` reinschauen und ohne Plandatei über `ltr run demo-3` wieder einklinken (startet niemals neue Jobs). Pro Batch nur einen Konsumenten nutzen.
 
 | Befehl | Funktion |
 |---|---|
-| `ltr submit BATCH FILE [--wait]` | Startet den Auftrag. `--wait` wartet auf die ersten Ergebnisse. Die ID ist an den Plan gebunden. |
-| `ltr wait_any BATCH [ID ...]` | Wartet, bis eine ausgewählte Aufgabe fertig ist. Ohne IDs zählen alle Aufgaben des Auftrags. |
-| `ltr collect BATCH ID [ID ...]` | Bestätigt abgeschlossene Ergebnisse. Nur die erste Bestätigung pro Aufgabe liefert `new:true`. |
-| `ltr cancel BATCH ID [ID ...]` | Fordert den Abbruch an. Warte zur Bestätigung auf den Endzustand. |
-| `ltr recover BATCH [ID ...]` | Zeigt zuerst abgeschlossene, dann aktive Aufgaben an, ohne Ergebnisse zu bestätigen. |
+| `ltr run BATCH [FILE] [--timeout SEC] [--results]` | Startet oder klinkt sich wieder ein, wartet und bestätigt. Exit `0` wenn alles erfolgreich war, `1` bei Fehler/Abbruch, `3` wenn nach `--timeout` noch Jobs laufen oder der Supervisor nicht verifizierbar ist. |
+| `ltr summary BATCH [--results]` | Kompakte Momentaufnahme ohne Bestätigung (inkl. Prüfung auf Supervisor-Absturz). |
+| `ltr submit BATCH FILE [--wait]` | Startet den Batch. `--wait` blockiert bis zur ersten Ergebnisgruppe. Jede ID ist fest an ihren Plan gebunden. |
+| `ltr wait_any BATCH [ID ...]` | Wartet, bis eine gewählte Aufgabe (oder irgendeine im Batch) fertig ist. |
+| `ltr collect BATCH ID [ID ...]` | Bestätigt beendete Ergebnisse atomar (`new:true` nur beim ersten Mal). |
+| `ltr cancel BATCH ID [ID ...]` | Fordert den Abbruch wartender oder laufender Aufgaben an; danach Endzustand abwarten. |
+| `ltr recover BATCH [ID ...]` | Zeigt vollen Zustand ohne Bestätigung (fertige Aufgaben zuerst). |
 
-Beide Wartebefehle akzeptieren `--timeout` in Sekunden und `--merge-ms` zum Bündeln von Ergebnissen (Standard 200 ms). `timed_out:true` beendet nur das Warten. Bis `collect` bleiben Ergebnisse abrufbar. `drained:true` bedeutet, dass nichts mehr aussteht. IDs bestehen aus 1 bis 64 Zeichen aus `a-z`, `0-9`, `_` und `-` und beginnen mit einem Buchstaben oder einer Ziffer.
+- Außer bei `run` bestätigt Exit `0` nur die Bearbeitung der Anfrage — prüfe stets `state`.
+- `submit --wait` und `wait_any` unterstützen `--merge-ms` (Standard `200`); alle Wartebefehle akzeptieren `--timeout` in Sekunden (`timed_out:true` beendet nur das Client-Warten).
+- IDs: 1–64 Zeichen (`a-z`, `0-9`, `_`, `-`), beginnend mit Kleinbuchstabe oder Ziffer.
 
-## Einen eigenen Plan erstellen
+### Optionale strukturierte Ergebnisse (`result`)
 
-Speichere den Plan als UTF-8-JSON oder nutze `-` für die Standardeingabe. Hier müssen `build.py` und `verify.py` vorhanden sein. Deklariere Voraussetzungen zuerst.
+Schreibt eine Aufgabe einen eigenen UTF-8-JSON-Bericht, gib `"result": "result.json"` an:
+
+```json
+{"status":"success","metrics":{"rows":304},"checks":{"complete":true},"artifacts":["out/report.json"]}
+```
+
+Nur `status` (`"success"`) ist Pflicht. Der Pfad muss relativ, eindeutig, ohne Links in `cwd` und vor Start nicht vorhanden sein. Maximal 64 KiB, bis zu 128 endliche numerische `metrics` und 128 boolesche `checks` (alle `true`). Ungültige Berichte ergeben `invalid_result` und blockieren Nachfolger. Der Snapshot wird nur mit `--results` bei `run` oder `summary` ausgegeben.
+
+## Eigenen Plan schreiben
+
+Speichere UTF-8-JSON (oder `-` für stdin) und liste Voraussetzungen zuerst:
 
 ```json
 {
@@ -93,27 +127,23 @@ Speichere den Plan als UTF-8-JSON oder nutze `-` für die Standardeingabe. Hier 
 }
 ```
 
-- `argv` enthält Programm und Argumente. Gib für Skripte den Interpreter an. `cwd` ist relativ zum Verzeichnis der Übermittlung. Relative Programmpfade beziehen sich auf `cwd`. Einfache Programmnamen werden im PATH gesucht. Die Standardeingabe ist geschlossen.
-- Nur `succeeded` gibt abhängige Aufgaben frei. Der konfigurierte Exitcode `decision_exit` führt zu `needs_input`. Abhängige Aufgaben bleiben `blocked`. Starte nach der Entscheidung nur die freigegebenen Schritte unter einer neuen ID.
-- 1–256 Aufgaben pro Auftrag. Standardmäßig laufen zwei gleichzeitig, höchstens 32. Von 4096 MiB Gesamtbudget reserviert jede Aufgabe standardmäßig bis zu 2048 MiB. Windows Job Objects begrenzen den zugesicherten Speicher pro Prozessbaum. Auch ohne `memory_limit_hit:true` kann Speichermangel vorliegen.
-- Die Laufzeit ist standardmäßig auf 86 400 Sekunden begrenzt. Sobald der Hauptprozess endet, die Zeit abläuft oder ein Abbruch erfolgt, werden verbliebene Kindprozesse zwangsweise beendet. Nutze bei wichtigen Zwischenständen zuerst die Stoppfunktion der Anwendung.
-- `artifacts` enthält relative Pfade innerhalb von `cwd`. `null` verlangt eine nicht leere Datei. Ein SHA-256-Wert in Kleinbuchstaben prüft auch absichtlich leere Dateien. Bei Abweichungen erscheint `invalid_artifact`. Nutze frische Ausgabepfade.
-- Pro Ausgabestrom werden standardmäßig 16 MiB gespeichert. `truncate` behält den Anfang und die letzten 64 KiB. Prüfe `stdout_log`, `stdout_bytes`, `stdout_truncated` und die entsprechenden stderr-Felder. Sichere vollständige Protokolle separat. `terminate` beendet die Aufgabe mit `log_limit`.
-- Unterhalb von `reserve_mb` freiem Speicherplatz (Standard 256 MiB) werden betroffene Aufgaben gestoppt. `env` nimmt Zeichenketten auf. `TEMP`, `TMP` und `TMPDIR` sind für das temporäre Aufgabenverzeichnis reserviert. `temp_retained:true` weist auf verbliebene Dateien hin.
+- **Ausführung (`argv`, `cwd`, `env`):** `argv` startet Programme direkt als Array ohne Shell (bei Skripten Interpreter angeben). `stdin` ist geschlossen. `env` akzeptiert Strings; `TEMP`, `TMP`, `TMPDIR` werden pro Aufgabe in `t-ID/tmp` isoliert und danach entfernt (`temp_retained:true` meldet Reste).
+- **Abhängigkeiten & Entscheidungen:** Nur `succeeded` gibt `after` frei (sonst `blocked`). Ein `decision_exit` ungleich 0 (z. B. `42`) liefert `needs_input`.
+- **Kapazität, Speicher, Timeouts, Logs & Platte:** 1–256 Aufgaben, `parallel` standardmäßig 2 (max. 32), Budget 4096 MiB (2048 MiB je Aufgabe). Job Objects deckeln den zugesicherten Speicher des gesamten Prozessbaums (`memory_limit_hit:true` ist ein Diagnosesignal). Standard-`timeout` 86.400 s; alle Kindprozesse werden bei Ende/Abbruch/Timeout beendet. `artifacts` prüft relative Pfade (`null` oder SHA-256 in Kleinbuchstaben). Logs standardmäßig 16 MiB pro Stream: `truncate` (Standard) behält Anfang und die letzten 64 KiB (`stdout_log`, `stdout_bytes`, `stdout_truncated` und `stderr_*`); `terminate` stoppt mit `log_limit`. Unterhalb von `reserve_mb` (Standard 256 MiB) stoppen betroffene Jobs.
 
-## Nach einer Unterbrechung fortfahren
+## Wiederherstellung & Sicherheitsmodell
 
-Der lokale Prozess schreibt Ergebnisse vor der Benachrichtigung in SQLite. Alle zwei Sekunden prüft das Tool zusätzlich den lokalen Zustand. `ltr --home` zeigt das Datenverzeichnis (`state` bei Installation, `.ltr` im Quellverzeichnis). Mit `LTR_HOME` lässt sich ein absoluter privater Pfad festlegen. Protokolle liegen in `b-BATCH/t-ID/`.
+Der Supervisor schreibt in SQLite, **bevor** das Win32-Event ausgelöst wird, und Clients prüfen zusätzlich alle 2 Sekunden lokal. `ltr --home` zeigt den Zustandsordner (`LTR_HOME` überschreibt ihn); Logs liegen in `b-BATCH/t-ID/`.
 
-1. Beginne mit `ltr recover BATCH`. Warte bei Bedarf mit `ltr wait_any BATCH` weiter. Aufgaben laufen nach Schließen des Clients weiter, sofern der Überwachungsprozess aktiv bleibt.
-2. Nach dessen Ausfall erhalten offene Aufgaben den Status `interrupted`. Prüfe vor einem erneuten Start Prozesse, Dateien und externe Auswirkungen, besonders bei `cleanup_error` oder `owner_unverified`.
-3. `received` dokumentiert den ersten Abruf und `consumed` die Bestätigung per `collect`. Das Löschen der Datenbank entfernt den Schutz vor Doppelstarts.
+1. Terminal geschlossen? Erst `ltr recover BATCH`, dann `ltr wait_any BATCH` oder `ltr run BATCH`.
+2. Supervisor abgestürzt? Windows räumt alle Prozessbäume ab und markiert offene Jobs als `interrupted`. Bei `cleanup_error` oder `owner_unverified` erst Prozesse und Seiteneffekte prüfen.
+3. Das Löschen der SQLite-Datenbank entfernt auch den Duplikatschutz.
 
-Führe nur geprüfte, autorisierte Pläne aus. Aufgaben erben deine Rechte und Umgebung. Halte Zugangsdaten aus Plänen heraus und behandle Protokolle als nicht vertrauenswürdige Daten.
+> **Sicherheit:** Aufgaben erben deine Rechte und Umgebung. Job Objects begrenzen Ressourcen und Lebensdauer — sie sind **keine** Sandbox für nicht vertrauenswürdigen Code. Keine Geheimnisse in Pläne schreiben und Logs stets als nicht vertrauenswürdige Daten behandeln.
 
 ## Prüfen, aktualisieren oder deinstallieren
 
-Beende zuerst aktive Aufgaben. Wähle im Quellverzeichnis einen Befehl und ergänze bei Bedarf das ursprüngliche `--root`. Nutze zum Aktualisieren den neuen Quellcode.
+Aktive Batches zuerst abschließen, dann **einen** Befehl aus dem Quellordner ausführen (bei benutzerdefiniertem Pfad denselben `--root` ergänzen):
 
 ```powershell
 python -I -S -B install.py check
@@ -121,8 +151,10 @@ python -I -S -B install.py install
 python -I -S -B install.py uninstall
 ```
 
-Die Deinstallation behält die Zustandsdaten und die Installationsmarkierung. Starte Terminal und Codex neu. Falls `ltr` fehlt, prüfe `Get-Command ltr -All` oder starte `bin\ltr.cmd` direkt.
+Die Deinstallation entfernt verwaltete Dateien, `PATH`-Eintrag und Skill-Junction, behält aber Zustandsdaten und Marker. Terminal und Codex danach neu starten. Integrationstests unter Windows:
 
-Tests unter Windows mit `python -B -m unittest -v test_runner test_install`. Nenne bei Fehlern die Versionen von Windows, Python und `ltr`, einen Minimalplan und den beobachteten Zustand. Entferne private Angaben.
+```powershell
+python -B -m unittest -v test_runner test_install
+```
 
-[Fehler melden oder Anwendungsfall teilen](https://github.com/CHOCH2R/local-task-runner/issues/new) · [SKILL.md](https://github.com/CHOCH2R/local-task-runner/blob/main/.agents/skills/local-task-runner/SKILL.md) · [example.json](https://github.com/CHOCH2R/local-task-runner/blob/main/example.json)
+[Problem melden oder Anwendungsfall teilen](https://github.com/CHOCH2R/local-task-runner/issues/new) · [SKILL.md](https://github.com/CHOCH2R/local-task-runner/blob/main/.agents/skills/local-task-runner/SKILL.md) · [example.json](https://github.com/CHOCH2R/local-task-runner/blob/main/example.json)

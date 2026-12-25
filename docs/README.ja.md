@@ -1,43 +1,59 @@
-# Local Task Runner for Codex
+# Local Task Runner (`ltr`)
 
-[English](https://github.com/CHOCH2R/local-task-runner/blob/main/README.md) · [简体中文](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.zh-CN.md) · [Русский](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ru.md) · [한국어](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ko.md) · [Français](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.fr.md) · [Deutsch](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.de.md) · **日本語** · [Português (Brasil)](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.pt-BR.md)
+[English](https://github.com/CHOCH2R/local-task-runner/blob/main/README.md) · [简体中文](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.zh-CN.md) · [हिन्दी](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.hi.md) · [Español](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.es.md) · [العربية](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ar.md) · [Français](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.fr.md) · [বাংলা](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.bn.md) · [Português (Brasil)](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.pt-BR.md) · [Bahasa Indonesia](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.id.md) · [اردو](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ur.md) · [Русский](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ru.md) · [Deutsch](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.de.md) · **日本語** · [한국어](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ko.md)
 
-Windows でビルド、テスト、シミュレーションを並列に実行できます。**先に終わった処理の結果を確認し、残りは別のターミナルから引き継げます。** `ltr` コマンド単体でも、Codex のスキルとしても使えます。
+**Windows の長時間コマンドを AI エージェントに何度もポーリングさせてトークンを溶かすのは、もう終わりにしましょう。**  
+ビルド・テスト・シミュレーションをバッチで一気に投げ、先に終わったものから即ハンドリング。途中でターミナルを閉じても状態も結果も失いません。単体の `ltr` CLI としても、OpenAI Codex 用スキルとしても使えます。
 
-**[Windows 版をダウンロード · v1.1.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.1.0/local-task-runner-1.1.0-windows.zip)** · [リリースノート](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [検証結果](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[Windows 版をダウンロード · v1.1.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.1.0/local-task-runner-1.1.0-windows.zip)** · [リリースノート](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [検証とベンチマーク](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT ライセンス](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![2 件のタスクが同時に始まり、quick は約 1 秒後、slow は約 5 秒後に終了します。](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
-サンプルでは `quick` が終わると `submit --wait` が結果を返します。結果を確認している間も `slow` は動き続けます。別のターミナルで `ltr recover demo-1` を実行すると、バッチ全体の状態を確認できます。
+## なぜ作ったのか
 
-PowerShell でもプロセスの終了を待てます。同じ 14 件のテストを両方の方法で実行したところ、どちらも実行中に記録されたモデルの応答は 0 件でした。`ltr` では別のターミナルから状態を取得し、同じ計画を再送しても両タスクの PID は変わりませんでした。待機時間の上限はクライアントに依存します。ターン終了後に Codex の会話を自動で再開する機能はありません。
+AI コーディングエージェント経由で重いローカル処理（コンパイル、FPGA 合成、大規模テスト、シミュレーション）を回していると、すぐに 2 つの壁にぶつかります。
 
-## 現在の Windows アカウントにインストール
+1. **ポーリング税が高すぎる。** シェルの短いタイムアウトのたびにモデルへ制御が戻り、「もう終わった？」と聞くためだけに会話コンテキスト全体が何度も再送されます。
+2. **ターミナルが落ちるとブラックボックス化する。** ウィンドウを閉じたりセッションが切れたりすると、何が終わって何がゾンビプロセスとして残っているのか、再実行して安全なのか分からなくなります。
 
-Windows 10 または 11、64 ビット版 CPython 3.11 以降（`py -3` または `python.exe`）、ローカルの NTFS フォルダーが必要です。管理者権限や追加の Python パッケージは不要です。
+`ltr` は地味で堅牢な部品だけでこれを解決します。**バッチごとに完了後すぐ終了する軽量 Python 監視プロセス、プロセスツリーを逃さない Windows Job Object、そして永続化のための SQLite。** 常駐デーモンなし、ポート開放なし、サードパーティパッケージなし、管理者権限も API キーも不要です。
 
-1. ZIP を展開し、**install.cmd** をダブルクリックします。
-2. ターミナルと Codex を完全に終了してから開き直します。新しい PowerShell で `ltr --version` と `ltr --home` を実行します。
-3. 信頼できるプロジェクトで `$local-task-runner` を呼び出します。Codex が自動でスキルを選択することもあります。
+> **正直な前提：** 単一プロセスの終了を待つだけなら素の PowerShell でも可能です（[ローカル比較](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md)でも、どちらも同じ 14 テストを待機中 0 課金レスポンスで完走しました）。`ltr` の真価は **依存 DAG、`wait_any`、別ターミナルからの復旧、重複送信の防止、確実なプロセスツリー回収**にあります。また、ホストが許せば 1 回のツール呼び出し内で待機し続けますが、ターン終了後にアイドル状態の Codex スレッドを自動で起こすことはできません。
 
-Git と Python に PATH が通っていれば、PowerShell からもインストールできます。
+## 30 秒でインストール
+
+必要環境：**Windows 10/11 (x64)**、**64 ビット版 CPython 3.11+**（`py -3` または `python.exe`）、ローカル NTFS フォルダー。
+
+1. ZIP を展開し、通常ユーザー権限で **`install.cmd`** をダブルクリック。
+2. ターミナルと Codex を完全に再起動し、新しい PowerShell で確認：
+   ```powershell
+   ltr --version
+   ltr --home
+   ```
+3. 信頼できるプロジェクトで `$local-task-runner` を呼び出すだけ（Codex が自動選択することもあります）。
+
+Git 派なら PowerShell 1 行で完了：
 
 ```powershell
 git clone --depth 1 --branch v1.1.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
-既定のインストール先は `%LOCALAPPDATA%\local-task-runner` です。ユーザーの PATH に `bin` を追加し、スキル用のジャンクションを作成します。システムの PATH、`AGENTS.md`、`config.toml` は変更しません。別のドライブを使う場合は通常のインストールの代わりに、展開したフォルダーで以下を実行してください。プロジェクト外に `;` や `%` を含まない個人用の新しいフォルダーを指定し、以後も同じ `--root` を使います。
+既定のインストール先は `%LOCALAPPDATA%\local-task-runner`。**ユーザー PATH** に `bin` を追加し、[Codex ユーザースキルディレクトリ](https://developers.openai.com/codex/skills/)に NTFS ジャンクションを張ります（システム PATH、`AGENTS.md`、`config.toml` は一切変更しません）。別ドライブ（`D:` や `E:`）に置く場合は代わりに以下を実行してください（リポジトリ外の `;`・`%` を含まない新規フォルダーを指定し、今後も同じ `--root` を渡します）：
 
 ```powershell
 python -I -S -B install.py install --root "D:\MyTools\local-task-runner-user"
 python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 ```
 
-## 5 秒で試す
+## 5 秒テストドライブ
 
-> `$local-task-runner` で `example.json` をバッチ `demo-2` として実行してください。終わったものから結果を確認し、受け取りを記録してください。待機はツール内で処理してください。
+[同梱サンプル](https://github.com/CHOCH2R/local-task-runner/blob/main/example.json)では `quick`（約 1 秒）と `slow`（約 5 秒）が同時スタート。`quick` が終わった瞬間に `submit --wait` が返り、裏で `slow` が走り続けます。シェルを閉じても `ltr recover demo-1` でそのまま復旧できます。
 
-手動で試す場合は、展開したフォルダーで PowerShell を開きます。`example.json` はインストール先の `app` にもあります。
+**Codex にそのまま頼む：**
+
+> `$local-task-runner` で `example.json` をバッチ `demo-2` として実行して。終わったものから結果を確認・受領して、待機はツール内に収めて。
+
+**PowerShell で手動実行する**（インストール先の `app/` にも `example.json` があります）：
 
 ```powershell
 ltr submit demo-1 example.json --wait
@@ -47,25 +63,43 @@ ltr collect demo-1 slow
 ltr recover demo-1
 ```
 
-両方のタスクが終わっていれば、結果はまとめて返されます。同じ ID で同じ計画を再送すると `duplicate:true` が返ります。意図的に再実行する場合は新しい ID を使ってください。プロジェクト名を先頭に付けると衝突を防げます。
+両方すでに終わっていれば最初の待機でまとめて返ります。同じ ID と計画の再送は冪等（`duplicate:true`、PID 不変）なので、やり直したいときはプロジェクト名プレフィックス付きの新しい ID を使ってください。
 
-## コマンド
+## コマンドリファレンス
 
-処理したリクエストごとに 1 行の JSON を返します。`ltr` の終了コード 0 はリクエストの処理が成功したことを示します。各タスクの成否は `state` で確認してください。ソースから実行する場合は `ltr` を `python -B runner.py` に置き換えます。
+各コマンドはコンパクトな 1 行 JSON を返します。ソースから直接動かす場合は `ltr` を `python -B runner.py` に置き換えてください（既定の状態先は `.ltr`）。
+
+> **`run` と `summary` について：** これらのワークフローコマンドは `main` ブランチにあり（`ltr --version` で確認）、上の v1.1.0 ZIP より新しい機能です。使う場合は `main` からクローンまたはインストールしてください。
+
+一番シンプルな一気通貫フローは `ltr run demo-3 example.json`。投入・全ブランチ完了待ち・アトミックな受領・1 行サマリー出力までまとめて行います。途中で切断されたら `ltr summary demo-3` で確認し、計画ファイルなしの `ltr run demo-3` で合流できます（新しい処理は起動しません）。1 バッチにつきコンシューマーは 1 つにしてください。
 
 | コマンド | 動作 |
 |---|---|
-| `ltr submit BATCH FILE [--wait]` | バッチを開始します。`--wait` を付けると最初の結果を待ちます。ID は 1 つの計画に対応します。 |
-| `ltr wait_any BATCH [ID ...]` | 指定したタスクのいずれかが終わるまで待ちます。ID を省略するとバッチ全体が対象です。 |
-| `ltr collect BATCH ID [ID ...]` | 完了結果の受け取りを記録します。各 ID の初回のみ `new:true` を返します。 |
-| `ltr cancel BATCH ID [ID ...]` | キャンセルを要求します。最終状態を確認するまで待ってください。 |
-| `ltr recover BATCH [ID ...]` | 完了済み、実行中の順で表示します。受け取りは記録しません。 |
+| `ltr run BATCH [FILE] [--timeout SEC] [--results]` | 投入または再合流し、完了まで待って受領。全成功なら `0`、失敗や入力エラーは `1`、`--timeout` 後も稼働中または監視プロセス未確認なら `3`。 |
+| `ltr summary BATCH [--results]` | 受領せずにバッチ全体のコンパクトなスナップショットを取得（監視異常終了の検出込み）。 |
+| `ltr submit BATCH FILE [--wait]` | バッチを開始。`--wait` で最初の完了グループまで待機。ID は 1 つの計画に固定されます。 |
+| `ltr wait_any BATCH [ID ...]` | 指定タスク（省略時はバッチ全体）のいずれかが終わるまで待機。 |
+| `ltr collect BATCH ID [ID ...]` | 完了済みタスクをアトミックに受領（初回のみ `new:true`）。 |
+| `ltr cancel BATCH ID [ID ...]` | 待機中・実行中タスクのキャンセルを要求。最終状態は待機で確認してください。 |
+| `ltr recover BATCH [ID ...]` | 受領せずに全状態と履歴を表示（完了済みが先頭）。 |
 
-どちらの待機方法でも `--timeout` は秒単位、複数の結果をまとめる `--merge-ms` はミリ秒単位（既定 200）です。`timed_out:true` は待機だけが終了したことを示します。`collect` するまでは同じ結果が返ることがあります。`drained:true` は未完了の処理も未確認の結果も残っていない状態です。ID は `a-z`、`0-9`、`_`、`-` の 1～64 文字で、先頭には英小文字か数字を使います。
+- `run` 以外の終了コード `0` はリクエスト受理のみを意味します。必ず各タスクの `state` を確認してください。
+- `submit --wait` と `wait_any` は `--merge-ms`（既定 `200`）で近接完了をまとめられます。全待機コマンドで `--timeout`（秒）を指定可能（`timed_out:true` はクライアントの待機終了のみ）。
+- ID は `a-z`、`0-9`、`_`、`-` の 1〜64 文字（先頭は英小文字か数字）。
 
-## 実行計画を作成する
+### オプションの構造化結果（`result`）
 
-計画を UTF-8 の JSON で保存します。標準入力から渡すには `-` を指定します。次の例では `build.py` と `verify.py` が必要です。依存先のタスクを先に記載します。
+タスクが UTF-8 JSON レポートを出力する場合、`"result": "result.json"` を指定すると完了時に厳格検証してスナップショットを保存します。
+
+```json
+{"status":"success","metrics":{"rows":304},"checks":{"complete":true},"artifacts":["out/report.json"]}
+```
+
+必須は `status`（`"success"`）のみ。`cwd` 内の新規・相対・リンクなしパスに限ります。上限 64 KiB、有限数値の `metrics` 最大 128 件、真偽値 `checks`（すべて `true`）最大 128 件。不正時は `invalid_result` となり後続をブロックします。スナップショットは `run --results` / `summary --results` 指定時のみ返却されます。
+
+## 実行計画を書く
+
+UTF-8 JSON で保存（または `-` で stdin から渡す）し、依存先を先に記述します。
 
 ```json
 {
@@ -93,27 +127,23 @@ ltr recover demo-1
 }
 ```
 
-- `argv` はプログラムと引数の配列です。スクリプトではインタープリターを明示します。`cwd` の起点は送信時のフォルダーです。実行ファイルの相対パスはタスクの `cwd` が起点で、名前だけの場合は PATH を検索します。標準入力は閉じています。
-- 依存先が `succeeded` の場合のみ後続を実行します。`decision_exit` に指定した 0 以外の終了コードでは `needs_input` となり、後続は `blocked` になります。判断後、許可された処理だけを新しいバッチで送信してください。
-- 1 バッチに 1～256 件、並列数は既定 2 件、最大 32 件です。既定の予算は合計 4096 MiB、各タスクはその範囲内で既定 2048 MiB まで予約します。Windows の Job Object がプロセスツリーごとのコミットメモリを制限します。`memory_limit_hit:true` がなくてもメモリ不足の可能性があります。
-- 実行時間の上限は既定で 86,400 秒です。親プロセスの終了、キャンセル、タイムアウトの際は残った子孫プロセスを強制終了します。途中経過を保存する場合はアプリ側の停止機能を先に使ってください。
-- `artifacts` には `cwd` 内の相対パスを指定します。`null` では空でないファイルが必要です。小文字の SHA-256 を指定すれば空ファイルも検証できます。検証失敗は `invalid_artifact` です。過去の出力と混ざらないパスを使ってください。
-- ログは各ストリームあたり既定 16 MiB です。`truncate` は上限内で先頭部分と末尾 64 KiB を残します。`stdout_log`、`stdout_bytes`、`stdout_truncated` と stderr の対応項目を確認してください。完全な記録が必要なら別途保存します。`terminate` は上限超過時に `log_limit` で停止します。
-- ディスクの空き容量が `reserve_mb`（既定 256 MiB）を下回ると該当タスクを停止します。`env` の値は文字列です。`TEMP`、`TMP`、`TMPDIR` はタスク専用の一時フォルダーに予約されています。`temp_retained:true` は未削除のファイルがあることを示します。
+- **実行（`argv` / `cwd` / `env`）：** `argv` はシェルを介さず配列で直接起動（スクリプトはインタープリターを明示）。`stdin` は閉じられます。`env` は文字列指定で、`TEMP` / `TMP` / `TMPDIR` はタスク専用の `t-ID/tmp` に隔離され終了後に自動削除されます（残存時は `temp_retained:true`）。
+- **依存関係と人手ゲート：** `after` の前提がすべて `succeeded` の場合のみ実行（それ以外は `blocked`）。0 以外の `decision_exit`（例：`42`）で `needs_input` を返します。
+- **並列・メモリ・タイムアウト・ログ・ディスク：** 1〜256 タスク、`parallel` 既定 2（最大 32）、予算 4096 MiB（タスク既定 2048 MiB）。Job Object がプロセスツリー全体のコミットメモリを制限します（`memory_limit_hit:true` は診断シグナル）。`timeout` 既定 86,400 秒。親終了・キャンセル・タイムアウト時に全子孫を回収。`artifacts` は `cwd` 内の相対パス（`null` または小文字 SHA-256）。ログは各ストリーム 16 MiB 上限で、既定の `truncate` は先頭と末尾 64 KiB を保持（`stdout_log` / `stdout_bytes` / `stdout_truncated` と `stderr_*`）、`terminate` は `log_limit` で停止。空き容量が `reserve_mb`（既定 256 MiB）を下回ると該当タスクを停止します。
 
-## 中断後の復旧
+## 復旧とセキュリティ境界
 
-監視プロセスは SQLite に結果を保存してからローカルイベントを送ります。ツールは 2 秒ごとにローカルの状態も確認します。保存先は `ltr --home` で表示できます。既定はインストール版で `state`、ソース版で `.ltr` です。`LTR_HOME` には個人用フォルダーの絶対パスを指定できます。ログは `b-BATCH/t-ID/` にあります。
+監視プロセスは Win32 イベント発火**前**に SQLite へコミットし、待機側も 2 秒ごとにローカル再確認します。`ltr --home` で状態ディレクトリを確認可能（`LTR_HOME` で上書き可）。ログは `b-BATCH/t-ID/` にあります。
 
-1. まず `ltr recover BATCH` で状態を確認し、必要に応じて `ltr wait_any BATCH` で待機します。クライアントを閉じても監視プロセスが生きている限り処理は続きます。
-2. 監視プロセスが異常終了すると未完了のタスクは `interrupted` になります。特に `cleanup_error` や `owner_unverified` の場合、再実行する前にプロセス、成果物、外部への変更を確認してください。
-3. `received` は最初の読み取り、`consumed` は `collect` で受け取りを記録した時刻です。データベースを消すと重複実行を防ぐ記録も失われます。
+1. ターミナルを閉じた？まず `ltr recover BATCH`、稼働中なら `ltr wait_any BATCH` または `ltr run BATCH`。
+2. 監視プロセスが落ちたら Windows がプロセスツリーを回収し、未完了タスクは `interrupted` になります。`cleanup_error` や `owner_unverified` が出たら再実行前にプロセスと副作用を確認してください。
+3. SQLite を削除すると重複防止記録も消えます。
 
-信頼できる許可済みの計画のみ実行してください。タスクはユーザーの権限と環境を引き継ぎます。認証情報を計画に含めず、ログ内の指示を信用しないでください。
+> **セキュリティ：** タスクは現在のユーザー権限と環境を引き継ぎます。Job Object はリソースと終了管理のためのもので、悪意あるコードを隔離するサンドボックスでは**ありません**。認証情報を計画に含めず、ログは信頼できないデータとして扱ってください。
 
-## 確認、更新、アンインストール
+## 確認・更新・アンインストール
 
-実行中の処理を終えてからソースフォルダーで必要なコマンドを 1 つ選びます。初回に指定した `--root` があれば今回も付けます。更新には新しいバージョンのソースを使ってください。
+稼働中バッチを終えてから、ソースフォルダーで以下の**いずれか 1 つ**を実行します（カスタムパス時は同じ `--root` を付与）：
 
 ```powershell
 python -I -S -B install.py check
@@ -121,8 +151,10 @@ python -I -S -B install.py install
 python -I -S -B install.py uninstall
 ```
 
-アンインストール後も状態データとインストール記録は残ります。ターミナルと Codex を開き直してください。`ltr` が見つからない場合は `Get-Command ltr -All` を確認するか、`bin\ltr.cmd` を直接実行します。
+アンインストールは管理ファイル・`PATH`・スキルジャンクションを外しつつ、状態履歴とマーカーを保持します。実行後はターミナルと Codex を再起動してください。実プロセスによるテスト実行：
 
-Windows のテストは `python -B -m unittest -v test_runner test_install` で実行します。不具合の報告には Windows、Python、`ltr` のバージョン、最小限の実行計画、実際の状態を記載し、個人情報を除いてください。
+```powershell
+python -B -m unittest -v test_runner test_install
+```
 
-[不具合の報告・活用事例の共有](https://github.com/CHOCH2R/local-task-runner/issues/new) · [SKILL.md](https://github.com/CHOCH2R/local-task-runner/blob/main/.agents/skills/local-task-runner/SKILL.md) · [example.json](https://github.com/CHOCH2R/local-task-runner/blob/main/example.json)
+[不具合を報告・事例を共有](https://github.com/CHOCH2R/local-task-runner/issues/new) · [SKILL.md](https://github.com/CHOCH2R/local-task-runner/blob/main/.agents/skills/local-task-runner/SKILL.md) · [example.json](https://github.com/CHOCH2R/local-task-runner/blob/main/example.json)

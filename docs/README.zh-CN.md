@@ -1,43 +1,61 @@
-# Local Task Runner for Codex
+# Local Task Runner (`ltr`)
 
-[English](https://github.com/CHOCH2R/local-task-runner/blob/main/README.md) · **简体中文** · [Русский](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ru.md) · [한국어](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ko.md) · [Français](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.fr.md) · [Deutsch](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.de.md) · [日本語](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ja.md) · [Português (Brasil)](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.pt-BR.md)
+[English](https://github.com/CHOCH2R/local-task-runner/blob/main/README.md) · **简体中文** · [हिन्दी](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.hi.md) · [Español](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.es.md) · [العربية](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ar.md) · [Français](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.fr.md) · [বাংলা](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.bn.md) · [Português (Brasil)](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.pt-BR.md) · [Bahasa Indonesia](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.id.md) · [اردو](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ur.md) · [Русский](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ru.md) · [Deutsch](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.de.md) · [日本語](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ja.md) · [한국어](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ko.md)
 
-在 Windows 上让 Codex 等待本地构建、仿真和实验。一次提交多个任务，谁先完成就处理谁。任务的输出和状态保存在磁盘上，关闭等待窗口后也能取回结果。
+**别再让 AI Agent 隔几秒轮询一次长命令、白白烧光上下文 Token 了。**  
+在 Windows 上一次性甩出一批构建、测试或仿真任务——谁先跑完就先处理谁，关掉终端也不丢状态、不漏进程。既能当独立的 `ltr` CLI 用，也能作为 Skill 交给 OpenAI Codex 自动调度。
 
-**[下载 Windows 安装包 · v1.1.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.1.0/local-task-runner-1.1.0-windows.zip)** · [发行说明](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [验证记录](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[下载 Windows 安装包 · v1.1.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.1.0/local-task-runner-1.1.0-windows.zip)** · [发行说明](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [实测与对照记录](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT 许可](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![两项任务同时启动，quick 约一秒后完成，slow 继续运行到第五秒](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
-**什么时候值得用？** 如果只要等一个进程，PowerShell 已经能做到。我们在本机用两种方式跑了同样的 14 个测试，运行期间均未记录到模型计量响应。使用 `ltr` 时，首个终端退出后，第二个终端找回了仍在运行的任务。重提同一批次后，两个任务的 PID 都没有改变。[查看对照过程](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md)。
+## 为什么要造这个轮子？
 
-**每个批次由一个独立 Python 进程监管，结束后自行退出。** 使用 Windows Job Object 和 SQLite，无需额外的模型、服务、网络端口或第三方 Python 包。客户端需要保持工具调用，结束模型轮次后不会自行唤醒闲置对话。
+只要你在 Windows 上用 AI 编程助手跑过耗时的编译、FPGA 综合布线、大规模单测或仿真实验，大概率都踩过这两个坑：
 
-## 一键安装到当前用户
+1. **轮询税太重。** 终端超时时间一到就把控制权交还模型，模型为了问一句“跑完没？”反复重发整段上下文，Token 蹭蹭掉。
+2. **终端一断全变黑盒。** 会话断连或者误关窗口后，根本不知道哪个子任务跑完了、后台还有没有僵尸进程、重跑会不会把产物搞乱。
 
-适用于 64 位 Windows 10/11、64 位 CPython 3.11+、本地 NTFS 目录。需要可用的 `py -3` 或 `python.exe`。推荐使用常驻的 Python 安装。任务可以单独使用自己的虚拟环境。
+`ltr` 用的是最朴素但最稳的方案：**每个批次起一个跑完即退的轻量 Python 监督进程，靠 Windows Job Object 锁死整棵进程树，靠 SQLite 持久化状态。** 无常驻服务、无网络端口、零第三方依赖、不需要管理员权限，也不用任何额外 API Key。
 
-1. 下载 [v1.1.0 Windows ZIP](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.1.0/local-task-runner-1.1.0-windows.zip)，解压到本地，双击 **install.cmd**。请在普通用户账户下执行。
-2. 完全退出并重新打开终端和 Codex。新开 PowerShell，执行 `ltr --version` 和 `ltr --home`。可从任意工作目录调用。
-3. 在任意受信任的项目中新建 Codex 会话，输入 `$local-task-runner`。也可以让 Codex 按任务自动选择 [Skill](https://github.com/CHOCH2R/local-task-runner/blob/main/.agents/skills/local-task-runner/SKILL.md)。
+> **说句实在话：** 如果你只想死等单个进程，原生 PowerShell 也能做到——在我们的[本机对照实验](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md)里，两者跑同一套 14 项测试，等待期间都录得 0 次模型计量响应。`ltr` 真正值回票价的地方在于**多任务依赖编排、`wait_any` 先到先得、换个终端直接续命、防重复提交，以及干干净净的进程树回收**。另外也要明确边界：Skill 能在宿主允许时把等待收敛进一次长工具调用，但一轮对话结束后，它无法隔空唤醒闲置的 Codex 线程。
 
-已安装 Git 和 Python 的用户也可在 PowerShell 运行一行命令。
+## 30 秒安装（仅当前用户）
+
+需要 **64 位 Windows 10/11**、**64 位 CPython 3.11+**（`py -3` 或 `python.exe`）以及本地 NTFS 目录。推荐用常驻的 Python 安装，具体任务仍然可以跑各自的虚拟环境。
+
+1. 下载并解压 [v1.1.0 Windows ZIP](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.1.0/local-task-runner-1.1.0-windows.zip)，在普通用户账户下双击 **`install.cmd`**。
+2. 彻底重启终端和 Codex，新开一个 PowerShell 验一下：
+   ```powershell
+   ltr --version
+   ltr --home
+   ```
+3. 打开任意受信任的项目，在 Codex 里敲 `$local-task-runner`（或者让 Codex 按场景自动触发 [Skill](https://github.com/CHOCH2R/local-task-runner/blob/main/.agents/skills/local-task-runner/SKILL.md)）。
+
+习惯用 Git？一条 PowerShell 命令搞定：
 
 ```powershell
 git clone --depth 1 --branch v1.1.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
-默认安装在 `%LOCALAPPDATA%\local-task-runner`。安装器只给当前用户的 PATH 追加专用 bin 目录，在 [Codex 用户 Skill 目录](https://developers.openai.com/codex/skills/) 创建指向安装目录的 NTFS 目录联接。不会修改 AGENTS.md、config.toml、系统 PATH 或其他人的配置。已有同名 Skill、其他 ltr 命令或非本工具管理的目录会阻止安装。
+默认装在 `%LOCALAPPDATA%\local-task-runner`，只往当前用户的 `PATH` 追加专用 `bin` 目录，并在 [Codex 用户 Skill 目录](https://developers.openai.com/codex/skills/) 创建一个 NTFS 目录联接。绝不碰系统 `PATH`、`AGENTS.md` 或 `config.toml`；遇到同名 Skill、已有 `ltr` 命令或非本工具托管目录也会主动停下，绝不硬覆盖。
 
-如需指定盘符，**首次安装时**在源码目录使用以下命令，每次检查、升级、卸载时传入相同的 `--root`。选一个新的、仅本人可管理的独立子目录，避开仓库、共享目录和虚拟环境。路径中不要包含分号或百分号。
+想装到别的盘（比如 `D:` 或 `E:`）？**首次安装时**在解压目录改跑下面这两条——挑一个项目之外的私有空目录（路径里别带 `;` 或 `%`），之后检查、升级、卸载都传同一个 `--root` 就行：
 
 ```powershell
 python -I -S -B install.py install --root "D:\MyTools\local-task-runner-user"
 python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 ```
 
-## 第一次运行
+## 5 秒上手体验
 
-在解压的源码目录执行。安装版还会在安装目录的 `app` 下放置 `example.json`。运行其他项目时，使用计划文件的绝对路径或相对当前目录的路径。
+仓库自带的 [example.json](https://github.com/CHOCH2R/local-task-runner/blob/main/example.json) 里，`quick`（约 1 秒）和 `slow`（约 5 秒）同时起跑。`quick` 一结束 `submit --wait` 立刻返回给你处理，此时 `slow` 还在后台稳稳跑着；就算你把终端关了，换个窗口敲 `ltr recover demo-1` 一样能把账本找回来。
+
+**直接对 Codex 说：**
+
+> 用 `$local-task-runner` 跑 `example.json`，批次 `demo-2`。谁先完成就先检查并确认谁，把等待留在工具内部，别反复查进度。
+
+**或者自己在 PowerShell 里手动试一遍**（安装目录的 `app/` 下也放了一份 `example.json`）：
 
 ```powershell
 ltr submit demo-1 example.json --wait
@@ -47,31 +65,64 @@ ltr collect demo-1 slow
 ltr recover demo-1
 ```
 
-quick 约 1 秒完成，slow 约 5 秒。已同时完成时，第一次等待会返回两项。同一计划重复提交会返回 `duplicate:true`。要重新运行示例，换一个新的批次 ID。不同项目共享一个状态库根目录，请用项目名前缀区分批次。
+如果两项都跑完了，第一次等待会把两个结果一块儿交给你。用相同 ID 重提同一份计划完全幂等（返回 `duplicate:true`，PID 不变）；真想重跑一遍，换个新批次 ID 即可。因为多个项目共用一个状态根目录，建议批次 ID 带上项目名前缀。
 
-**在 Codex 里直接说**
+## 命令速查
 
-> 用 $local-task-runner 跑 example.json，批次 demo-2。谁先完成就处理谁，检查并确认结果后继续等其余任务，不要反复查进度。
+每条命令都返回单行紧凑 JSON，方便脚本和 Agent 直接解析。如果直接从源码目录跑，把 `ltr` 换成 `python -B runner.py`（注意源码版默认状态库在仓库 `.ltr`，安装版在安装目录的 `state`）。
 
-普通 shell 也可以保持长调用。Skill 包含 functions.exec 的单次等待示例，在工具内部处理 shell 的分段返回。外层工具到期或客户端强制终止时仍可能需要模型参与。宿主无法持续等待时保留批次 ID，之后用 recover 查看。客户端、工作区权限和沙箱可能限制跨目录访问，工具不会扩大权限。
+> **关于 `run` 与 `summary`：** 这两个整批工作流命令位于 `main` 分支（可用 `ltr --version` 核对），比上方 v1.1.0 压缩包更新——需要直接从本仓库源码运行或重新安装。
 
-## 命令
+### 一条龙整批运行与续接
 
-以下命令均以 `ltr` 开头。使用源码时以 `python -B runner.py` 替代，注意源码和安装版默认状态目录不同。计划文件为 UTF-8 JSON，用 `-` 读取标准输入。正常返回一行 JSON。CLI 退出码 0 表示请求已处理，任务是否成功看每项 `state`。
+大多数时候，直接用 `ltr run` 就够了：
 
-| 命令 | 行为 |
+```powershell
+ltr run demo-3 example.json
+ltr summary demo-3
+ltr run demo-3
+```
+
+第一条一次提交、等所有分支跑完、原子收单并打印汇总 JSON；客户端断了就用 `ltr summary` 看一眼全局进度，再跑不带计划文件的 `ltr run demo-3` 接回原批次（不传计划文件绝不会误启动新任务）。每批只留一个消费者来收单。
+
+| 命令 | 说明 |
 |---|---|
-| `submit BATCH FILE [--wait]` | 提交后立即返回监督器 PID，加 `--wait` 时阻塞到首组事件。批次 ID 与规范化计划绑定，同名异参会报错。 |
-| `wait_any BATCH [ID ...]` | 在一个批次中等待任意指定任务。省略 ID 时等整个批次中的任意任务。默认合并 200 ms 内到达的结果。 |
-| `collect BATCH ID [ID ...]` | 原子确认已经结束的任务，返回结果。每个 ID 只有首次确认时得到 `new:true`。重复调用也能查看结果。 |
-| `cancel BATCH ID [ID ...]` | 请求取消排队或运行中的任务。返回的是请求状态，继续等待以确认终态。已在校验产物的进程已结束。 |
-| `recover BATCH [ID ...]` | 返回当前状态和历史结果，不消费。已结束项按结束时间在前，其余按提交顺序。 |
+| `ltr run BATCH [FILE] [--timeout 秒] [--results]` | 提交或接回原批次，跑完并统一收单。全部成功退出码为 `0`；存在终态失败或请求出错为 `1`；等待超时或无法核实监督进程且仍有在途任务为 `3`（后台继续跑）。 |
+| `ltr summary BATCH [--results]` | 只读拍快照，不消费结果；同样会检测监督进程是否意外死亡。 |
 
-两种等待方式都接受 `--timeout 秒数` 和 `--merge-ms 毫秒数`。等待超时时返回 `timed_out:true`，后台任务继续。已全部消费时返回 `drained:true`。只要尚未 collect，下一次等待仍会交付同一结果。批次 ID 和任务 ID 用 1 到 64 位小写字母、数字、下划线、短横线，开头用字母或数字。
+摘要包含各状态计数、最多各 8 条在途/失败任务线索、日志路径、截断与临时目录残留计数，以及总 CPU 时间、单作业峰值内存和从批次登记算起的墙上时间（旧版批次墙时为 `null`）。`collected_now` 记录本次新确认的条数（包含失败项）。想看全量字段随时 `ltr recover`。
 
-## 计划与资源
+### 可选的结构化结果校验（`result`）
 
-完整示例见 [example.json](https://github.com/CHOCH2R/local-task-runner/blob/main/example.json)。下面展示常用字段。先声明依赖，后声明使用它的任务。下例假设当前目录有相应脚本。
+如果任务本身会产出一份机器可读的 JSON 报告，在任务配置里加上 `"result": "result.json"`，`ltr` 会在任务退出后自动做严格校验并固化快照。比如任务同时声明了 `"artifacts": {"out/report.json": null}`，报告可以长这样：
+
+```json
+{"status":"success","metrics":{"rows":304},"checks":{"complete":true},"artifacts":["out/report.json"]}
+```
+
+- 只有 `status`（`"success"`）是必填项。路径必须是 `cwd` 内唯一、无链接、启动前不存在的相对路径（已有旧文件会直接拦住启动）。
+- 上限 64 KiB，`metrics`（有限数值）和 `checks`（必须全为 `true`）各最多 128 项，键名限 1–64 个字母、数字、`_`、`.` 或 `-`。重复键、未知字段、检查失败或未在 `artifacts` 里声明的产物名都会判 `invalid_result` 并阻断下游。
+- 计划里声明的 `artifacts` 依然单独校验。校验通过的快照只会在显式加 `--results` 时随 `run` / `summary` 返回，仅在允许披露的上下文中开启。
+
+### 逐事件精细控制
+
+需要“每完一个就做一次决策”时，用下面这组底层原语：
+
+| 命令 | 说明 |
+|---|---|
+| `ltr submit BATCH FILE [--wait]` | 启动批次并返回监督器 PID；加 `--wait` 阻塞到首组结果。批次 ID 与规范化计划强绑定，同名异参直接拒绝。 |
+| `ltr wait_any BATCH [ID ...]` | 等待指定任务里的任意一个完成；不填 ID 则等整个批次。 |
+| `ltr collect BATCH ID [ID ...]` | 原子确认已结束的任务。同一个 ID 只有首次确认得到 `new:true`，重复调用仍可查看结果。 |
+| `ltr cancel BATCH ID [ID ...]` | 请求取消排队或运行中的任务；继续等待以确认最终状态。 |
+| `ltr recover BATCH [ID ...]` | 查看所有任务状态和历史记录但不消费；已完成项按结束时间排在前面。 |
+
+- 除 `run` 外，CLI 退出码 `0` 仅代表请求本身被处理，任务成败请看每项的 `state`。
+- `submit --wait` 和 `wait_any` 支持 `--merge-ms`（默认 `200` ms）合并几乎同时到达的事件；所有等待都支持 `--timeout 秒`（`timed_out:true` 只结束客户端等待，后台继续跑）。
+- 没 `collect` 之前，结果在下次等待时可安全重放；全部消费完返回 `drained:true`。ID 限 1–64 位小写字母、数字、`_`、`-`，且以字母或数字开头。
+
+## 编写你自己的任务计划
+
+保存为 UTF-8 JSON（或用 `-` 从标准输入喂进去），前置依赖写在前面：
 
 ```json
 {
@@ -99,39 +150,34 @@ quick 约 1 秒完成，slow 约 5 秒。已同时完成时，第一次等待会
 }
 ```
 
-- `argv` 直接启动可执行文件，参数按数组传递。用绝对路径可固定工具版本。PowerShell 脚本请显式调用 `pwsh.exe -NoProfile -File ...`。标准输入关闭。`cwd` 相对提交目录解析，默认是提交目录。带目录的相对程序路径（如 `./.venv/Scripts/python.exe`）相对任务 cwd 解析，裸程序名只查 PATH 中的绝对目录。仅安装 py 启动器时，可用 `py -3 -c "import sys; print(sys.executable)"` 查到绝对路径。
-- 每批 1 至 256 项，默认并行 2 项，最多 32 项。仅当所有前置任务均为 `succeeded` 时才运行，否则为 `blocked`。设置 `decision_exit` 后，指定非零退出码产生 `needs_input`，依赖它的项会标记 `blocked`。取得决定并检查副作用后，用新批次显式提交允许继续的部分。其他非零退出码为 `failed`。
-- 每批按配置预留内存，默认总量 4096 MiB，单任务默认取 2048 MiB 和批次总量中的较小值。为小预算并行任务显式设置单项上限。每个 Job Object 对整棵进程树限制提交内存。Windows 报告 Job 内存限制事件时，终态附带 `memory_limit_hit:true`。这是观察到的分配拒绝，程序可以捕获并继续，最终状态仍以退出码和产物为准。事件不保证送达，缺少字段不能排除内存不足。不同批次独立计量。
-- `timeout` 默认 86400 秒，只计算任务执行时间。超时、取消、根进程退出时回收子孙进程。请让根进程等待其工作完成。SHA-256 校验在进程树退出之后进行。
-- `artifacts` 的键是工作目录内相对路径，值为 null 时只检查非空普通文件，或填 64 位小写 SHA-256。显式给出空文件的 SHA-256 时允许零字节标记文件。校验失败为 `invalid_artifact`。避免复用旧产物，存在性检查无法证明文件由本轮创建。
-- `log_mb` 默认每路日志最多 16 MiB，默认超限后继续读取管道，保留每路前段及最后 64 KiB，合计不超过限额。终态的 `stdout_log`、`stdout_bytes`、`stdout_truncated` 分别为路径、累计读取字节和截断标记，stderr 同理。截断日志在拼接处可能跨行或切开多字节字符。需要完整原始证据时让工具另写文件，或增大限额。设 `log_overflow` 为 `terminate` 可恢复旧版超限即终止的 `log_limit` 行为。
-- 状态盘或对应工作盘可用空间低于 `reserve_mb`（默认 256 MiB）时停止受影响的任务。约每秒检查一次空间，无法硬限制第三方程序的任意文件写入。磁盘写满可能导致无法落盘。
-- 工具继承当前权限和环境，适用于可信且已获准执行的命令。Job Object 负责资源与生命周期，无法隔离恶意程序。请勿提交来自不可信来源的计划或明文凭据。`env` 可覆盖每个任务的环境变量，键不区分大小写，值为字符串。三个保留键 TEMP、TMP、TMPDIR 指向任务独有的 `t-ID/tmp`。进程树退出后清理该临时目录，无法清理时标注 `temp_retained:true`。需要保存的产物须写到其他位置。外部程序自己的缓存和输出位置由其配置决定。
+- **启动方式（`argv` / `cwd` / `env`）：** `argv` 直接按数组拉起可执行文件，不经过 shell 拼接。跑脚本请显式写解释器（如 `python` 或 `pwsh.exe -NoProfile -File ...`）。`cwd` 相对提交目录解析；带目录的相对程序路径（如 `./.venv/Scripts/python.exe`）相对任务 `cwd` 解析；裸程序名只查 `PATH` 里的绝对目录。标准输入默认关闭。`env` 可按任务覆盖环境变量（字符串键值）；`TEMP`、`TMP`、`TMPDIR` 由工具接管并隔离到各自的 `t-ID/tmp`，退出后自动清理（清不掉会标 `temp_retained:true`）。
+- **依赖与人工决策门：** 只有所有 `after` 前置任务都是 `succeeded` 才会放行下游，否则标 `blocked`。配置非零 `decision_exit`（例如 `42`）可产出 `needs_input`；人工拍板后，用新批次 ID 提交被批准的后续步骤。
+- **并发与内存预算：** 单批 1–256 项，`parallel` 默认 `2`（上限 `32`）。批次默认内存预算 `4096` MiB，单任务默认取 `2048` MiB 与批次总量的较小值。Windows Job Object 会卡住整棵进程树的提交内存；当系统上报内存超限事件时终态会带上 `memory_limit_hit:true`（仅作诊断信号，缺省不代表一定没 OOM）。
+- **超时与进程树回收：** 默认超时 `86400` 秒。根进程退出、超时或取消时，Windows 会一锅端掉所有子孙进程——请确保根进程自己等完需要的子进程，如果程序需要写检查点，优先走应用自带的优雅停机。
+- **产物校验（`artifacts`）：** 键为 `cwd` 内相对路径。填 `null` 要求非空普通文件；填 64 位小写 SHA-256 则精确校验内容（允许显式校验 0 字节标记文件）。失败记 `invalid_artifact`。尽量用新路径，避免把旧文件当成本轮产物。
+- **日志管理（`log_mb` / `log_overflow`）：** 每路日志默认上限 `16` MiB。默认 `truncate` 模式下会继续抽干管道不阻塞程序，只保留开头和最后 64 KiB，终态附带 `stdout_log`、`stdout_bytes`、`stdout_truncated`（`stderr` 同理）。若希望日志一超标就立刻杀掉任务，把 `log_overflow` 设为 `terminate`（终态为 `log_limit`）。
+- **磁盘保护：** 约每秒检查一次状态盘和工作盘剩余空间，低于 `reserve_mb`（默认 `256` MiB）即停止受影响任务。
 
-## 可靠性与恢复
+## 崩溃恢复与安全边界
 
-用 `ltr --home` 查看状态目录。安装版位于安装目录的 `state`，源码版位于仓库的 `.ltr`。每个批次在 `b-BATCH/` 保存独立 SQLite 数据库、`supervisor.log` 和 `t-ID/stdout.log`、`t-ID/stderr.log`。可在调用前用 `$env:LTR_HOME='D:\TaskState'` 指定另一个专用目录的绝对路径。保持路径不变，限制目录访问权限。原始输出可能包含敏感信息和恶意指令，默认结果不含日志。不要把日志拼入唤醒消息。
+每个批次的监督进程都会**先把结果写进 SQLite 提交事务，再触发本地 Win32 事件**；等待端同时每 2 秒在本地复核一次，不怕丢信号也不怕监督器暴毙。运行 `ltr --home` 可查看状态根目录（可用 `$env:LTR_HOME='D:\TaskState'` 指定其他私有绝对路径），日志放在 `b-BATCH/t-ID/stdout.log` 和 `stderr.log`。
 
-提交时先在 SQLite 写事务里登记批次，监督器验证提交已生效和自己的进程身份后才启动任务。创建进程时由 Windows 同步关联 [Job Object](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)。监督器等进程句柄和控制事件。结果先提交事务，再发本地事件。等待端在启动和收到事件时读数据库，每两秒在本地复核一次，以处理丢信号或监督器崩溃。
-
-| 证据 | 可以判断什么 |
+| 你看到的信号 | 它能证明什么 |
 |---|---|
-| 进程退出码和资源统计 | 根进程退出并完成进程树清理。没有启动的任务无退出码。 |
-| 读到终态行及 `ended` | 完成记录已提交。时间戳在写入时采样，包含清理和产物检查。 |
-| Windows 事件 / CLI 消息 ID | 仅表示本地提示已发出或 CLI 接受入队。Windows 事件不持久化。 |
-| `received` | 等待程序首次读到结果的时间，早于合并等待和 JSON 返回。与外部会话是否收到消息无关。 |
-| 目标会话出现对应消息和新一轮运行记录 | 分别证明外部消息接收和会话实际恢复。此版本不自动发送或推断这两项。 |
-| `consumed` | collect 已提交确认。后续外部操作仍需要自己的幂等机制。 |
+| 退出码 + 资源统计 | 根进程已退且进程树清理完成（未启动的任务无退出码）。 |
+| 终态 + `ended` | 完成记录已落盘提交（时间戳包含清理和产物校验）。 |
+| Win32 事件 | 只是一次非持久化的本地提醒。 |
+| `received` / `consumed` | 分别记录等待端首次读取和 `collect` 提交确认；不代表外部业务动作已完成。 |
 
-1. 客户端中断后先 `recover BATCH`。仍在执行就继续 `wait_any`。丢失通知也能从数据库取回。已确认的结果也可用 recover 重读。
-2. 监督器异常退出会触发 Windows 回收进程树。下一次查询将未完成项标为 `interrupted`，包括排队中的任务。先核实外部副作用和产物，确认重试安全后再用新批次提交必要部分。工具不主动重跑。
-3. 若 PID 查询被拒绝，新版用监督器持有的文件锁独立核验。旧版没有锁证据时，recover 会标记 `owner_unverified`，请以原提交账户核查。不可据此推断任务已经停止。
-4. `cleanup_error` 表示未能确认进程树和管道完成回收。先核对进程身份、资源占用与外部产物，再决定是否重试。取消和超时会直接终止仍在执行的进程树。程序需要保存检查点时，优先使用程序自己的正常停止机制。退出已被观察到时，后到的取消请求不覆盖实际退出结果。
-5. 磁盘耗尽时先释放空间，保留状态库再恢复。数据库损坏或状态不确定时停止自动重试。删除状态库会同时删除防重依据。
+1. **客户端断了？** 先 `ltr recover BATCH`，还在跑就接着 `ltr wait_any BATCH`（或 `ltr run BATCH`）。
+2. **监督器意外退了？** Windows 会通过 `KILL_ON_JOB_CLOSE` 自动回收进程树，下次查询把未完成项标成 `interrupted`。如果 PID 查询被拒，新版会用监督器持有的文件锁独立核验；旧版无锁证据时标 `owner_unverified`。碰到 `cleanup_error` 或 `owner_unverified`，务必先核对进程和外部副作用再决定是否重试。
+3. **删库注意：** 删除状态库会连带删掉防重记录。
+
+> **安全边界：** `ltr` 直接继承你当前账户的权限和环境变量。Job Object 管的是资源与进程生命周期，**不是**恶意代码沙箱。请只运行你信任并授权的计划，别把明文密钥写进 JSON，也永远把任务日志当成不可信数据——不要把原始日志直接拼进给 AI 的指令里。
 
 ## 检查、升级与卸载
 
-在源码目录中运行。安装到了自定义目录时，下面每条管理命令都要追加 `--root "你的安装路径"`。
+先结束或取消在途批次，再在源码目录按需跑**其中一条**（自定义过安装路径就带上原来的 `--root`；升级时在新版本源码目录运行 `install`）：
 
 ```powershell
 python -I -S -B install.py check
@@ -139,14 +185,14 @@ python -I -S -B install.py install
 python -I -S -B install.py uninstall
 ```
 
-分别用于核验、更新、卸载。检查会核对安装文件摘要、用户 PATH、Skill 目标和启动器。需要升级时从新版本源码重新安装。操作前先完成或取消在途批次，勿同时运行多个安装器。安装器会拒绝覆盖校验不符的文件。启动器不改终端代码页。Python 路径含非 ASCII 字符时，优先使用用户目录变量或 Windows 短路径。若两者不可用，需从纯 ASCII 路径下的解释器安装。
+卸载会清掉受管程序、`ltr` 入口、用户 `PATH` 项和 Skill 联接，同时**保留你的任务状态记录和安装标记**，完全干净、没有计划任务也没有系统服务。操作完重启终端和 Codex 即可。如果新终端找不到 `ltr`，检查 `Get-Command ltr -All` 或直接调用 `bin\ltr.cmd`。（若 Python 装在用户目录外的非 ASCII 路径且没有 Windows 短路径，请改用纯 ASCII 路径下的 Python 安装。）
 
-卸载会移除受管程序、专用命令入口和 Skill 联接，保留任务状态、安装标记和用户文件。重开终端和 Codex 以刷新环境。确认不需要结果和防重记录后，可手动删除专用目录。没有计划任务、常驻服务或系统级安装。
+在仓库目录随时可以跑真进程测试套件：
 
-- 找不到 ltr 时，先在新终端执行 `Get-Command ltr -All`，检查是否打开了旧终端的子窗口。可直接调用安装目录的 `bin\ltr.cmd`。
-- 无法发现 Skill 时，检查 Codex 是否使用同一个 Windows 账户及项目是否限制 Skill。查看用户的 `.agents\skills\local-task-runner` 联接目标，避免手动复制出重名项。
-- 若要使用其他解释器，在任务 argv 首项指定其绝对路径。不要把任务脚本的参数直接拼成 shell 命令。传给 ltr 的批次名和计划路径应由调用者控制。脚本含中文时优先传 UTF-8 文件，避免 Windows PowerShell 5.1 管道转码。
+```powershell
+python -B -m unittest -v test_runner test_install
+```
 
-在仓库目录运行 `python -B -m unittest -v test_runner test_install`，使用真实 Windows 子进程和独立临时目录。安装测试使用临时 HKCU 子键和独立 Skill 路径，不改用户 PATH。详见 [验证记录](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md)。MIT 许可。
+反馈问题时请附上 Windows、Python、Codex 与 `ltr` 版本、最小复现计划和观察到的任务状态（记得脱敏私人路径和日志）。
 
-[报告问题或分享使用场景](https://github.com/CHOCH2R/local-task-runner/issues/new) · [SKILL.md](https://github.com/CHOCH2R/local-task-runner/blob/main/.agents/skills/local-task-runner/SKILL.md) · [example.json](https://github.com/CHOCH2R/local-task-runner/blob/main/example.json)
+[提 Issue 或分享你的用法](https://github.com/CHOCH2R/local-task-runner/issues/new) · [SKILL.md](https://github.com/CHOCH2R/local-task-runner/blob/main/.agents/skills/local-task-runner/SKILL.md) · [example.json](https://github.com/CHOCH2R/local-task-runner/blob/main/example.json)
