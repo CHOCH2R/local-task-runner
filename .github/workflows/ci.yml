@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Windows · Python ${{ matrix.python-version }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }} (x64)
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          architecture: x64
+
+      - name: Check CLI version
+        shell: pwsh
+        run: python -B runner.py --version
+
+      - name: Run integration and installer tests
+        shell: pwsh
+        run: python -B -m unittest -v test_runner test_install
+
+      - name: Check README links
+        shell: pwsh
+        run: |
+          python -c "import pathlib, re; root=pathlib.Path('.'); files=[root/'README.md', *sorted((root/'docs').glob('README.*.md'))]; bad=[(f.name, m) for f in files for m in re.findall(r'https://github\.com/CHOCH2R/local-task-runner/blob/main/([^)\s]+)', f.read_text(encoding='utf-8')) if not (root/m).exists()]; print('Checked', len(files), 'READMEs'); assert not bad, f'Broken links: {bad}'"

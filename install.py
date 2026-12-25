@@ -34,6 +34,13 @@ def require(ok, error):
         raise ValueError(error)
 
 
+def say(message):
+    try:
+        print(message)
+    except UnicodeEncodeError:
+        print(message.encode("ascii", "backslashreplace").decode("ascii"))
+
+
 def remove_empty(path):
     try:
         path.rmdir()
@@ -192,7 +199,7 @@ def run(action, root, key):
     if action == "check":
         require(linked and matches and metadata["files"], "missing installation, skill or user PATH")
         subprocess.run([root / "bin/ltr.cmd", "--version"], check=True, cwd=root)
-        print(f"Verified user PATH, app files and skill: {SKILL} -> {target}")
+        say(f"Verified user PATH, app files and skill: {SKILL} -> {target}")
         return
     removing = action == "uninstall"
     if removing and not metadata["files"]:
@@ -249,8 +256,8 @@ def run(action, root, key):
         rollback.pop_all()
     if updated != path:
         notify()
-    print("Uninstalled. Retained state and install marker." if removing else
-          f"Installed {root / 'bin/ltr.cmd'} and {SKILL}. Restart terminals and Codex.")
+    say("Uninstalled. Retained state and install marker." if removing else
+        f"Installed {root / 'bin/ltr.cmd'} and {SKILL}. Restart terminals and Codex.")
 
 
 if __name__ == "__main__":
