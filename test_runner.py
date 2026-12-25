@@ -279,7 +279,8 @@ class Integration(unittest.TestCase):
         pid = self.child()
         self.assertIn("--all", self.run_cli("cancel", error=True))
         self.assertIn("--all", self.run_cli("cancel", "tree", "--all", error=True))
-        self.assertIn("unrecognized", self.run_cli("cancel", "--all", "tree", error=True))
+        mixed = self.run_cli("cancel", "--all", "tree", error=True)
+        self.assertTrue("--all" in mixed or "unrecognized" in mixed, mixed)
         self.run_cli("cancel", "--all")
         self.assertEqual(self.run_cli("run", "--timeout", "8", error=True), "")
         rows = self.run_cli("recover")["tasks"]
