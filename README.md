@@ -5,7 +5,7 @@
 **Stop letting AI agents burn tokens polling long Windows commands.**  
 Fire off a batch of builds, test suites, or simulations once, react to whichever job finishes first, and close your terminal without losing a single result. Works standalone as the `ltr` CLI or seamlessly as a skill for OpenAI Codex.
 
-**[Download for Windows · v1.2.1](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.1/local-task-runner-1.2.1-windows.zip)** · [Release notes](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Benchmarks & Validation](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT License](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[Download for Windows · v1.2.1](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.1/local-task-runner-1.2.1-windows.zip)** · [![CI](https://github.com/CHOCH2R/local-task-runner/actions/workflows/ci.yml/badge.svg)](https://github.com/CHOCH2R/local-task-runner/actions/workflows/ci.yml) · [Release notes](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Benchmarks & Validation](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT License](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![The quick job finishes after about one second. The slow job continues to five seconds.](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 

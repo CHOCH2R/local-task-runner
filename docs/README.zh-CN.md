@@ -5,7 +5,7 @@
 **别再让 AI Agent 隔几秒轮询一次长命令、白白烧光上下文 Token 了。**  
 在 Windows 上一次性甩出一批构建、测试或仿真任务——谁先跑完就先处理谁，关掉终端也不丢状态、不漏进程。既能当独立的 `ltr` CLI 用，也能作为 Skill 交给 OpenAI Codex 自动调度。
 
-**[下载 Windows 安装包 · v1.2.1](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.1/local-task-runner-1.2.1-windows.zip)** · [发行说明](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [实测与对照记录](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT 许可](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[下载 Windows 安装包 · v1.2.1](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.1/local-task-runner-1.2.1-windows.zip)** · [![CI](https://github.com/CHOCH2R/local-task-runner/actions/workflows/ci.yml/badge.svg)](https://github.com/CHOCH2R/local-task-runner/actions/workflows/ci.yml) · [发行说明](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [实测与对照记录](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT 许可](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![两项任务同时启动，quick 约一秒后完成，slow 继续运行到第五秒](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
