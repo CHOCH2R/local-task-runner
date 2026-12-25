@@ -1,5 +1,6 @@
 """Local Task Runner for Windows. Supervise one batch of commands per ID."""
 import argparse
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import hashlib
@@ -25,7 +26,7 @@ HERE = Path(__file__).resolve().parent
 INSTALLED = Path(__file__).name == "__main__.py"
 ROOT = Path(os.getenv("LTR_HOME", HERE.parent / "state" if INSTALLED else HERE / ".ltr"))
 ACTIVE = ("queued", "running", "checking")
-VERSION = "1.1.0"
+VERSION = "1.2.0.dev0"
 
 
 def require(condition, message):
@@ -74,9 +75,11 @@ def plan(data):
     tasks = data["tasks"]
     require(isinstance(tasks, list) and 1 <= len(tasks) <= 256, "expected 1..256 tasks")
     ids = set()
+    reports = set()
     for t in tasks:
         require(isinstance(t, dict) and set(t) <= {
-            "id", "argv", "cwd", "after", "timeout", "memory_mb", "artifacts", "decision_exit", "env"
+            "id", "argv", "cwd", "after", "timeout", "memory_mb", "artifacts", "decision_exit", "env",
+            "result"
         }, "invalid task keys")
         key = name(t["id"])
         deps = t.setdefault("after", [])
@@ -111,6 +114,10 @@ def plan(data):
             require(path and not Path(path).anchor and (cwd / path).resolve().is_relative_to(cwd),
                     "output outside working directory")
             require(digest is None or re.fullmatch("[0-9a-f]{64}", digest), "invalid SHA256")
+        if "result" in t:
+            file = report_path(t)
+            require(file not in reports, "tasks must have distinct result files")
+            reports.add(file)
     return data
 
 
@@ -133,7 +140,7 @@ def submit(folder, spec):
     folder.mkdir(parents=True, exist_ok=True)
     with closing(connect(folder)) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        db.execute("CREATE TABLE IF NOT EXISTS owner (fingerprint TEXT, pid INTEGER, born INTEGER)")
+        db.execute("CREATE TABLE IF NOT EXISTS owner (fingerprint TEXT, pid INTEGER, born INTEGER, started REAL)")
         old = db.execute("SELECT * FROM owner").fetchone()
         if old:
             require(old["fingerprint"] == fingerprint, "batch ID already bound to another plan")
@@ -159,7 +166,7 @@ def submit(folder, spec):
             child.stdin.write(raw)
         born = win.identity(child.pid)
         require(born, "supervisor failed during startup")
-        db.execute("INSERT INTO owner VALUES (?,?,?)", (fingerprint, child.pid, born))
+        db.execute("INSERT INTO owner VALUES (?,?,?,?)", (fingerprint, child.pid, born, time.time()))
     return {"duplicate": False, "pid": child.pid}
 
 
@@ -177,6 +184,50 @@ def artifacts_ok(task):
                 if hashlib.file_digest(data, "sha256").hexdigest() != expected:
                     return False
     return True
+
+
+def report_path(task):
+    cwd = Path(task["cwd"])
+    rel = task["result"]
+    require(isinstance(rel, str) and rel and ":" not in rel and not Path(rel).anchor,
+            "result must be a relative path")
+    path = cwd / rel
+    require(path.resolve() == path and path != cwd and path.is_relative_to(cwd),
+            "use a result path inside cwd without links or ..")
+    return path
+
+
+def unique_fields(pairs):
+    obj = dict(pairs)
+    require(len(obj) == len(pairs), "duplicate result field")
+    return obj
+
+
+def read_result(task):
+    path = report_path(task)
+    entry = path.lstat()
+    require(stat.S_ISREG(entry.st_mode) and not entry.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+            "expected a regular result file")
+    with path.open("rb") as stream:
+        require(os.fstat(stream.fileno()).st_nlink == 1, "result file has multiple hard links")
+        raw = stream.read(65537)
+    require(len(raw) <= 65536, "result exceeds 64 KiB")
+    doc = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_fields)
+    require(isinstance(doc, dict) and doc.keys() <= {"status", "metrics", "checks", "artifacts"}
+            and doc.get("status") == "success", "invalid result status or fields")
+    for key in ("metrics", "checks"):
+        data = doc.get(key, {})
+        require(isinstance(data, dict) and len(data) <= 128 and all(
+            re.fullmatch(r"[\w.-]{1,64}", k) for k in data), "invalid result fields")
+        if key == "metrics":
+            require(all(type(v) in (int, float) and math.isfinite(v) for v in data.values()),
+                    "expected finite numeric metrics")
+        else:
+            require(all(v is True for v in data.values()), "result check failed")
+    outputs = doc.get("artifacts", [])
+    require(isinstance(outputs, list) and all(isinstance(p, str) and p in task["artifacts"]
+            for p in outputs) and len(outputs) == len(set(outputs)), "undeclared result artifact")
+    return doc
 
 
 def finalize(task, tmp, result):
@@ -197,7 +248,13 @@ def finalize(task, tmp, result):
                 result = "invalid_artifact"
         except (OSError, RuntimeError):
             result = "invalid_artifact"
-    return result, retained
+    report = None
+    if result == "succeeded" and "result" in task:
+        try:
+            report = read_result(task)
+        except (ValueError, OSError, RuntimeError, OverflowError):
+            result = "invalid_result"
+    return result, retained, report
 
 
 def supervise(folder, lease):
@@ -221,10 +278,10 @@ def supervise(folder, lease):
     checks = {}
     pool = ThreadPoolExecutor(max_workers=2)
 
-    def finish(key, result, **detail):
-        state[key] = result
+    def finish(key, outcome, **detail):
+        state[key] = outcome
         db.execute("UPDATE task SET state=?,detail=?,ended=? WHERE id=?",
-                   (result, json.dumps(detail), time.time(), key))
+                   (outcome, json.dumps(detail), time.time(), key))
         win.check(win.signal(wake))
 
     volumes = {key: Path(t["cwd"]).anchor for key, t in tasks.items()}
@@ -243,7 +300,9 @@ def supervise(folder, lease):
             for key, (future, stats) in list(checks.items()):
                 if not future.done():
                     continue
-                result, retained = future.result()
+                result, retained, report = future.result()
+                if report is not None:
+                    stats["result"] = report
                 if retained:
                     stats["temp_retained"] = True
                 finish(key, result, **stats)
@@ -313,6 +372,17 @@ def supervise(folder, lease):
                                   (key,)).rowcount:
                     finish(key, "cancelled")
                     continue
+                if "result" in t:
+                    try:
+                        report_path(t).lstat()
+                    except FileNotFoundError:
+                        pass
+                    except (OSError, RuntimeError, ValueError):
+                        finish(key, "invalid_result", error="unsafe_result_path")
+                        continue
+                    else:
+                        finish(key, "invalid_result", error="result_already_exists")
+                        continue
                 try:
                     dest = folder / ("t-" + key)
                     dest.mkdir()
@@ -364,12 +434,12 @@ def owner_alive(db, folder):
             return False
 
 
-def snapshot(db, folder, command, ids):
+def snapshot(db, folder, command, ids, *, include_results=False):
     query = "SELECT * FROM task ORDER BY ended IS NULL, ended, rowid"
     rows = list(db.execute(query))
     require(ids <= {r["id"] for r in rows}, "unknown task")
     alive = owner_alive(db, folder) if any(r["ended"] is None for r in rows) else True
-    write = command in ("collect", "cancel") or alive is False or (
+    write = command in ("run", "collect", "cancel") or alive is False or (
         command == "wait_any" and any(r["ended"] and not r["consumed"] and not r["received"]
                                       and (not ids or r["id"] in ids) for r in rows))
     with db:
@@ -387,6 +457,8 @@ def snapshot(db, folder, command, ids):
                 continue
             item = dict(r)
             item.update(json.loads(item.pop("detail")))
+            if not include_results:
+                item.pop("result", None)
             if "pid" in item:
                 for stream in ("stdout", "stderr"):
                     item[stream + "_log"] = str(folder / ("t-" + key) / (stream + ".log"))
@@ -397,10 +469,10 @@ def snapshot(db, folder, command, ids):
             if command == "cancel" and r["state"] in ("queued", "running"):
                 db.execute("UPDATE task SET cancelled=1 WHERE id=?", (key,))
                 item["cancelled"] = 1
-            if command == "wait_any" and not r["received"]:
+            if command in ("wait_any", "run") and not r["received"] and not r["consumed"]:
                 item["received"] = time.time()
                 db.execute("UPDATE task SET received=? WHERE id=?", (item["received"], key))
-            if command == "collect":
+            if command in ("run", "collect"):
                 require(r["ended"], "cannot collect active task")
                 item["new"] = not r["consumed"]
                 if item["new"]:
@@ -413,12 +485,74 @@ def snapshot(db, folder, command, ids):
         return result, active
 
 
+def summarize(db, rows, active):
+    counts = Counter(r["state"] for r in rows)
+    pending = [r["id"] for r in rows if r["ended"] is None]
+    failed = [r for r in rows if r["ended"] and r["state"] != "succeeded"]
+    if any(r.get("owner_unverified") for r in rows):
+        state = "owner_unverified"
+    elif active:
+        state = "running"
+    elif any(k in counts for k in ("cleanup_error", "interrupted")):
+        state = "interrupted"
+    elif "needs_input" in counts:
+        state = "needs_input"
+    else:
+        state = "failed" if failed else "succeeded"
+    started = dict(db.execute("SELECT * FROM owner").fetchone()).get("started")
+    end = time.time() if active else max(r["ended"] for r in rows)
+    resources = dict(wall_seconds=round(end - started, 3) if started else None,
+                     cpu_ms=round(sum(r.get("cpu_ms", 0) for r in rows), 2),
+                     max_task_peak_bytes=max(r.get("peak_bytes", 0) for r in rows),
+                     measured_tasks=sum("cpu_ms" in r for r in rows))
+    fields = ("id", "state", "exit_code", "error", "stdout_log", "stderr_log")
+    failures = sorted(failed, key=lambda r: r["state"] == "blocked")
+    summary = dict(state=state, total=len(rows), counts=dict(counts), active=active,
+                   pending=pending[:8], resources=resources,
+                   uncollected=sum(bool(r["ended"] and not r["consumed"]) for r in rows),
+                   truncated=sum(bool(r.get("stdout_truncated") or r.get("stderr_truncated"))
+                                 for r in rows),
+                   temp_retained=sum(bool(r.get("temp_retained")) for r in rows),
+                   failures=[{k: r[k] for k in fields if k in r} for r in failures[:8]],
+                   failures_omitted=max(0, len(failures) - 8))
+    return summary
+
+
+def workflow(db, folder, args, handle):
+    timeout = args.timeout if args.command == "run" else 0
+    deadline = time.monotonic() + timeout if timeout is not None else math.inf
+    while True:
+        remaining = deadline - time.monotonic()
+        if (remaining <= 0 or not db.execute("SELECT 1 FROM task WHERE ended IS NULL LIMIT 1").fetchone()
+                or not owner_alive(db, folder)):
+            rows, active = snapshot(db, folder, "summary", set(), include_results=args.results)
+            if remaining <= 0 or not active or any(r.get("owner_unverified") for r in rows):
+                break
+        # Recheck even if a concurrent client consumed the notification.
+        win.wait([handle], math.ceil(min(remaining, 2) * 1000))
+
+    data = summarize(db, rows, active)
+    if args.results:
+        data["results"] = {r["id"]: r["result"] for r in rows
+                           if r["state"] == "succeeded" and "result" in r}
+    if args.command == "run":
+        if not active:
+            # All rows are terminal. Use the same atomic acknowledgement as collect.
+            ack, _ = snapshot(db, folder, "run", set())
+            data.update(collected_now=sum(r["new"] for r in ack), uncollected=0)
+        elif data["state"] != "owner_unverified":
+            data["timed_out"] = True
+    return data
+
+
 def operate(folder, args):
     require((folder / "state.db").is_file(), "unknown batch")
     db = connect(folder)
     cmd = args.command
     handle = event(folder, "control" if cmd == "cancel" else "result")
     try:
+        if cmd in ("run", "summary"):
+            return workflow(db, folder, args, handle)
         if cmd != "wait_any":
             rows, _ = snapshot(db, folder, cmd, set(args.ids))
             if cmd == "cancel":
@@ -450,10 +584,15 @@ def main():
     parser.add_argument("--version", action="version", version="ltr " + VERSION)
     parser.add_argument("--home", action="store_true", help="print the absolute state directory")
     commands = parser.add_subparsers(dest="command")
-    for cmd in ("submit", "wait_any", "collect", "cancel", "recover", "_run"):
+    for cmd in ("run", "summary", "submit", "wait_any", "collect", "cancel", "recover", "_run"):
         p = commands.add_parser(cmd)
         p.add_argument("batch")
-        if cmd == "submit":
+        if cmd in ("run", "summary"):
+            p.add_argument("--results", action="store_true", help="include validated task results")
+            if cmd == "run":
+                p.add_argument("file", nargs="?", help="plan or - for stdin; omit to join an existing batch")
+                p.add_argument("--timeout", type=int, help="limit client wait in seconds; jobs continue")
+        elif cmd == "submit":
             p.add_argument("file", help="UTF-8 JSON plan or - for stdin")
             p.add_argument("--wait", action="store_true", help="also wait for the first event")
             p.set_defaults(ids=[])
@@ -470,8 +609,9 @@ def main():
         return
     if not args.command:
         parser.error("specify a command, or use --help")
-    if args.command in ("submit", "wait_any"):
+    if args.command in ("run", "submit", "wait_any"):
         require(args.timeout is None or 0 <= args.timeout <= 31536000, "invalid wait timeout")
+    if args.command in ("submit", "wait_any"):
         require(0 <= args.merge_ms <= 60000, "invalid merge window")
     folder = ROOT.resolve() / ("b-" + name(args.batch))
     require(folder.resolve() == folder, "batch directory cannot be a link")
@@ -479,15 +619,17 @@ def main():
         with (folder / "owner.lock").open("w+b") as lease:
             supervise(folder, lease)
         return
-    if args.command == "submit":
+    data = {}
+    if args.command == "submit" or (args.command == "run" and args.file is not None):
         raw = sys.stdin.buffer.read() if args.file == "-" else Path(args.file).read_bytes()
         data = submit(folder, plan(json.loads(raw.decode("utf-8-sig"))))
-        if args.wait:
-            args.command = "wait_any"
-            data.update(operate(folder, args))
-    else:
-        data = operate(folder, args)
+    if args.command == "submit" and args.wait:
+        args.command = "wait_any"
+    if args.command != "submit":
+        data.update(operate(folder, args))
     print(json.dumps(dict(batch=args.batch, **data), separators=(",", ":")))
+    if args.command == "run" and data["state"] != "succeeded":
+        sys.exit(3 if data["active"] else 1)
 
 
 if __name__ == "__main__":
