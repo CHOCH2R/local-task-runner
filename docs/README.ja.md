@@ -5,7 +5,7 @@
 **Windows の長時間コマンドを AI エージェントに何度もポーリングさせてトークンを溶かすのは、もう終わりにしましょう。**  
 ビルド・テスト・シミュレーションをバッチで一気に投げ、先に終わったものから即ハンドリング。途中でターミナルを閉じても状態も結果も失いません。単体の `ltr` CLI としても、OpenAI Codex 用スキルとしても使えます。
 
-**[Windows 版をダウンロード · v1.2.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.0/local-task-runner-1.2.0-windows.zip)** · [リリースノート](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [検証とベンチマーク](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT ライセンス](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[Windows 版をダウンロード · v1.2.1](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.1/local-task-runner-1.2.1-windows.zip)** · [リリースノート](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [検証とベンチマーク](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT ライセンス](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![2 件のタスクが同時に始まり、quick は約 1 秒後、slow は約 5 秒後に終了します。](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
@@ -35,7 +35,7 @@ AI コーディングエージェント経由で重いローカル処理（コ�
 Git 派なら PowerShell 1 行で完了：
 
 ```powershell
-git clone --depth 1 --branch v1.2.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.2.1 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
 既定のインストール先は `%LOCALAPPDATA%\local-task-runner`。**ユーザー PATH** に `bin` を追加し、[Codex ユーザースキルディレクトリ](https://developers.openai.com/codex/skills/)に NTFS ジャンクションを張ります（システム PATH、`AGENTS.md`、`config.toml` は一切変更しません）。別ドライブ（`D:` や `E:`）に置く場合は代わりに以下を実行してください（リポジトリ外の `;`・`%` を含まない新規フォルダーを指定し、今後も同じ `--root` を渡します）：
@@ -79,7 +79,7 @@ ltr recover demo-1
 | `ltr submit BATCH FILE [--wait]` | バッチを開始。`--wait` で最初の完了グループまで待機。ID は 1 つの計画に固定されます。 |
 | `ltr wait_any BATCH [ID ...]` | 指定タスク（省略時はバッチ全体）のいずれかが終わるまで待機。 |
 | `ltr collect BATCH ID [ID ...]` | 完了済みタスクをアトミックに受領（初回のみ `new:true`）。 |
-| `ltr cancel BATCH ID [ID ...]` | 待機中・実行中タスクのキャンセルを要求。最終状態は待機で確認してください。 |
+| `ltr cancel BATCH (ID ... \| --all)` | 待機中・実行中タスクのキャンセルを要求。最終状態は待機で確認してください。 |
 | `ltr recover BATCH [ID ...]` | 受領せずに全状態と履歴を表示（完了済みが先頭）。 |
 
 - `run` 以外の終了コード `0` はリクエスト受理のみを意味します。必ず各タスクの `state` を確認してください。

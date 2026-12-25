@@ -26,7 +26,7 @@ HERE = Path(__file__).resolve().parent
 INSTALLED = Path(__file__).name == "__main__.py"
 ROOT = Path(os.getenv("LTR_HOME", HERE.parent / "state" if INSTALLED else HERE / ".ltr"))
 ACTIVE = ("queued", "running", "checking")
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 
 
 def require(condition, message):
@@ -596,8 +596,11 @@ def main():
             p.add_argument("file", help="UTF-8 JSON plan or - for stdin")
             p.add_argument("--wait", action="store_true", help="also wait for the first event")
             p.set_defaults(ids=[])
+        elif cmd == "cancel":
+            p.add_argument("--all", action="store_true", help="cancel all queued or running tasks")
+            p.add_argument("ids", nargs="*")
         elif cmd != "_run":
-            p.add_argument("ids", nargs="+" if cmd in ("cancel", "collect") else "*")
+            p.add_argument("ids", nargs="+" if cmd == "collect" else "*")
         if cmd in ("wait_any", "submit"):
             p.add_argument("--timeout", type=int)
             p.add_argument("--merge-ms", type=int, default=200)
@@ -609,6 +612,8 @@ def main():
         return
     if not args.command:
         parser.error("specify a command, or use --help")
+    if args.command == "cancel":
+        require(bool(args.all) != bool(args.ids), "specify task IDs or --all")
     if args.command in ("run", "submit", "wait_any"):
         require(args.timeout is None or 0 <= args.timeout <= 31536000, "invalid wait timeout")
     if args.command in ("submit", "wait_any"):

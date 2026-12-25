@@ -5,7 +5,7 @@
 **Windows-এ দীর্ঘ কমান্ডের জন্য AI এজেন্টকে বারবার polling করে টোকেন পোড়ানো বন্ধ করুন।**  
 একসাথে বিল্ড, টেস্ট স্যুট বা সিমুলেশনের পুরো ব্যাচ চালান, যে কাজটি আগে শেষ হবে সেটি সাথে সাথে সামলান, আর টার্মিনাল বন্ধ হয়ে গেলেও একটি রেজাল্টও না হারিয়ে আবার যুক্ত হোন। একক `ltr` CLI হিসেবে অথবা OpenAI Codex-এর স্কিল হিসেবে ব্যবহার করুন।
 
-**[Windows-এর জন্য ডাউনলোড করুন · v1.2.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.0/local-task-runner-1.2.0-windows.zip)** · [রিলিজ নোট](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [পরীক্ষা ও যাচাইকরণ](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT লাইসেন্স](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[Windows-এর জন্য ডাউনলোড করুন · v1.2.1](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.1/local-task-runner-1.2.1-windows.zip)** · [রিলিজ নোট](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [পরীক্ষা ও যাচাইকরণ](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT লাইসেন্স](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![দুটি টাস্ক একসাথে শুরু হয়। quick প্রায় ১ সেকেন্ডে এবং slow ৫ সেকেন্ডে শেষ হয়।](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
@@ -35,7 +35,7 @@ AI কোডিং এজেন্ট দিয়ে Windows-এ দীর্�
 Git ব্যবহার করেন? PowerShell-এ এক লাইনের কমান্ড:
 
 ```powershell
-git clone --depth 1 --branch v1.2.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.2.1 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
 ডিফল্টভাবে `%LOCALAPPDATA%\local-task-runner`-এ ইনস্টল হয়, ইউজার `PATH`-এ `bin` যোগ করে এবং [Codex ইউজার স্কিল ফোল্ডারে](https://developers.openai.com/codex/skills/) একটি NTFS জাংশন তৈরি করে। সিস্টেম `PATH`, `AGENTS.md` বা `config.toml` স্পর্শ করে না। অন্য ড্রাইভে (`D:` বা `E:`) রাখতে চাইলে আনজিপ ফোল্ডার থেকে নিচের কমান্ড চালান (`;` বা `%` ছাড়া নতুন প্রাইভেট ফোল্ডার নিন এবং পরবর্তীতে একই `--root` ব্যবহার করুন):
@@ -79,7 +79,7 @@ ltr recover demo-1
 | `ltr submit BATCH FILE [--wait]` | ব্যাচ শুরু করে। `--wait` প্রথম রেজাল্ট গ্রুপ পর্যন্ত অপেক্ষা করে। প্রতিটি ID একটি প্ল্যানে বাঁধা থাকে। |
 | `ltr wait_any BATCH [ID ...]` | নির্বাচিত যেকোনো টাস্ক (বা ব্যাচের যেকোনো টাস্ক) শেষ হওয়া পর্যন্ত অপেক্ষা করে। |
 | `ltr collect BATCH ID [ID ...]` | শেষ হওয়া টাস্ক অ্যাটোমিকভাবে কনফার্ম করে। কেবল প্রথমবারই `new:true` পাওয়া যায়। |
-| `ltr cancel BATCH ID [ID ...]` | কিউড বা চলমান টাস্ক বাতিলের অনুরোধ পাঠায়। চূড়ান্ত অবস্থা নিশ্চিত করতে অপেক্ষা করুন। |
+| `ltr cancel BATCH (ID ... \| --all)` | কিউড বা চলমান টাস্ক বাতিলের অনুরোধ পাঠায়। চূড়ান্ত অবস্থা নিশ্চিত করতে অপেক্ষা করুন। |
 | `ltr recover BATCH [ID ...]` | কনফার্ম না করেই সম্পূর্ণ অবস্থা ও ইতিহাস দেখায় (শেষ হওয়া টাস্ক আগে থাকে)। |
 
 - `run` বাদে অন্য কমান্ডে এক্সিট কোড `0` মানে অনুরোধ প্রক্রিয়া হয়েছে—প্রতিটি টাস্কের `state` দেখুন।

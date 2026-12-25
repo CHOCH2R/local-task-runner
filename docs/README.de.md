@@ -5,7 +5,7 @@
 **Schluss damit, dass KI-Agenten bei langen Windows-Befehlen ständig pollen und Token verbrennen.**  
 Starte einen ganzen Batch aus Builds, Tests oder Simulationen auf einmal, reagiere sofort auf das erste fertige Ergebnis und schließe das Terminal, ohne auch nur ein Resultat zu verlieren. Läuft eigenständig als CLI (`ltr`) oder direkt als Skill für OpenAI Codex.
 
-**[Windows-Download · v1.2.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.0/local-task-runner-1.2.0-windows.zip)** · [Versionshinweise](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Tests & Validierung](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT-Lizenz](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[Windows-Download · v1.2.1](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.1/local-task-runner-1.2.1-windows.zip)** · [Versionshinweise](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Tests & Validierung](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT-Lizenz](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![Beide Aufgaben starten gleichzeitig. quick endet nach etwa einer Sekunde, slow nach fünf.](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
@@ -35,7 +35,7 @@ Voraussetzungen: **Windows 10/11 (x64)**, **64-Bit-CPython 3.11+** (`py -3` oder
 Lieber mit Git? Einzeiler in PowerShell:
 
 ```powershell
-git clone --depth 1 --branch v1.2.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.2.1 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
 Standardmäßig wird nach `%LOCALAPPDATA%\local-task-runner` installiert, `bin` im **Benutzer-PATH** ergänzt und eine NTFS-Junction im [Codex-Benutzer-Skill-Ordner](https://developers.openai.com/codex/skills/) angelegt — System-PATH, `AGENTS.md` und `config.toml` bleiben unberührt. Für ein anderes Laufwerk (`D:` oder `E:`) stattdessen Folgendes ausführen (neuen privaten Ordner außerhalb deiner Repos ohne `;` oder `%` wählen und später denselben `--root` angeben):
@@ -79,7 +79,7 @@ Für den unkompliziertesten Komplettdurchlauf reicht `ltr run demo-3 example.jso
 | `ltr submit BATCH FILE [--wait]` | Startet den Batch. `--wait` blockiert bis zur ersten Ergebnisgruppe. Jede ID ist fest an ihren Plan gebunden. |
 | `ltr wait_any BATCH [ID ...]` | Wartet, bis eine gewählte Aufgabe (oder irgendeine im Batch) fertig ist. |
 | `ltr collect BATCH ID [ID ...]` | Bestätigt beendete Ergebnisse atomar (`new:true` nur beim ersten Mal). |
-| `ltr cancel BATCH ID [ID ...]` | Fordert den Abbruch wartender oder laufender Aufgaben an; danach Endzustand abwarten. |
+| `ltr cancel BATCH (ID ... \| --all)` | Fordert den Abbruch wartender oder laufender Aufgaben an; danach Endzustand abwarten. |
 | `ltr recover BATCH [ID ...]` | Zeigt vollen Zustand ohne Bestätigung (fertige Aufgaben zuerst). |
 
 - Außer bei `run` bestätigt Exit `0` nur die Bearbeitung der Anfrage — prüfe stets `state`.

@@ -5,7 +5,7 @@
 **Windows पर लंबे कमांड्स के लिए AI एजेंट्स द्वारा बार-बार polling करके टोकन बर्बाद करना बंद करें।**  
 बिल्ड्स, टेस्ट सूट्स या सिमुलेशन का पूरा बैच एक साथ चलाएँ, जो टास्क पहले पूरा हो उस पर तुरंत काम करें, और टर्मिनल बंद हो जाने पर भी बिना कोई रिज़ल्ट खोए वापस जुड़ जाएँ। इसे अकेले `ltr` CLI के रूप में या OpenAI Codex के स्किल के साथ इस्तेमाल करें।
 
-**[Windows के लिए डाउनलोड करें · v1.2.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.0/local-task-runner-1.2.0-windows.zip)** · [रिलीज़ नोट्स](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [टेस्ट और सत्यापन](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT लाइसेंस](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[Windows के लिए डाउनलोड करें · v1.2.1](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.1/local-task-runner-1.2.1-windows.zip)** · [रिलीज़ नोट्स](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [टेस्ट और सत्यापन](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT लाइसेंस](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![दोनों टास्क एक साथ शुरू होते हैं। quick लगभग 1 सेकंड में और slow 5 सेकंड में पूरा होता है।](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
@@ -35,7 +35,7 @@
 Git पसंद है? PowerShell में यह एक कमांड चलाएँ:
 
 ```powershell
-git clone --depth 1 --branch v1.2.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.2.1 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
 डिफ़ॉल्ट रूप से यह `%LOCALAPPDATA%\local-task-runner` में इंस्टॉल होता है, यूज़र `PATH` में `bin` जोड़ता है और [Codex यूज़र स्किल डायरेक्टरी](https://developers.openai.com/codex/skills/) में NTFS जंक्शन बनाता है। यह सिस्टम `PATH`, `AGENTS.md` या `config.toml` को नहीं छूता।
@@ -81,7 +81,7 @@ ltr recover demo-1
 | `ltr submit BATCH FILE [--wait]` | बैच शुरू करता है। `--wait` पहले रिज़ल्ट ग्रुप तक रुकता है। एक ID एक ही प्लान से बंधी होती है। |
 | `ltr wait_any BATCH [ID ...]` | चुने गए किसी भी टास्क (या पूरे बैच में किसी भी टास्क) के पूरा होने तक रुकता है। |
 | `ltr collect BATCH ID [ID ...]` | पूरे हो चुके टास्क को एटॉमिक रूप से कन्फ़र्म करता है। पहली बार ही `new:true` मिलता है। |
-| `ltr cancel BATCH ID [ID ...]` | कतारबद्ध या चल रहे टास्क को रोकने का अनुरोध करता है। अंतिम स्थिति की पुष्टि के लिए आगे प्रतीक्षा करें। |
+| `ltr cancel BATCH (ID ... \| --all)` | कतारबद्ध या चल रहे टास्क को रोकने का अनुरोध करता है। अंतिम स्थिति की पुष्टि के लिए आगे प्रतीक्षा करें। |
 | `ltr recover BATCH [ID ...]` | बिना कन्फ़र्म किए पूरी स्थिति और इतिहास दिखाता है। पूरे हो चुके टास्क पहले दिखते हैं। |
 
 - `run` के अलावा सभी कमांड्स में एग्ज़िट कोड `0` का मतलब है कि अनुरोध प्रोसेस हो गया—हर टास्क का `state` ज़रूर जांचें।

@@ -5,7 +5,7 @@
 **Deja de quemar tokens haciendo que tu agente de IA haga polling cada pocos segundos en Windows.**  
 Lanza de una vez un lote de compilaciones, pruebas o simulaciones, actúa en cuanto termine la primera tarea y cierra la terminal sin perder ni un solo resultado. Úsalo como CLI independiente (`ltr`) o como skill para OpenAI Codex.
 
-**[Descargar para Windows · v1.2.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.0/local-task-runner-1.2.0-windows.zip)** · [Notas de la versión](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Pruebas y validación](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [Licencia MIT](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[Descargar para Windows · v1.2.1](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.1/local-task-runner-1.2.1-windows.zip)** · [Notas de la versión](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Pruebas y validación](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [Licencia MIT](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![Ambas tareas arrancan juntas. quick termina en ~1 s y slow sigue hasta los 5 s.](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
@@ -35,7 +35,7 @@ Requiere **Windows 10/11 (x64)**, **CPython 3.11+ de 64 bits** (`py -3` o `pytho
 ¿Prefieres Git? Una sola línea en PowerShell:
 
 ```powershell
-git clone --depth 1 --branch v1.2.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.2.1 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
 Por defecto se instala en `%LOCALAPPDATA%\local-task-runner`, añade `bin` al `PATH` de **usuario** y enlaza el directorio de [skills de usuario de Codex](https://developers.openai.com/codex/skills/) mediante una unión NTFS. Nunca toca el `PATH` del sistema, `AGENTS.md` ni `config.toml`.
@@ -81,7 +81,7 @@ Para el flujo más directo, `ltr run demo-3 example.json` envía el lote, espera
 | `ltr submit BATCH FILE [--wait]` | Inicia un lote. `--wait` bloquea hasta el primer grupo de resultados. Un ID queda atado a su plan. |
 | `ltr wait_any BATCH [ID ...]` | Espera a que termine cualquiera de las tareas indicadas (o cualquiera del lote). |
 | `ltr collect BATCH ID [ID ...]` | Confirma resultados terminados atómicamente. Solo la primera confirmación devuelve `new:true`. |
-| `ltr cancel BATCH ID [ID ...]` | Solicita cancelar tareas en cola o en ejecución. Espera después para confirmar el estado final. |
+| `ltr cancel BATCH (ID ... \| --all)` | Solicita cancelar tareas en cola o en ejecución. Espera después para confirmar el estado final. |
 | `ltr recover BATCH [ID ...]` | Lee el estado completo sin confirmar. Las tareas finalizadas aparecen primero. |
 
 - En todos los comandos salvo `run`, código `0` significa que la petición fue procesada; revisa siempre el campo `state` de cada tarea.

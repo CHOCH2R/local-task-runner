@@ -5,7 +5,7 @@
 **Stop letting AI agents burn tokens polling long Windows commands.**  
 Fire off a batch of builds, test suites, or simulations once, react to whichever job finishes first, and close your terminal without losing a single result. Works standalone as the `ltr` CLI or seamlessly as a skill for OpenAI Codex.
 
-**[Download for Windows · v1.2.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.0/local-task-runner-1.2.0-windows.zip)** · [Release notes](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Benchmarks & Validation](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT License](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[Download for Windows · v1.2.1](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.1/local-task-runner-1.2.1-windows.zip)** · [Release notes](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Benchmarks & Validation](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT License](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![The quick job finishes after about one second. The slow job continues to five seconds.](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
@@ -35,7 +35,7 @@ Requires **Windows 10/11 (x64)**, **64-bit CPython 3.11+** (`py -3` or `python.e
 Prefer Git? One-liner from PowerShell:
 
 ```powershell
-git clone --depth 1 --branch v1.2.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.2.1 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
 By default, `install.py` installs into `%LOCALAPPDATA%\local-task-runner`, appends `bin` to your **user** `PATH`, and creates an NTFS junction in your [Codex user skills directory](https://developers.openai.com/codex/skills/). It never touches system `PATH`, `AGENTS.md`, or `config.toml`.
@@ -81,7 +81,7 @@ Want the simplest end-to-end flow? `ltr run demo-3 example.json` submits a batch
 | `ltr submit BATCH FILE [--wait]` | Launch a batch. Add `--wait` to block until the first completion group. Each ID is locked to its normalized plan. |
 | `ltr wait_any BATCH [ID ...]` | Block until any listed task (or any task in the batch) finishes. |
 | `ltr collect BATCH ID [ID ...]` | Atomically acknowledge completed tasks. Only the first acknowledgement gets `new:true`. |
-| `ltr cancel BATCH ID [ID ...]` | Signal queued or running tasks to stop. Follow up with a wait to confirm terminal states. |
+| `ltr cancel BATCH (ID ... \| --all)` | Signal queued or running tasks to stop (`--all` targets the whole batch). Follow up with a wait to confirm terminal states. |
 | `ltr recover BATCH [ID ...]` | Read full state and history without acknowledging. Finished tasks appear first. |
 
 - For every command except `run`, exit code `0` means the CLI handled your request—always check each task's `state`.
@@ -137,7 +137,7 @@ Save a UTF-8 JSON file (or pipe JSON with `-`). List prerequisites before depend
 - **Concurrency & memory budgets:** 1–256 tasks per batch, `parallel` defaults to `2` (max `32`). Default batch memory budget is `4096` MiB (`2048` MiB per task or batch budget, whichever is smaller). Each task runs inside a Windows Job Object capping committed memory across its whole process tree. `memory_limit_hit:true` is a diagnostic hint when Windows delivers the limit event (its absence doesn't guarantee OOM didn't happen).
 - **Timeouts & process-tree cleanup:** Default `timeout` is `86400`s. On exit, timeout, or cancel, Windows reaps the entire Job Object tree—make sure your root process waits for any children it needs, and use app-native graceful shutdown first if checkpoints matter.
 - **Artifacts:** Relative paths inside `cwd`. `null` requires a non-empty regular file; a 64-char lowercase SHA-256 checks exact bytes (including intentionally empty 0-byte sentinel files). Failures become `invalid_artifact`. Use fresh output paths so stale files can't masquerade as new ones.
-- **Logs:** Default `16` MiB cap per stream (`stdout` / `stderr`). With `log_overflow: "truncate"` (default), `ltr` keeps draining the pipe and preserves the head plus the final 64 KiB without killing your job, returning `stdout_log`, `stdout_bytes`, `stdout_truncated` (and `stderr_*`). Switch to `"terminate"` if you want runaway logging to kill the task with `log_limit`.
+- **Logs:** Default `16` MiB cap per stream (`stdout` / `stderr`). With `log_overflow: "truncate"` (default), `ltr` keeps draining the pipe and preserves the head, a splice marker showing omitted bytes, and the final 64 KiB without killing your job, returning `stdout_log`, `stdout_bytes`, `stdout_truncated` (and `stderr_*`). Switch to `"terminate"` if you want runaway logging to kill the task with `log_limit`.
 - **Disk safety:** Free space on both state and task drives is checked roughly once a second; dipping below `reserve_mb` (default `256` MiB) halts affected tasks.
 
 ## Crash recovery & security model

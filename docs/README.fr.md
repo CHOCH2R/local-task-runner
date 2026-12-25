@@ -5,7 +5,7 @@
 **Arrêtez de laisser vos agents IA brûler des tokens en interrogeant en boucle des commandes Windows longues.**  
 Lancez d’un coup un lot de compilations, tests ou simulations, réagissez dès que la première tâche se termine et fermez le terminal sans rien perdre. Utilisable seul en CLI (`ltr`) ou directement comme compétence pour OpenAI Codex.
 
-**[Télécharger pour Windows · v1.2.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.0/local-task-runner-1.2.0-windows.zip)** · [Notes de version](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Tests et validation](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [Licence MIT](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[Télécharger pour Windows · v1.2.1](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.1/local-task-runner-1.2.1-windows.zip)** · [Notes de version](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Tests et validation](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [Licence MIT](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![Les deux tâches démarrent ensemble. quick se termine vers 1 s et slow vers 5 s.](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
@@ -35,7 +35,7 @@ Nécessite **Windows 10/11 (x64)**, **CPython 3.11+ 64 bits** (`py -3` ou `pytho
 Vous préférez Git ? Une seule ligne dans PowerShell :
 
 ```powershell
-git clone --depth 1 --branch v1.2.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.2.1 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
 Par défaut, l’installation se fait dans `%LOCALAPPDATA%\local-task-runner`, ajoute `bin` au `PATH` **utilisateur** et crée une jonction NTFS dans le [dossier de compétences Codex](https://developers.openai.com/codex/skills/) sans toucher au `PATH` système, à `AGENTS.md` ni à `config.toml`. Pour un autre lecteur (`D:` ou `E:`), utilisez ces commandes à la place (choisissez un nouveau dossier privé hors projet, sans `;` ni `%`, et réutilisez ce `--root`) :
@@ -79,7 +79,7 @@ Pour le parcours le plus direct, `ltr run demo-3 example.json` soumet le lot, at
 | `ltr submit BATCH FILE [--wait]` | Démarre un lot. `--wait` bloque jusqu’au premier groupe de résultats. Un ID est lié à un seul plan. |
 | `ltr wait_any BATCH [ID ...]` | Attend la fin de n’importe quelle tâche sélectionnée (ou de n’importe laquelle du lot). |
 | `ltr collect BATCH ID [ID ...]` | Confirme atomiquement les résultats terminés (`new:true` uniquement la première fois). |
-| `ltr cancel BATCH ID [ID ...]` | Demande l’annulation des tâches en attente ou en cours. Attendez ensuite l’état final. |
+| `ltr cancel BATCH (ID ... \| --all)` | Demande l’annulation des tâches en attente ou en cours. Attendez ensuite l’état final. |
 | `ltr recover BATCH [ID ...]` | Affiche l’état complet sans confirmer (tâches terminées en premier). |
 
 - Hors `run`, le code de sortie `0` confirme le traitement de la requête : vérifiez toujours `state`.

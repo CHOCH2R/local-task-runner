@@ -5,7 +5,7 @@
 **Хватит сжигать токены на бесконечный опрос долгих команд в Windows.**  
 Запустите пачку сборок, тестов или симуляций за один заход, разбирайте первый готовый результат сразу и спокойно закрывайте терминал — ничего не потеряется. Работает как самостоятельная CLI `ltr` и как готовый навык для OpenAI Codex.
 
-**[Скачать для Windows · v1.2.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.0/local-task-runner-1.2.0-windows.zip)** · [Заметки о выпуске](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Тесты и проверка](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [Лицензия MIT](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[Скачать для Windows · v1.2.1](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.1/local-task-runner-1.2.1-windows.zip)** · [Заметки о выпуске](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Тесты и проверка](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [Лицензия MIT](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![Обе задачи стартуют вместе. quick завершается примерно через секунду, slow — через пять.](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
@@ -35,7 +35,7 @@
 Предпочитаете Git? Одна команда в PowerShell:
 
 ```powershell
-git clone --depth 1 --branch v1.2.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.2.1 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
 По умолчанию ставится в `%LOCALAPPDATA%\local-task-runner`, добавляет `bin` в пользовательский `PATH` и создаёт NTFS-junction в [каталоге навыков Codex](https://developers.openai.com/codex/skills/), не трогая системный `PATH`, `AGENTS.md` и `config.toml`. Нужен другой диск (`D:` или `E:`)? Запустите вместо этого (выберите новую личную папку вне проектов, без `;` и `%`, и передавайте тот же `--root` дальше):
@@ -79,7 +79,7 @@ ltr recover demo-1
 | `ltr submit BATCH FILE [--wait]` | Запускает батч. `--wait` ждёт первую группу результатов. ID жёстко связан с планом. |
 | `ltr wait_any BATCH [ID ...]` | Ждёт завершения любой выбранной задачи (или любой в батче). |
 | `ltr collect BATCH ID [ID ...]` | Атомарно подтверждает завершённые задачи (`new:true` только при первом подтверждении). |
-| `ltr cancel BATCH ID [ID ...]` | Запрашивает отмену ожидающих или запущенных задач; затем дождитесь финального статуса. |
+| `ltr cancel BATCH (ID ... \| --all)` | Запрашивает отмену ожидающих или запущенных задач; затем дождитесь финального статуса. |
 | `ltr recover BATCH [ID ...]` | Читает полное состояние и историю без подтверждения (завершённые идут первыми). |
 
 - Для всех команд кроме `run` код `0` означает только обработку запроса — проверяйте `state` каждой задачи.

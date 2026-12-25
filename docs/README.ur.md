@@ -7,7 +7,7 @@
 **Windows پر طویل کمانڈز کے لیے AI ایجنٹس کے بار بار polling کر کے ٹوکن ضائع کرنے کا سلسلہ بند کریں۔**  
 بلڈز، ٹیسٹ سوئٹس یا سیمولیشنز کا پورا بیچ ایک ہی بار چلائیں، جو کام پہلے مکمل ہو فوراً اس پر کارروائی کریں، اور ٹرمینل بند ہونے پر بھی ایک بھی نتیجہ ضائع کیے بغیر واپس جڑ جائیں۔ اسے اکیلے `ltr` CLI یا OpenAI Codex کے اسکل کے طور پر استعمال کریں۔
 
-**[Windows کے لیے ڈاؤن لوڈ کریں · v1.2.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.0/local-task-runner-1.2.0-windows.zip)** · [ریلیز نوٹس](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [ٹیسٹ اور توثیق](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT لائسنس](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[Windows کے لیے ڈاؤن لوڈ کریں · v1.2.1](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.1/local-task-runner-1.2.1-windows.zip)** · [ریلیز نوٹس](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [ٹیسٹ اور توثیق](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT لائسنس](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![دونوں کام ایک ساتھ شروع ہوتے ہیں۔ quick تقریباً 1 سیکنڈ میں اور slow 5 سیکنڈ میں مکمل ہوتا ہے۔](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
@@ -37,7 +37,7 @@
 Git پسند ہے؟ PowerShell میں ایک ہی کمانڈ:
 
 ```powershell
-git clone --depth 1 --branch v1.2.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.2.1 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
 ڈیفالٹ طور پر یہ `%LOCALAPPDATA%\local-task-runner` میں انسٹال ہوتا ہے، یوزر `PATH` میں `bin` شامل کرتا ہے اور [Codex یوزر اسکل ڈائریکٹری](https://developers.openai.com/codex/skills/) میں NTFS جنکشن بناتا ہے۔ یہ سسٹم `PATH`، `AGENTS.md` یا `config.toml` کو نہیں چھیڑتا۔ کسی دوسری ڈرائیو (`D:` یا `E:`) کے لیے ان زپ فولڈر سے نیچے دی گئی کمانڈز چلائیں (پروجیکٹس سے باہر `;` یا `%` کے بغیر نیا پرائیویٹ فولڈر چنیں اور آگے وہی `--root` دیں):
@@ -81,7 +81,7 @@ ltr recover demo-1
 | `ltr submit BATCH FILE [--wait]` | بیچ شروع کرتا ہے۔ `--wait` پہلے گروپ کے نتائج تک انتظار کرتا ہے۔ ایک ID ایک پلان سے منسلک ہوتی ہے۔ |
 | `ltr wait_any BATCH [ID ...]` | منتخب کردہ کسی بھی ٹاسک (یا بیچ کے کسی بھی ٹاسک) کے مکمل ہونے تک رکتا ہے۔ |
 | `ltr collect BATCH ID [ID ...]` | مکمل شدہ نتائج کی ایٹامک تصدیق کرتا ہے۔ صرف پہلی تصدیق پر `new:true` ملتا ہے۔ |
-| `ltr cancel BATCH ID [ID ...]` | قطار میں موجود یا جاری ٹاسکس کو منسوخ کرنے کی درخواست دیتا ہے۔ حتمی حالت کے لیے انتظار کریں۔ |
+| `ltr cancel BATCH (ID ... \| --all)` | قطار میں موجود یا جاری ٹاسکس کو منسوخ کرنے کی درخواست دیتا ہے۔ حتمی حالت کے لیے انتظار کریں۔ |
 | `ltr recover BATCH [ID ...]` | تصدیق کیے بغیر مکمل حالت اور تاریخ دکھاتا ہے (مکمل شدہ ٹاسکس پہلے آتے ہیں)۔ |
 
 - `run` کے علاوہ باقی کمانڈز میں ایگزٹ کوڈ `0` کا مطلب درخواست کا پراسیس ہونا ہے — ہر ٹاسک کا `state` لازمی دیکھیں۔

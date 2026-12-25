@@ -5,7 +5,7 @@
 **Pare de deixar agentes de IA queimando tokens fazendo polling a cada poucos segundos em comandos demorados no Windows.**  
 Dispare de uma vez um lote de builds, testes ou simulações, reaja assim que a primeira tarefa terminar e feche o terminal sem perder nenhum resultado. Funciona sozinho como CLI `ltr` ou integrado como skill para o OpenAI Codex.
 
-**[Baixar para Windows · v1.2.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.0/local-task-runner-1.2.0-windows.zip)** · [Notas da versão](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Testes e validação](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [Licença MIT](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[Baixar para Windows · v1.2.1](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.1/local-task-runner-1.2.1-windows.zip)** · [Notas da versão](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Testes e validação](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [Licença MIT](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![As tarefas começam juntas. quick termina em cerca de um segundo e slow em cinco.](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
@@ -35,7 +35,7 @@ Requer **Windows 10/11 (x64)**, **CPython 3.11+ de 64 bits** (`py -3` ou `python
 Prefere Git? Uma linha no PowerShell:
 
 ```powershell
-git clone --depth 1 --branch v1.2.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.2.1 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
 Por padrão, instala em `%LOCALAPPDATA%\local-task-runner`, adiciona `bin` ao `PATH` do **usuário** e cria uma junção NTFS no [diretório de skills do Codex](https://developers.openai.com/codex/skills/). Não toca no `PATH` do sistema, `AGENTS.md` nem `config.toml`. Quer outro drive (`D:` ou `E:`)? Execute isto **em vez do instalador padrão** (escolha uma pasta privada nova fora dos repositórios, sem `;` nem `%`, e repita o mesmo `--root`):
@@ -79,7 +79,7 @@ Para o fluxo ponta a ponta mais direto, `ltr run demo-3 example.json` envia o lo
 | `ltr submit BATCH FILE [--wait]` | Inicia o lote. `--wait` bloqueia até o primeiro grupo de resultados. Cada ID fica preso a um plano. |
 | `ltr wait_any BATCH [ID ...]` | Espera qualquer tarefa selecionada (ou qualquer uma do lote) terminar. |
 | `ltr collect BATCH ID [ID ...]` | Confirma resultados terminados atomicamente (`new:true` só na primeira vez). |
-| `ltr cancel BATCH ID [ID ...]` | Solicita cancelamento de tarefas na fila ou em execução. Aguarde o estado final para confirmar. |
+| `ltr cancel BATCH (ID ... \| --all)` | Solicita cancelamento de tarefas na fila ou em execução. Aguarde o estado final para confirmar. |
 | `ltr recover BATCH [ID ...]` | Lê estado completo e histórico sem confirmar (concluídas primeiro). |
 
 - Exceto em `run`, saída `0` confirma apenas que a requisição foi processada — cheque sempre o `state` de cada tarefa.

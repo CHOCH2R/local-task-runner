@@ -7,7 +7,7 @@
 **أوقف استنزاف التوكنز بسبب استعلام وكلاء الذكاء الاصطناعي المتكرر عن أوامر Windows الطويلة.**  
 أطلق دفعة كاملة من عمليات البناء أو الاختبارات أو المحاكاة دفعة واحدة، وتعامل مع أول مهمة تنتهي فورًا، وأغلق الطرفية متى شئت دون فقدان أي نتيجة. يعمل الأداة كواجهة سطر أوامر مستقلة `ltr` أو كمهارة (Skill) جاهزة لـ OpenAI Codex.
 
-**[تنزيل لنظام Windows · v1.2.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.0/local-task-runner-1.2.0-windows.zip)** · [ملاحظات الإصدار](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [نتائج الاختبارات والتحقق](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [رخصة MIT](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[تنزيل لنظام Windows · v1.2.1](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.1/local-task-runner-1.2.1-windows.zip)** · [ملاحظات الإصدار](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [نتائج الاختبارات والتحقق](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [رخصة MIT](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![تبدأ المهمتان معًا؛ تنتهي quick بعد ثانية تقريبًا وتواصل slow حتى خمس ثوانٍ.](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
@@ -37,7 +37,7 @@
 تفضّل Git؟ أمر واحد في PowerShell:
 
 ```powershell
-git clone --depth 1 --branch v1.2.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.2.1 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
 افتراضيًا يُثبّت في `%LOCALAPPDATA%\local-task-runner`، ويضيف `bin` إلى متغير `PATH` الخاص بـ **المستخدم فقط**، وينشئ وصلة NTFS في [مجلد مهارات مستخدم Codex](https://developers.openai.com/codex/skills/). لا يلمس `PATH` للنظام ولا `AGENTS.md` ولا `config.toml`.
@@ -83,7 +83,7 @@ ltr recover demo-1
 | `ltr submit BATCH FILE [--wait]` | إطلاق دفعة. `--wait` ينتظر أول مجموعة نتائج. يرتبط المعرّف بخطة واحدة. |
 | `ltr wait_any BATCH [ID ...]` | الانتظار حتى انتهاء أي مهمة محددة (أو أي مهمة في الدفعة). |
 | `ltr collect BATCH ID [ID ...]` | تأكيد النتائج المكتملة ذريًا. أول تأكيد فقط يحصل على `new:true`. |
-| `ltr cancel BATCH ID [ID ...]` | طلب إلغاء المهام المنتظرة أو الجارية. انتظر بعدها لتأكيد الحالة النهائية. |
+| `ltr cancel BATCH (ID ... \| --all)` | طلب إلغاء المهام المنتظرة أو الجارية. انتظر بعدها لتأكيد الحالة النهائية. |
 | `ltr recover BATCH [ID ...]` | عرض الحالة الكاملة والتاريخ دون استهلاك. تظهر المهام المنتهية أولًا. |
 
 - في جميع الأوامر عدا `run`، يعني رمز الخروج `0` أن الطلب عولج — تحقق دائمًا من حقل `state` لكل مهمة.

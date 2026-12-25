@@ -167,8 +167,12 @@ class Integration(unittest.TestCase):
         for stream in ("stdout", "stderr"):
             self.assertTrue(row[stream + "_truncated"])
             self.assertEqual(row[stream + "_bytes"], 2000008)
-            self.assertEqual(Path(row[stream + "_log"]).read_bytes(),
-                             b"HEAD" + b"a" * (1048576 - 8) + b"TAIL")
+            content = Path(row[stream + "_log"]).read_bytes()
+            marker = b"\n--- [ltr: truncated 951471 bytes] ---\n"
+            self.assertEqual(len(content), 1048576)
+            self.assertEqual(content,
+                             b"HEAD" + b"a" * (1048576 - 65536 - len(marker) - 4)
+                             + marker + b"a" * (65536 - 4) + b"TAIL")
 
     def test_task_environment_and_temp_isolation(self):
         self.env.pop("PYTHONDONTWRITEBYTECODE", None)
@@ -268,6 +272,19 @@ class Integration(unittest.TestCase):
         rows = self.run_cli("recover")["tasks"]
         self.assertEqual({r["id"]: r["state"] for r in rows},
                          dict(tree="cancelled", timeout="timeout", pending="cancelled"))
+        self.assertIsNone(winjob.identity(pid))
+
+    def test_cancel_all(self):
+        self.submit([self.tree(4), sleep("other", 4), sleep("queued", 1, after=["tree"])], parallel=2)
+        pid = self.child()
+        self.assertIn("--all", self.run_cli("cancel", error=True))
+        self.assertIn("--all", self.run_cli("cancel", "tree", "--all", error=True))
+        self.assertIn("unrecognized", self.run_cli("cancel", "--all", "tree", error=True))
+        self.run_cli("cancel", "--all")
+        self.assertEqual(self.run_cli("run", "--timeout", "8", error=True), "")
+        rows = self.run_cli("recover")["tasks"]
+        self.assertEqual({r["id"]: r["state"] for r in rows},
+                         dict(tree="cancelled", other="cancelled", queued="cancelled"))
         self.assertIsNone(winjob.identity(pid))
 
     def test_normal_exit_reaps_descendant(self):

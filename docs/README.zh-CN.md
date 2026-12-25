@@ -5,7 +5,7 @@
 **别再让 AI Agent 隔几秒轮询一次长命令、白白烧光上下文 Token 了。**  
 在 Windows 上一次性甩出一批构建、测试或仿真任务——谁先跑完就先处理谁，关掉终端也不丢状态、不漏进程。既能当独立的 `ltr` CLI 用，也能作为 Skill 交给 OpenAI Codex 自动调度。
 
-**[下载 Windows 安装包 · v1.2.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.0/local-task-runner-1.2.0-windows.zip)** · [发行说明](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [实测与对照记录](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT 许可](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[下载 Windows 安装包 · v1.2.1](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.1/local-task-runner-1.2.1-windows.zip)** · [发行说明](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [实测与对照记录](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT 许可](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![两项任务同时启动，quick 约一秒后完成，slow 继续运行到第五秒](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
@@ -24,7 +24,7 @@
 
 需要 **64 位 Windows 10/11**、**64 位 CPython 3.11+**（`py -3` 或 `python.exe`）以及本地 NTFS 目录。推荐用常驻的 Python 安装，具体任务仍然可以跑各自的虚拟环境。
 
-1. 下载并解压 [v1.2.0 Windows ZIP](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.0/local-task-runner-1.2.0-windows.zip)，在普通用户账户下双击 **`install.cmd`**。
+1. 下载并解压 [v1.2.1 Windows ZIP](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.1/local-task-runner-1.2.1-windows.zip)，在普通用户账户下双击 **`install.cmd`**。
 2. 彻底重启终端和 Codex，新开一个 PowerShell 验一下：
    ```powershell
    ltr --version
@@ -35,7 +35,7 @@
 习惯用 Git？一条 PowerShell 命令搞定：
 
 ```powershell
-git clone --depth 1 --branch v1.2.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.2.1 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
 默认装在 `%LOCALAPPDATA%\local-task-runner`，只往当前用户的 `PATH` 追加专用 `bin` 目录，并在 [Codex 用户 Skill 目录](https://developers.openai.com/codex/skills/) 创建一个 NTFS 目录联接。绝不碰系统 `PATH`、`AGENTS.md` 或 `config.toml`；遇到同名 Skill、已有 `ltr` 命令或非本工具托管目录也会主动停下，绝不硬覆盖。
@@ -112,7 +112,7 @@ ltr run demo-3
 | `ltr submit BATCH FILE [--wait]` | 启动批次并返回监督器 PID；加 `--wait` 阻塞到首组结果。批次 ID 与规范化计划强绑定，同名异参直接拒绝。 |
 | `ltr wait_any BATCH [ID ...]` | 等待指定任务里的任意一个完成；不填 ID 则等整个批次。 |
 | `ltr collect BATCH ID [ID ...]` | 原子确认已结束的任务。同一个 ID 只有首次确认得到 `new:true`，重复调用仍可查看结果。 |
-| `ltr cancel BATCH ID [ID ...]` | 请求取消排队或运行中的任务；继续等待以确认最终状态。 |
+| `ltr cancel BATCH (ID ... \| --all)` | 请求取消排队或运行中的任务（`--all` 取消整批在途任务）；继续等待以确认最终状态。 |
 | `ltr recover BATCH [ID ...]` | 查看所有任务状态和历史记录但不消费；已完成项按结束时间排在前面。 |
 
 - 除 `run` 外，CLI 退出码 `0` 仅代表请求本身被处理，任务成败请看每项的 `state`。
@@ -154,7 +154,7 @@ ltr run demo-3
 - **并发与内存预算：** 单批 1–256 项，`parallel` 默认 `2`（上限 `32`）。批次默认内存预算 `4096` MiB，单任务默认取 `2048` MiB 与批次总量的较小值。Windows Job Object 会卡住整棵进程树的提交内存；当系统上报内存超限事件时终态会带上 `memory_limit_hit:true`（仅作诊断信号，缺省不代表一定没 OOM）。
 - **超时与进程树回收：** 默认超时 `86400` 秒。根进程退出、超时或取消时，Windows 会一锅端掉所有子孙进程——请确保根进程自己等完需要的子进程，如果程序需要写检查点，优先走应用自带的优雅停机。
 - **产物校验（`artifacts`）：** 键为 `cwd` 内相对路径。填 `null` 要求非空普通文件；填 64 位小写 SHA-256 则精确校验内容（允许显式校验 0 字节标记文件）。失败记 `invalid_artifact`。尽量用新路径，避免把旧文件当成本轮产物。
-- **日志管理（`log_mb` / `log_overflow`）：** 每路日志默认上限 `16` MiB。默认 `truncate` 模式下会继续抽干管道不阻塞程序，只保留开头和最后 64 KiB，终态附带 `stdout_log`、`stdout_bytes`、`stdout_truncated`（`stderr` 同理）。若希望日志一超标就立刻杀掉任务，把 `log_overflow` 设为 `terminate`（终态为 `log_limit`）。
+- **日志管理（`log_mb` / `log_overflow`）：** 每路日志默认上限 `16` MiB。默认 `truncate` 模式下会继续抽干管道不阻塞程序，在上限内保留开头、标注省略字节数的拼接分隔行和最后 64 KiB，终态附带 `stdout_log`、`stdout_bytes`、`stdout_truncated`（`stderr` 同理）。若希望日志一超标就立刻杀掉任务，把 `log_overflow` 设为 `terminate`（终态为 `log_limit`）。
 - **磁盘保护：** 约每秒检查一次状态盘和工作盘剩余空间，低于 `reserve_mb`（默认 `256` MiB）即停止受影响任务。
 
 ## 崩溃恢复与安全边界

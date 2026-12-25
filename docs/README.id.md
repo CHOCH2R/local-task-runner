@@ -5,7 +5,7 @@
 **Berhenti membiarkan agen AI membakar token hanya untuk polling perintah Windows yang berjalan lama.**  
 Jalankan satu batch build, rangkaian tes, atau simulasi sekaligus, tangani tugas mana pun yang selesai lebih dulu, dan tutup terminal tanpa kehilangan satu hasil pun. Bisa dipakai mandiri sebagai CLI `ltr` atau langsung sebagai skill untuk OpenAI Codex.
 
-**[Unduh untuk Windows · v1.2.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.0/local-task-runner-1.2.0-windows.zip)** · [Catatan rilis](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Hasil pengujian & validasi](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [Lisensi MIT](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[Unduh untuk Windows · v1.2.1](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.1/local-task-runner-1.2.1-windows.zip)** · [Catatan rilis](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Hasil pengujian & validasi](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [Lisensi MIT](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![Kedua tugas mulai bersamaan. quick selesai sekitar 1 detik, slow berlanjut hingga 5 detik.](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
@@ -35,7 +35,7 @@ Membutuhkan **Windows 10/11 (x64)**, **CPython 3.11+ 64-bit** (`py -3` atau `pyt
 Lebih suka Git? Satu baris di PowerShell:
 
 ```powershell
-git clone --depth 1 --branch v1.2.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.2.1 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
 Secara default terpasang di `%LOCALAPPDATA%\local-task-runner`, menambahkan `bin` ke `PATH` **pengguna**, dan membuat NTFS junction di [direktori skill pengguna Codex](https://developers.openai.com/codex/skills/). Tidak menyentuh `PATH` sistem, `AGENTS.md`, maupun `config.toml`.
@@ -81,7 +81,7 @@ Untuk alur ujung-ke-ujung paling praktis, `ltr run demo-3 example.json` mengirim
 | `ltr submit BATCH FILE [--wait]` | Mulai batch. `--wait` menunggu grup hasil pertama. Satu ID terikat pada satu rencana. |
 | `ltr wait_any BATCH [ID ...]` | Menunggu salah satu tugas terpilih (atau tugas mana pun di batch) selesai. |
 | `ltr collect BATCH ID [ID ...]` | Mengonfirmasi hasil selesai secara atomik. Hanya konfirmasi pertama yang mendapat `new:true`. |
-| `ltr cancel BATCH ID [ID ...]` | Meminta pembatalan tugas yang mengantre atau berjalan. Lanjutkan menunggu untuk memastikan status akhir. |
+| `ltr cancel BATCH (ID ... \| --all)` | Meminta pembatalan tugas yang mengantre atau berjalan. Lanjutkan menunggu untuk memastikan status akhir. |
 | `ltr recover BATCH [ID ...]` | Membaca status penuh dan riwayat tanpa mengonfirmasi. Tugas selesai muncul lebih dulu. |
 
 - Selain `run`, kode keluar `0` berarti permintaan diproses—selalu cek field `state` tiap tugas.

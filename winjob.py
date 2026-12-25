@@ -191,8 +191,21 @@ class Job:
                     if total > limit - 65536:
                         tail = (tail + chunk)[-65536:]
                 if total > limit:
-                    out.seek(limit - len(tail))
-                    out.write(tail)
+                    tail_len = len(tail)
+                    marker = b""
+                    while True:
+                        omitted = total - (limit - len(marker))
+                        next_marker = f"\n--- [ltr: truncated {omitted} bytes] ---\n".encode("ascii")
+                        if next_marker == marker:
+                            break
+                        marker = next_marker
+                    if limit > len(marker) + tail_len:
+                        out.seek(limit - len(marker) - tail_len)
+                        out.write(marker)
+                        out.write(tail)
+                    else:
+                        out.seek(limit - tail_len)
+                        out.write(tail)
         except OSError as exc:
             self.problem = f"log_error:{exc.errno}"
         finally:
