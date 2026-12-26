@@ -29,17 +29,22 @@ class Installer(unittest.TestCase):
     def test_upgrade_and_uninstall(self):
         install.run("install", self.root, self.key)
         marker = self.root / install.MARKER
-        info = json.loads(marker.read_bytes())
-        incomplete = json.loads(marker.read_bytes())
+        original = marker.read_bytes()
+        incomplete = json.loads(original)
         del incomplete["files"]["bin/ltr.cmd"]
         marker.write_text(json.dumps(incomplete), encoding="utf8")
         with self.assertRaisesRegex(ValueError, "manifest"):
             install.run("check", self.root, self.key)
-        # Model a 1.0 manifest before the example was shipped.
-        del info["files"]["app/example.json"]
-        marker.write_text(json.dumps(info), encoding="utf8")
-        (self.root / "app/example.json").unlink()
-        install.run("install", self.root, self.key)
+        # Upgrade each previous manifest, from newest to oldest.
+        for layout in (install.METER_FILES, install.V13_FILES, install.V12_FILES, install.V1_FILES):
+            info = json.loads(original)
+            for name in install.CURRENT_FILES - layout:
+                del info["files"][name]
+                (self.root / name).unlink()
+            marker.write_text(json.dumps(info), encoding="utf8")
+            install.run("install", self.root, self.key)
+            self.assertTrue((self.root / "app/history.py").is_file())
+            self.assertTrue((self.root / "app/token_meter.py").is_file())
         install.run("check", self.root, self.key)
         self.assertEqual((self.root / "app/example.json").read_bytes(),
                          (install.SOURCE / "example.json").read_bytes())

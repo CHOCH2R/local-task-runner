@@ -1,5 +1,6 @@
 """Small Win32 binding for atomic process containment and kernel waits."""
 import ctypes as c
+import math
 import msvcrt
 import os
 import subprocess
@@ -89,7 +90,7 @@ def wait(handles, ms):
     return result != 258  # WAIT_TIMEOUT
 
 
-def birth(handle):
+def creation_time(handle):
     values = [U64() for _ in range(4)]
     check(times(handle, *(c.byref(x) for x in values)))
     return values[0].value
@@ -101,12 +102,16 @@ def identity(pid):
         return None
     check(h)
     try:
-        return None if wait([h], 0) else birth(h)
+        return None if wait([h], 0) else creation_time(h)
     finally:
         close(h)
 
 
-def launch(job, argv, cwd, fds, environment):
+class QueueExpired(TimeoutError):
+    """The task's queue deadline elapsed during launch preparation."""
+
+
+def launch(job, argv, cwd, fds, environment, queue_deadline):
     # Attach the job during CreateProcess. Even a crash before it returns cannot
     # leave a child outside the job. Only the three stdio handles are inherited.
     handles = (HANDLE * 3)(*(msvcrt.get_osfhandle(fd) for fd in fds))
@@ -126,21 +131,39 @@ def launch(job, argv, cwd, fds, environment):
         command = c.create_unicode_buffer(subprocess.list2cmdline(argv))
         block = c.create_unicode_buffer("".join(
             f"{k}={v}\0" for k, v in sorted(environment.items())))
+        started = time.monotonic()
+        if started >= queue_deadline:
+            raise QueueExpired()
         check(create(argv[0], command, None, None, True,
                      subprocess.CREATE_NO_WINDOW | 0x80000 | 0x400, block, cwd,
                      c.byref(si), c.byref(pi)))
         close(pi.thread)
-        return pi
+        return pi, started
     finally:
         delete(attrs)
 
 
+class JobStartError(RuntimeError):
+    def __init__(self, stage, pid=None, born=None):
+        super().__init__(stage)
+        self.pid = pid
+        self.born = born
+
+
 class Job:
-    def __init__(self, task, folder, log_limit, overflow):
+    def __init__(self, task, folder, log_limit, overflow, queue_deadline):
         self.tmp = folder / "tmp"
         self.tmp.mkdir()
         env = dict(os.environ, **task.get("env", {}))
-        env.update(TEMP=str(self.tmp), TMP=str(self.tmp), TMPDIR=str(self.tmp))
+        self.cancel_file = folder / "cancel.request"
+        self.grace_until = None
+        self.stopping = False
+        self.cooperative_exit = False
+        env.update(TEMP=str(self.tmp), TMP=str(self.tmp), TMPDIR=str(self.tmp),
+                   LTR_CANCEL_FILE=str(self.cancel_file))
+        env.pop("LTR_CHECKPOINT", None)
+        if "checkpoint" in task:
+            env["LTR_CHECKPOINT"] = os.path.join(task['cwd'], task['checkpoint'])
         self.job = check(create_job(None, None))
         self.port = None
         self.readers = []
@@ -150,7 +173,7 @@ class Job:
         self.deadline = None
         self.reason = None
         self.process = None
-        self.start = time.monotonic()
+        self.guard = self.stop = self.guard_error = None
         try:
             limits = Limits(flags=0x2000 | 0x200, job_memory=task["memory_mb"] * MIB)
             check(set_job(self.job, 9, c.byref(limits), c.sizeof(limits)))
@@ -166,12 +189,26 @@ class Job:
                     fds.append(write)
                     reader = threading.Thread(target=self.drain, daemon=True,
                                               args=(read, folder / (name + ".log"), log_limit))
-                    reader.start()
+                    try:
+                        reader.start()
+                    except (RuntimeError, OSError) as exc:
+                        os.close(read)
+                        raise JobStartError("log_reader_start_error") from exc
                     self.readers.append(reader)
-                pi = launch(self.job, task["argv"], task["cwd"], fds, env)
+                pi, self.started = launch(self.job, task["argv"], task["cwd"], fds, env,
+                                          queue_deadline)
                 self.process = pi.process
                 self.pid = pi.pid
-                self.created = birth(pi.process)
+                self.created = None
+                try:
+                    self.created = creation_time(pi.process)
+                    self.stop = check(create_event(None, False, False, None))
+                    self.guard = threading.Thread(target=self.watch_tree, daemon=True,
+                                                  args=(self.started + task["timeout"],))
+                    self.guard.start()
+                except (RuntimeError, OSError) as exc:
+                    # Closing the job reaps its tree, but user code may already have run.
+                    raise JobStartError("guard_start_error", self.pid, self.created) from exc
         except BaseException:
             self.close()
             raise
@@ -207,6 +244,7 @@ class Job:
                         out.seek(limit - tail_len)
                         out.write(tail)
         except OSError as exc:
+            self.logs[path.stem + "_log_error"] = exc.errno
             self.problem = f"log_error:{exc.errno}"
         finally:
             self.logs[path.stem + "_bytes"] = total
@@ -217,9 +255,50 @@ class Job:
         check(query_job(self.job, kind, c.byref(info), c.sizeof(info), None))
         return info
 
+    def request_stop(self, until):
+        if self.grace_until is None:
+            self.cancel_file.touch(exist_ok=False)
+        self.grace_until = until
+        check(signal(self.stop))
+
+    def watch_tree(self, deadline):
+        # Root exit must reap descendants even while SQLite blocks the supervisor.
+        # Win32 waits take a DWORD of milliseconds. Plans may exceed 49 days.
+        try:
+            while True:
+                end = min(deadline, self.grace_until or deadline)
+                remaining = max(0, end - time.monotonic())
+                signalled = wait([self.process, self.stop], min(INFINITE - 1, math.ceil(remaining * 1000)))
+                if signalled:
+                    if wait([self.process], 0):
+                        self.cooperative_exit = self.grace_until is not None
+                        break
+                    if self.stopping:
+                        break
+                    continue  # New grace deadline. The normal timeout still applies.
+                if time.monotonic() >= end:
+                    self.reason = "timeout" if end == deadline else "cancelled"
+                    break
+            self.elapsed = time.monotonic() - self.started
+            check(terminate(self.job, 1))
+        except OSError as exc:
+            self.problem = "termination_error"
+            self.guard_error = exc
+
+    def stop_guard(self):
+        if self.stop:
+            self.stopping = True
+            signal(self.stop)
+            if self.guard and self.guard.ident is not None:
+                self.guard.join()
+            close(self.stop)
+            self.stop = None
+
     def begin_finish(self, reason):
-        self.reason = reason
-        check(terminate(self.job, 1))
+        self.stop_guard()
+        if self.guard_error:
+            raise self.guard_error
+        self.reason = self.reason or reason or ("cancelled" if self.grace_until is not None else None)
         self.deadline = time.monotonic() + 10
 
     def finish(self):
@@ -231,9 +310,12 @@ class Job:
             return None
         code = DWORD()
         check(exit_code(self.process, c.byref(code)))
-        result = dict(exit_code=code.value, seconds=round(time.monotonic() - self.start, 3),
+        # Measure through the guard's observation, not delayed DB writes or pipe cleanup.
+        result = dict(exit_code=code.value, seconds=round(self.elapsed, 3),
                       cpu_ms=round((stats.user + stats.system) / 10000, 2),
                       peak_bytes=self.query(9, Limits).peak_job, **self.logs)
+        if self.grace_until is not None:
+            result["graceful_exit"] = self.cooperative_exit
         message, key, payload = DWORD(), SIZE(), LPVOID()
         while dequeue(self.port, c.byref(message), c.byref(key), c.byref(payload), 0):
             if message.value == 10:  # JOB_OBJECT_MSG_JOB_MEMORY_LIMIT
@@ -245,6 +327,7 @@ class Job:
         return result
 
     def close(self):
+        self.stop_guard()
         close(self.job)
         if self.port:
             close(self.port)

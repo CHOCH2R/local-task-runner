@@ -5,7 +5,7 @@
 **Pare de deixar agentes de IA queimando tokens fazendo polling a cada poucos segundos em comandos demorados no Windows.**  
 Dispare de uma vez um lote de builds, testes ou simulações, reaja assim que a primeira tarefa terminar e feche o terminal sem perder nenhum resultado. Funciona sozinho como CLI `ltr` ou integrado como skill para o OpenAI Codex.
 
-**[Baixar para Windows · v1.2.1](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.1/local-task-runner-1.2.1-windows.zip)** · [Notas da versão](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Testes e validação](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [Licença MIT](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[Baixar para Windows · v1.3.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.3.0/local-task-runner-1.3.0-windows.zip)** · [Notas da versão](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Testes e validação](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [Licença MIT](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![As tarefas começam juntas. quick termina em cerca de um segundo e slow em cinco.](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
@@ -35,7 +35,7 @@ Requer **Windows 10/11 (x64)**, **CPython 3.11+ de 64 bits** (`py -3` ou `python
 Prefere Git? Uma linha no PowerShell:
 
 ```powershell
-git clone --depth 1 --branch v1.2.1 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.3.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
 Por padrão, instala em `%LOCALAPPDATA%\local-task-runner`, adiciona `bin` ao `PATH` do **usuário** e cria uma junção NTFS no [diretório de skills do Codex](https://developers.openai.com/codex/skills/). Não toca no `PATH` do sistema, `AGENTS.md` nem `config.toml`. Quer outro drive (`D:` ou `E:`)? Execute isto **em vez do instalador padrão** (escolha uma pasta privada nova fora dos repositórios, sem `;` nem `%`, e repita o mesmo `--root`):
@@ -67,8 +67,9 @@ Se as duas tarefas já tiverem acabado, a primeira espera traz ambas juntas. Ree
 
 ## Referência de comandos
 
-Cada comando imprime uma linha JSON compacta. Rodando direto do código-fonte? Troque `ltr` por `python -B runner.py` (o estado padrão fica em `.ltr`).
+Os comandos de tarefas retornam uma linha JSON. Erros de solicitação são enviados para `stderr`. Rodando direto do código-fonte? Troque `ltr` por `python -B runner.py` (o estado padrão fica em `.ltr`).
 
+[Referência de comandos e campos em inglês · 1.3](../README.md#command-reference)
 
 Para o fluxo ponta a ponta mais direto, `ltr run demo-3 example.json` envia o lote, espera todas as ramificações, confirma as tarefas atomicamente e imprime um único resumo JSON. Perdeu o cliente? Rode `ltr summary demo-3` e reconecte com `ltr run demo-3` sem arquivo de plano (nunca inicia trabalho novo). Use um consumidor por lote.
 

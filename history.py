@@ -1,0 +1,411 @@
+"""Read-only batch inventory and conservative log retention for Local Task Runner."""
+from collections import Counter, defaultdict
+from contextlib import closing
+import math
+import os
+from pathlib import Path
+import re
+import sqlite3
+import stat
+import sys
+import time
+
+from token_meter import measure
+
+
+def age(value):
+    if not re.fullmatch(r"[0-9]{1,6}[dh]", value):
+        raise ValueError("use an age in hours or days, e.g. 12h or 30d")
+    return int(value[:-1]) * (3600 if value[-1] == "h" else 86400)
+
+
+def linked(path):
+    return bool(path.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def inventory(root, read_batch, skipped, batch=None, cutoff=None):
+    if not root.exists():
+        return
+    for folder in ([root / ("b-" + batch)] if batch else root.glob("b-*")):
+        try:
+            if not re.fullmatch(r"b-[a-z0-9][a-z0-9_-]{0,63}", folder.name) or linked(folder):
+                skipped["unmanaged"] += 1
+                continue
+            db = folder / "state.db"
+            if not db.is_file() or linked(db):
+                skipped["unmanaged"] += 1
+                continue
+            item = read_batch(folder, cutoff)
+            if item is None:
+                skipped["outside_window"] += 1
+                continue
+            summary, tasks = item
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError, sqlite3.Error):
+            skipped["unreadable"] += 1
+            continue
+        yield folder, summary, tasks
+
+
+# Deletion requires positive evidence. New terminal states default to retention.
+PRUNABLE = frozenset({
+    "succeeded", "failed", "needs_input", "blocked", "cancelled", "timeout",
+    "queue_timeout", "invalid_result", "invalid_artifact", "disk_limit", "log_limit",
+    "launch_error", "input_changed", "invalid_checkpoint",
+})
+
+
+def valid_times(started, task, now):
+    ended, received, consumed = task["ended"], task["received"], task["consumed"]
+    stamps = (started, ended, consumed) if received is None else (started, ended, received, consumed)
+    return (all(type(t) in (int, float) and math.isfinite(t) and 0 < t <= now for t in stamps)
+            and list(stamps) == sorted(stamps))
+
+
+def prune_logs(folder, batch, tasks, cutoff, dry_run, skipped):
+    if (batch["active"] or batch["uncollected"] or batch["state"] == "interrupted"
+            or batch["temp_unverified"]):
+        skipped["protected"] += 1
+        return 0, 0
+    if any(t["state"] not in PRUNABLE for t in tasks):
+        skipped["unknown_or_protected_state"] += 1
+        return 0, 0
+    now = time.time()
+    if not all(valid_times(batch["started"], t, now) for t in tasks):
+        skipped["invalid_timestamps"] += 1
+        return 0, 0
+    if batch["ended"] >= cutoff:
+        skipped["recent"] += 1
+        return 0, 0
+    files = size = 0
+    for task in tasks:
+        if "pid" not in task:
+            continue
+        directory = folder / ("t-" + task["id"])
+        try:
+            if not directory.is_dir() or linked(directory):
+                continue
+            for stream in ("stdout.log", "stderr.log"):
+                path = directory / stream
+                if not os.path.lexists(path):
+                    continue
+                info = path.lstat()
+                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or
+                        info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                    skipped["unmanaged_file"] += 1
+                    continue
+                if not dry_run:
+                    path.unlink()
+                files += 1
+                size += info.st_size
+        except OSError:
+            skipped["io_error"] += 1
+    return files, size
+
+
+def meter_warning(folder):
+    # Don't let telemetry errors roll back an authorized submission or its acknowledgement.
+    try:
+        (folder / "gain.incomplete").touch(exist_ok=False)
+    except FileExistsError:
+        return
+    except OSError:
+        print('{"warning":"gain_incomplete_marker_failed"}', file=sys.stderr)
+    print('{"warning":"gain_record_failed"}', file=sys.stderr)
+
+
+def meter_encoding(db):
+    # The earlier byte-only schema has no encoding column.
+    row = db.execute("SELECT * FROM output LIMIT 1")
+    names = [column[0] for column in row.description]
+    first = row.fetchone()
+    if first is None:
+        raise sqlite3.DatabaseError("empty gain meter")
+    return first[names.index("encoding")] if "encoding" in names else None
+
+
+def check_encoding(folder, encoding):
+    path = folder / "gain.db"
+    if path.is_file() and not linked(path):
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+            if meter_encoding(db) == encoding:
+                return
+    raise ValueError("batch already registered with a different or unavailable token meter")
+
+
+def start_meter(folder, tasks, encoding=None):
+    # Independent from state.db so recovery still works during a reserved write.
+    path = folder / "gain.db"
+    programs = {t["id"]: Path(t["argv"][0]).name.lower() for t in tasks}
+    try:
+        if os.path.lexists(path):
+            # A lost submitter may have committed the meter but not the owner.
+            # Reuse only an empty matching meter. Never rewrite another file.
+            if not linked(path) and path.lstat().st_nlink == 1:
+                with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+                    if (meter_encoding(db) == encoding
+                            and not db.execute("SELECT 1 FROM call LIMIT 1").fetchone()
+                            and dict(db.execute("SELECT id,program FROM output")) == programs):
+                        return
+            meter_warning(folder)
+            return
+        path.touch(exist_ok=False)
+        with closing(sqlite3.connect(path, timeout=1)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""CREATE TABLE output (
+                id TEXT PRIMARY KEY, program TEXT, encoding TEXT, tokens INTEGER, reason TEXT)""")
+            db.execute("""CREATE TABLE call (
+                command TEXT, returned INTEGER, wait_ms INTEGER, tokens INTEGER, reason TEXT)""")
+            db.executemany("INSERT INTO output(id,program,encoding) VALUES (?,?,?)",
+                           [(k, v, encoding) for k, v in programs.items()])
+    except (OSError, sqlite3.Error):
+        meter_warning(folder)
+
+
+def record_usage(folder, command, line, wait_ms):
+    path = folder / "gain.db"
+    if not path.is_file() or os.path.lexists(folder / "gain.incomplete"):
+        return  # Older or incomplete batches have no complete baseline.
+    if linked(path) or path.lstat().st_nlink != 1:
+        raise OSError("linked gain database")
+    with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=1)) as db, db:
+        encoding = meter_encoding(db)
+        if encoding is None:
+            db.execute("INSERT INTO call(command,returned,wait_ms) VALUES (?,?,?)",
+                       (command, len(line), wait_ms))
+            return
+        pending = [r[0] for r in db.execute(
+            "SELECT id FROM output WHERE tokens IS NULL AND reason IS NULL")]
+        # No SQLite transaction is held during tokenization.
+        tokens, counts, reason = measure(folder, encoding, line, pending)
+        db.execute("INSERT INTO call VALUES (?,?,?,?,?)",
+                   (command, len(line), wait_ms, tokens, reason))
+        db.executemany("""UPDATE output SET tokens=?,reason=?
+                          WHERE id=? AND tokens IS NULL AND reason IS NULL""",
+                       [(value, issue, key) for key, (value, issue) in counts.items()])
+        if reason:
+            print(f'{{"warning":"{reason}"}}', file=sys.stderr)
+
+
+def estimate(raw, returned, raw_tokens, returned_tokens):
+    delta = raw_tokens - returned_tokens
+    return dict(raw_bytes=raw, returned_bytes=returned, raw_tokens=raw_tokens,
+                returned_tokens=returned_tokens, saved_tokens=delta,
+                saved_pct=round(delta * 100 / raw_tokens, 2) if raw_tokens else None)
+
+
+def group_key(batch, args):
+    project = batch["project"] or "(unassigned)"
+    if args.daily:
+        day = time.strftime("%Y-%m-%d", time.gmtime(batch["started"])) if batch["started"] else "undated"
+        return day + "/" + project if args.by_project else day
+    return project
+
+
+def gain(batches, args, skipped):
+    programs, commands = defaultdict(Counter), defaultdict(Counter)
+    encoding = args.encoding
+    missing = Counter()
+    tasks = {}
+    tracked = unmetered_bytes = raw_total = 0
+    coverage = Counter()
+    groups = defaultdict(Counter)
+    for folder, batch, rows in batches:
+        path = folder / "gain.db"
+        try:
+            incomplete = os.path.lexists(folder / "gain.incomplete")
+            if incomplete or not path.is_file() or linked(path) or path.lstat().st_nlink != 1:
+                skipped["incomplete" if incomplete else "unmetered"] += 1
+                unmetered_bytes += sum(r.get("stdout_bytes", 0) + r.get("stderr_bytes", 0)
+                                       for r in rows)
+                continue
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+                db.execute("BEGIN")
+                recorded = meter_encoding(db)
+                if args.batch and encoding is None:
+                    encoding = recorded
+                if encoding and recorded != encoding:
+                    skipped["different_encoding"] += 1
+                    continue
+                fields = "tokens,reason" if encoding else "NULL,NULL"
+                outputs = {k: (p, t, e) for k, p, t, e in db.execute(
+                    "SELECT id,program," + fields + " FROM output")}
+                # Keep only command totals in memory. Count polling intervals per
+                # call before summing, since each wait has a separate deadline.
+                interval = (args.poll_seconds or 1) * 1000
+                extra = "sum(tokens),reason" if encoding else "NULL,NULL"
+                group = "command,reason" if encoding else "command"
+                calls = list(db.execute(f"""
+                    SELECT command, count(*), sum(returned), {extra},
+                           sum(CASE WHEN wait_ms > 0 THEN (wait_ms - 1) / ? ELSE 0 END)
+                    FROM call GROUP BY {group}""", (interval,)))
+                if outputs.keys() != {r["id"] for r in rows}:
+                    raise sqlite3.DatabaseError("meter task mismatch")
+        except (OSError, sqlite3.Error):
+            skipped["unreadable_meter"] += 1
+            continue
+        tracked += 1
+        bucket = groups[group_key(batch, args)]
+        bucket["batches"] += 1
+        if encoding:
+            # A detached supervisor may finish after the last CLI response.
+            # Count those logs on demand, keeping gain read-only.
+            pending = [r["id"] for r in rows if r["ended"] is not None and
+                       "stdout_bytes" in r and "stderr_bytes" in r
+                       and outputs[r["id"]][1:] == (None, None)]
+            if pending:
+                _, counts, error = measure(folder, encoding, "", pending)
+                for key in pending:
+                    outputs[key] = (outputs[key][0], *counts.get(key, (None, error)))
+        for row in rows:
+            key = row["id"]
+            program, tokens, reason = outputs[key]
+            if row["ended"] is None:
+                status = "active"
+            elif (row["state"].startswith("log_error:") or "stdout_log_error" in row
+                  or "stderr_log_error" in row):
+                status = "missing"
+                tokens = None
+            elif "stdout_bytes" in row and "stderr_bytes" in row:
+                status = "measured"
+            elif "pid" not in row and row["state"] in (
+                    "blocked", "queue_timeout", "disk_limit", "cancelled", "check_unavailable",
+                    "invalid_artifact", "invalid_result", "input_changed", "invalid_checkpoint"):
+                status = "not_started"
+            else:
+                status = "missing"
+            coverage[status] += 1
+            measured = status == "measured"
+            raw = row["stdout_bytes"] + row["stderr_bytes"] if measured else 0
+            raw_total += raw
+            if not measured:
+                tokens = None
+            elif not encoding:
+                tokens = raw / 4
+            unavailable = measured and tokens is None
+            if unavailable:
+                missing[reason or "not_counted"] += 1
+            bucket.update(raw_bytes=raw, raw_tokens=tokens or 0,
+                          missing=int(unavailable or status in ("active", "missing")))
+            programs[program].update(tasks=1, measured=int(measured), raw=raw,
+                                     tokens=tokens or 0, missing=int(unavailable))
+            if args.batch:
+                tasks[key] = dict(program=program, measured=measured, measurement=status,
+                                  raw_bytes=raw if measured else None, raw_tokens=tokens)
+                if unavailable:
+                    tasks[key]["token_error"] = reason or "not_counted"
+        for command, count, returned, tokens, reason, polls in calls:
+            if not encoding:
+                tokens = returned / 4
+            if tokens is None:
+                missing[reason or "reply_not_counted"] += count
+            bucket.update(calls=count, returned_bytes=returned, returned_tokens=tokens or 0,
+                          missing=count if tokens is None else 0)
+            commands[command].update(calls=count, returned=returned, polls=polls,
+                                     tokens=tokens or 0, missing=count if tokens is None else 0)
+    total = Counter()
+    for counts in commands.values():
+        total.update(counts)
+    complete = bool(tracked) and not (coverage["active"] or coverage["missing"] or missing)
+    raw_tokens = sum(p["tokens"] for p in programs.values())
+    result = dict(method=encoding or "bytes/4", tracked_batches=tracked, skipped=skipped,
+                  tracked_complete=complete, measurement_counts=coverage,
+                  unmetered_raw_bytes=unmetered_bytes,
+                  tasks_without_measurement=coverage.total() - coverage["measured"],
+                  calls=total["calls"], **estimate(raw_total, total["returned"], raw_tokens, total["tokens"]),
+                  by_command={k: dict(calls=v["calls"], returned_bytes=v["returned"],
+                                      returned_tokens=None if v["missing"] else v["tokens"])
+                              for k, v in sorted(commands.items())},
+                  by_program={k: dict(tasks=v["tasks"], measured_tasks=v["measured"],
+                                      raw_bytes=v["raw"], raw_tokens=None if v["missing"] else v["tokens"])
+                              for k, v in sorted(programs.items())})
+    if encoding:
+        result["token_errors"] = missing
+        if not tracked or coverage["missing"] or any(p["missing"] for p in programs.values()):
+            result["raw_tokens"] = None
+        if not tracked or total["missing"]:
+            result["returned_tokens"] = None
+    if not complete:
+        result["saved_tokens"] = result["saved_pct"] = None
+    if args.daily or args.by_project:
+        result["groups"] = {}
+        for key, v in sorted(groups.items()):
+            group = estimate(v["raw_bytes"], v["returned_bytes"], v["raw_tokens"], v["returned_tokens"])
+            group.update(batches=v["batches"], calls=v["calls"], complete=not v["missing"])
+            if v["missing"]:
+                for field in ("saved_tokens", "saved_pct", "raw_tokens", "returned_tokens"):
+                    group[field] = None
+            result["groups"][key] = group
+    if args.batch:
+        result.update(batch=args.batch, tasks=tasks)
+    if args.poll_seconds:
+        result["polling_scenario"] = dict(interval_seconds=args.poll_seconds,
+                                          tokens_per_poll=args.tokens_per_poll,
+                                          polls=total["polls"],
+                                          tokens=total["polls"] * args.tokens_per_poll,
+                                          by_command={k: v["polls"] * args.tokens_per_poll
+                                                      for k, v in commands.items() if v["polls"]})
+    return result
+
+
+def history(root, args, read_batch):
+    skipped = Counter()
+    since = getattr(args, "since", None)
+    cutoff = time.time() - since if since is not None else None
+    batches = inventory(root, read_batch, skipped, getattr(args, "batch", None), cutoff)
+    if getattr(args, "project", None):
+        batches = (item for item in batches if item[1]["project"] == args.project)
+    if args.command == "gain":
+        return gain(batches, args, skipped)
+    if args.command == "list":
+        items = [b for _, b, _ in batches if not args.active or b["active"]]
+        items.sort(key=lambda b: (b["started"] or 0, b["batch"]), reverse=True)
+        return dict(batches=items[:args.limit], total=len(items), skipped=skipped)
+    if args.command == "prune":
+        cutoff = time.time() - args.older_than
+        dry_run = args.dry_run or not args.logs_only
+        files = size = 0
+        for folder, batch, tasks in batches:
+            count, amount = prune_logs(folder, batch, tasks, cutoff, dry_run, skipped)
+            files += count
+            size += amount
+        return dict(dry_run=dry_run, files=files, bytes=size, skipped=skipped)
+
+    states, counts, totals = Counter(), Counter(), Counter()
+    peak = 0
+    groups = defaultdict(Counter)
+    for _, batch, tasks in batches:
+        if args.daily or args.by_project:
+            group = groups[group_key(batch, args)]
+            group.update(batches=1, tasks=len(tasks), succeeded=batch["counts"].get("succeeded", 0),
+                         active=sum(t["ended"] is None for t in tasks), uncollected=batch["uncollected"])
+            if batch["ended"] and batch["wall_seconds"] is not None:
+                group["wall_seconds"] += round(batch["wall_seconds"], 3)
+            for task in tasks:
+                if task["ended"] is not None:
+                    group.update(cpu_ms=task.get("cpu_ms", 0), queue_seconds=task.get("queue_seconds", 0))
+                    group["max_task_peak_bytes"] = max(group["max_task_peak_bytes"], task.get("peak_bytes", 0))
+        states[batch["state"]] += 1
+        counts.update(batch["counts"])
+        for key in ("uncollected", "truncated", "temp_retained", "temp_unverified"):
+            totals[key] += batch[key]
+        if batch["ended"] is not None and batch["wall_seconds"] is not None:
+            totals["batch_wall_seconds"] += batch["wall_seconds"]
+        for task in tasks:
+            if task["ended"] is None:
+                continue
+            peak = max(peak, task.get("peak_bytes", 0))
+            for key in ("cpu_ms", "seconds", "queue_seconds", "stdout_bytes", "stderr_bytes"):
+                totals[key] += task.get(key, 0)
+            totals["measured_tasks"] += "seconds" in task
+            totals["queue_samples"] += "queue_seconds" in task
+            if task["received"] is not None and task["received"] >= task["ended"]:
+                totals["delivery_samples"] += 1
+                totals["delivery_seconds"] += task["received"] - task["ended"]
+    averages = {}
+    for key, samples in (("seconds", "measured_tasks"), ("queue_seconds", "queue_samples"),
+                         ("delivery_seconds", "delivery_samples")):
+        averages[key] = round(totals[key] / totals[samples], 3) if totals[samples] else None
+    return dict(batches=states.total(), batch_states=states, tasks=counts.total(), task_states=counts,
+                averages=averages, groups=dict(sorted(groups.items())),
+                max_task_peak_bytes=peak, totals={k: round(v, 3) for k, v in totals.items()},
+                skipped=skipped)

@@ -2,6 +2,22 @@
 
 [English guide](README.md) · [中文指南](docs/README.zh-CN.md) · [v1.1.0](https://github.com/CHOCH2R/local-task-runner/releases/tag/v1.1.0)
 
+## v1.3.0 repeatable checks · 可复现实验
+
+Run from an extracted release or a source checkout on Windows. Keep scratch data on a private drive with sufficient free space. The benchmark creates a unique evidence directory and retains raw logs, plans and ledgers. Its optional encoding requires the prepared local cache described in the README.
+
+```powershell
+python -B -m unittest -v test_runner test_install
+python -B benchmark.py --profile short --warmup 1 --runs 10
+python -B benchmark.py --profile noisy --warmup 0 --runs 1
+python -B benchmark.py --profile recovery --warmup 1 --runs 5
+```
+
+- Profiles include `short` (1 s), `wait` (30 s), `long` (600 s), `noisy` (one million lines), `parallel` (32 tasks), `dag` (four stages) and `recovery` (submit then reconnect). Add `--encoding o200k_base` to include a local tokenizer run. The first four compare LTR to a blocking PowerShell invocation and a local timed wait on the same work. The last three exercise runner semantics only.
+- Check raw output SHA-256 and task completion before interpreting times. Samples rotate mode order. The report uses nearest-rank P50/P95/P99 after warmup. Small samples are smoke tests. CPU and peak memory measure the outer job. Recovery measures the rejoining client separately from submission, records the state immediately before rejoining and reports cumulative batch counters. Response file sizes include line endings. Metered JSON excludes them. `client_timeouts` counts local waits that expired. These runs make no model requests.
+- Local smoke run on Windows with other work in progress, one measured run per profile except two short samples after one warmup. The short lower median was 2.344 s for PowerShell and 2.969 s for LTR. The noisy job produced 4,000,000 bytes and a 492-byte LTR JSON payload. The 30 s job produced only 4 bytes and a 491-byte payload, a **negative** estimate of −121.75 tokens using bytes/4. Output checks also passed for 32 simultaneous submissions, the four-stage chain and reconnecting to a queued task. These observations cannot predict billing or another machine's latency.
+- 本地补充验证覆盖两个大文件预检同时取消后独立任务继续、失败预检释放内存、共享库写锁争用、监督器退出后回收配额、输入变化阻止启动、协作保存检查点与强制取消。用构造的逐响应计数核对去重和差值，未读取用户会话。真实用量请使用同口径的两组导出数据运行 `ltr usage`。
+
 ## What does the runner add to PowerShell?
 
 On one Windows machine, we ran the same two test suites twice. Both approaches returned the first result while the other suite was running. Both kept the wait inside one tool invocation. **The extra behavior tested with Local Task Runner was recovery across shells and duplicate submission handling.**

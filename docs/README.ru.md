@@ -5,7 +5,7 @@
 **Хватит сжигать токены на бесконечный опрос долгих команд в Windows.**  
 Запустите пачку сборок, тестов или симуляций за один заход, разбирайте первый готовый результат сразу и спокойно закрывайте терминал — ничего не потеряется. Работает как самостоятельная CLI `ltr` и как готовый навык для OpenAI Codex.
 
-**[Скачать для Windows · v1.2.1](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.1/local-task-runner-1.2.1-windows.zip)** · [Заметки о выпуске](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Тесты и проверка](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [Лицензия MIT](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[Скачать для Windows · v1.3.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.3.0/local-task-runner-1.3.0-windows.zip)** · [Заметки о выпуске](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Тесты и проверка](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [Лицензия MIT](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![Обе задачи стартуют вместе. quick завершается примерно через секунду, slow — через пять.](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
@@ -35,7 +35,7 @@
 Предпочитаете Git? Одна команда в PowerShell:
 
 ```powershell
-git clone --depth 1 --branch v1.2.1 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.3.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
 По умолчанию ставится в `%LOCALAPPDATA%\local-task-runner`, добавляет `bin` в пользовательский `PATH` и создаёт NTFS-junction в [каталоге навыков Codex](https://developers.openai.com/codex/skills/), не трогая системный `PATH`, `AGENTS.md` и `config.toml`. Нужен другой диск (`D:` или `E:`)? Запустите вместо этого (выберите новую личную папку вне проектов, без `;` и `%`, и передавайте тот же `--root` дальше):
@@ -67,8 +67,9 @@ ltr recover demo-1
 
 ## Справочник команд
 
-Каждая команда выводит одну компактную строку JSON. Запускаете прямо из исходников? Замените `ltr` на `python -B runner.py` (состояние по умолчанию пишется в `.ltr`).
+Команды задач выводят одну строку JSON. Ошибки запросов поступают в `stderr`. Запускаете прямо из исходников? Замените `ltr` на `python -B runner.py` (состояние по умолчанию пишется в `.ltr`).
 
+[Справочник команд и полей на английском · 1.3](../README.md#command-reference)
 
 Самый прямой сценарий: `ltr run demo-3 example.json` отправляет батч, ждёт все ветки, атомарно подтверждает завершённые задачи и печатает единую JSON-сводку. Потеряли клиент? Проверьте `ltr summary demo-3` и переподключитесь через `ltr run demo-3` без файла плана (новые задачи при этом не запускаются). Используйте одного потребителя на батч.
 

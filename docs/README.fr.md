@@ -5,7 +5,7 @@
 **Arrêtez de laisser vos agents IA brûler des tokens en interrogeant en boucle des commandes Windows longues.**  
 Lancez d’un coup un lot de compilations, tests ou simulations, réagissez dès que la première tâche se termine et fermez le terminal sans rien perdre. Utilisable seul en CLI (`ltr`) ou directement comme compétence pour OpenAI Codex.
 
-**[Télécharger pour Windows · v1.2.1](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.1/local-task-runner-1.2.1-windows.zip)** · [Notes de version](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Tests et validation](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [Licence MIT](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[Télécharger pour Windows · v1.3.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.3.0/local-task-runner-1.3.0-windows.zip)** · [Notes de version](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Tests et validation](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [Licence MIT](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![Les deux tâches démarrent ensemble. quick se termine vers 1 s et slow vers 5 s.](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
@@ -35,7 +35,7 @@ Nécessite **Windows 10/11 (x64)**, **CPython 3.11+ 64 bits** (`py -3` ou `pytho
 Vous préférez Git ? Une seule ligne dans PowerShell :
 
 ```powershell
-git clone --depth 1 --branch v1.2.1 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.3.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
 Par défaut, l’installation se fait dans `%LOCALAPPDATA%\local-task-runner`, ajoute `bin` au `PATH` **utilisateur** et crée une jonction NTFS dans le [dossier de compétences Codex](https://developers.openai.com/codex/skills/) sans toucher au `PATH` système, à `AGENTS.md` ni à `config.toml`. Pour un autre lecteur (`D:` ou `E:`), utilisez ces commandes à la place (choisissez un nouveau dossier privé hors projet, sans `;` ni `%`, et réutilisez ce `--root`) :
@@ -67,8 +67,9 @@ Si les deux tâches ont déjà fini, le premier appel renvoie les deux résultat
 
 ## Commandes
 
-Chaque commande renvoie une ligne JSON compacte. Depuis les sources sans installation, remplacez `ltr` par `python -B runner.py` (dossier d’état par défaut : `.ltr`).
+Les commandes de tâches renvoient une ligne JSON. Les erreurs de requête sont envoyées sur `stderr`. Depuis les sources sans installation, remplacez `ltr` par `python -B runner.py` (dossier d’état par défaut : `.ltr`).
 
+[Référence des commandes et des champs en anglais · 1.3](../README.md#command-reference)
 
 Pour le parcours le plus direct, `ltr run demo-3 example.json` soumet le lot, attend toutes les branches, confirme atomiquement les résultats et affiche un seul résumé JSON. Terminal perdu ? Consultez `ltr summary demo-3` puis rejoignez avec `ltr run demo-3` sans fichier de plan (ne relance jamais rien). Un seul consommateur par lot.
 

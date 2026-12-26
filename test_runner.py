@@ -3,6 +3,7 @@ import concurrent.futures
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
 from pathlib import Path
 import subprocess
@@ -11,6 +12,7 @@ import tempfile
 import time
 import unittest
 
+import coordination
 import winjob
 
 ROOT = Path(__file__).resolve().parent
@@ -32,8 +34,23 @@ class Integration(unittest.TestCase):
         self.env = dict(os.environ, LTR_HOME=tmp.name, TEMP=tmp.name, TMP=tmp.name)
         self.folder = self.root / "b-test"
 
+    def tearDown(self):
+        # Terminal rows are committed before the supervisor closes its log.
+        if (self.folder / "state.db").is_file():
+            self.wait_for_supervisor()
+
+    def wait_for_supervisor(self):
+        with sqlite3.connect(self.folder / "state.db") as db:
+            pid, born = db.execute("SELECT pid,born FROM owner").fetchone()
+        db.close()
+        deadline = time.monotonic() + 8
+        while winjob.identity(pid) == born:
+            self.assertLess(time.monotonic(), deadline, "supervisor did not exit")
+            time.sleep(0.02)
+
     def start(self, cmd, *args, data=None):
-        p = subprocess.Popen([sys.executable, "-B", ROOT / "runner.py", cmd, "test", *args],
+        batch = [] if cmd in ("list", "prune", "stats", "validate", "gain", "usage") else ["test"]
+        p = subprocess.Popen([sys.executable, "-B", ROOT / "runner.py", cmd, *batch, *args],
                              cwd=self.root, env=self.env, stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         if data:
@@ -43,9 +60,11 @@ class Integration(unittest.TestCase):
 
     def run_cli(self, *args, data=None, error=False):
         p = self.start(*args, data=data)
-        out, err = p.communicate(timeout=15)
+        out, err = p.communicate(timeout=90 if args == ("run",) else 15)
         if error:
-            self.assertNotEqual(p.returncode, 0, out)
+            self.assertEqual(p.returncode, 1, err or out)
+            if not err:
+                self.assertFalse(json.loads(out)["active"])
             return err
         self.assertEqual(p.returncode, 0, err or out)
         return json.loads(out)
@@ -63,13 +82,18 @@ class Integration(unittest.TestCase):
             task("one", "import time; time.sleep(0.5); open('answer','a').write('abc')"),
             task("two", "import json; assert open('answer').read()=='abc'; "
                  f"json.dump({report!r},open('result.json','w'))", after=["one"],
-                 artifacts={"answer": hashlib.sha256(b"abc").hexdigest()}, result="result.json")])
+                 artifacts={"answer": hashlib.sha256(b"abc").hexdigest()}, result="result.json",
+                 required_checks=["equal"])])
         client = self.start("run", "-", "--timeout", "0", data=plan)
         out, err = client.communicate(timeout=5)
         self.assertEqual(client.returncode, 3, err)
         self.assertTrue(json.loads(out)["timed_out"])
         self.wait("two")
-        self.assertEqual(self.run_cli("summary")["uncollected"], 2)
+        summary = self.run_cli("summary")
+        self.assertEqual(summary["uncollected"], 2)
+        self.assertEqual(summary["verification"]["business_checks"], {"passed": 1, "not_declared": 1})
+        self.assertEqual(summary["verification"]["artifacts"], {"passed": 1, "not_declared": 1})
+        self.assertNotIn("equal", json.dumps(summary))
         (self.root / "result.json").write_text("{}")
         self.assertEqual(self.run_cli("run", "--results")["results"], {"two": report})
         self.assertTrue(self.wait()["drained"])
@@ -85,16 +109,23 @@ class Integration(unittest.TestCase):
                  task("linked", "import os; os.link('old','alias')", result="alias"),
                  task("decision", "import sys; sys.exit(42)", decision_exit=42)]
         for n, field in enumerate(['"checks":{"ok":false}', '"metrics":{"x":NaN}',
-                                   '"metrics":{},"metrics":{}', '"artifacts":["other"]']):
+                                   '"metrics":{},"metrics":{}', '"artifacts":["other"]',
+                                   '"checks":{"\\u6d4b":true}']):
             key = f"r{n}"
             raw = '{"status":"success",' + field + '}'
             tasks.append(task(key, f"open('{key}','w').write({raw!r})", result=key))
         tasks.append(task("skip", "open('bad','w')", after=["r0"]))
+        tasks.append(task("missing", "import json; json.dump(dict(status='success',checks={'other':True}),"
+                          "open('partial','w'))", result="partial", required_checks=["timing"]))
+        tasks.append(task("dependent", "open('bad','w')", after=["missing"]))
         client = self.start("run", "-", data=dict(tasks=tasks))
         out, err = client.communicate(timeout=15)
         self.assertEqual(client.returncode, 1, err)
         data = json.loads(out)
-        self.assertEqual(data["counts"], dict(invalid_result=6, needs_input=1, blocked=1))
+        self.assertEqual(data["counts"], dict(invalid_result=8, needs_input=1, blocked=2))
+        self.assertEqual(data["verification"]["business_checks"]["failed"], 2)
+        self.assertEqual(self.run_cli("recover", "missing")["tasks"][0]["error"],
+                         "missing required check")
         self.assertTrue((self.root / "alias").samefile(self.root / "old"))
         self.assertEqual(data["collected_now"], len(tasks))
         self.assertFalse((self.root / "bad").exists())
@@ -116,13 +147,7 @@ class Integration(unittest.TestCase):
             "submit", "-", data=dict(tasks=[sleep("once", 1)]), error=True))
         # Wait for the original supervisor to exit without opening a result
         # event. A fixed sleep races process startup on loaded hosts.
-        with sqlite3.connect(self.folder / "state.db") as db:
-            pid, born = db.execute("SELECT pid,born FROM owner").fetchone()
-        db.close()
-        deadline = time.monotonic() + 8
-        while winjob.identity(pid) == born:
-            self.assertLess(time.monotonic(), deadline, "supervisor did not exit")
-            time.sleep(0.02)
+        self.wait_for_supervisor()
         self.assertEqual((self.root / "count").read_text(), "1")
         first = self.wait()
         self.assertEqual(first, self.wait())
@@ -146,7 +171,7 @@ class Integration(unittest.TestCase):
             task("log", "import sys; sys.stdout.buffer.write(b'x'*2000000)"),
             task("memory", "x=bytearray(160*1024*1024)"),
         ], parallel=3, memory_mb=64, log_mb=1, log_overflow="terminate")
-        self.wait("memory")
+        self.assertEqual(self.run_cli("run", error=True), "")
         rows = self.run_cli("recover")["tasks"]
         self.assertEqual({r["id"]: r["state"] for r in rows}, dict(
             build="succeeded", use="succeeded", failure="failed", skip="blocked",
@@ -198,7 +223,145 @@ class Integration(unittest.TestCase):
             db.close()
         self.assertEqual(self.wait("slow")["tasks"][0]["state"], "succeeded")
 
+    def test_timeout_while_writer_reserved(self):
+        gate = ("import time,pathlib\np=pathlib.Path\n"
+                "while not p('release').exists(): time.sleep(.01)\n")
+        child = "import time; time.sleep(3); open('orphan','w').close()"
+        tree = gate + ("import subprocess,sys\ntime.sleep(.3)\n"
+                       f"subprocess.Popen([sys.executable,'-c',{child!r}])")
+        self.submit([task("fast", gate, timeout=12),
+                     task("tree", tree, timeout=12),
+                     task("slow", "open('ready','w').close()\n" + gate
+                          + "time.sleep(4.8); p('late').touch()", timeout=4),
+                     sleep("next", 0, after=["slow"])], parallel=3, memory_mb=6144)
+        deadline = time.monotonic() + 8
+        while not (self.root / "ready").exists():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(.02)
+        db = sqlite3.connect(self.folder / "state.db")
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            (self.root / "release").touch()
+            time.sleep(5.5)
+            self.assertFalse((self.root / "late").exists())
+            self.assertFalse((self.root / "orphan").exists())
+        finally:
+            db.close()
+        self.assertEqual(self.run_cli("run", "--timeout", "10", error=True), "")
+        self.assertEqual({r["id"]: r["state"] for r in self.run_cli("recover")["tasks"]},
+                         dict(fast="succeeded", tree="succeeded", slow="timeout", next="blocked"))
+
+    def test_gain_counts_output_once_and_every_reply(self):
+        plan = dict(tasks=[task("loud", "import sys; sys.stdout.buffer.write(b'x'*4096)"),
+                           task("quiet", "pass")])
+        total = 0
+        costs = {"run": 0, "summary": 0}
+        for args in (("run", "-"), ("summary",), ("run", "-")):
+            p = self.start(*args, data=plan if args[0] == "run" else None)
+            out, err = p.communicate(timeout=30)
+            self.assertEqual(p.returncode, 0, err)
+            total += len(out.rstrip("\r\n"))
+            costs[args[0]] += len(out.rstrip("\r\n"))
+        gain = self.run_cli("gain", "--batch", "test")
+        self.assertEqual(gain["saved_tokens"], (4096 - total) / 4)
+        self.assertEqual(gain["raw_bytes"], 4096)
+        self.assertTrue(gain["tracked_complete"])
+        self.assertEqual(gain["measurement_counts"], {"measured": 2})
+        self.assertEqual(gain["by_command"]["run"]["calls"], 2)
+        for cmd, size in costs.items():
+            self.assertEqual(gain["by_command"][cmd]["returned_bytes"], size)
+            self.assertNotIn("saved_tokens", gain["by_command"][cmd])
+        self.assertEqual(gain["tasks"]["quiet"]["raw_bytes"], 0)
+        self.assertTrue(gain["tasks"]["quiet"]["measured"])
+        self.assertEqual(sum(t["raw_bytes"] for t in gain["tasks"].values()), 4096)
+        self.assertEqual(sum(t["returned_bytes"] for t in gain["by_command"].values()), total)
+        self.assertEqual(gain, self.run_cli("gain", "--batch", "test"))
+
+    def test_missing_token_cache_preserves_work_and_withholds_savings(self):
+        cache = self.root / "absent-cache"
+        self.env["TIKTOKEN_CACHE_DIR"] = str(cache)
+        plan = dict(tasks=[task("work", "print(42)")])
+        result = self.run_cli("run", "-", "--encoding", "o200k_base", data=plan)
+        self.assertEqual(result["state"], "succeeded")
+        gain = self.run_cli("gain", "--batch", "test")
+        self.assertEqual(gain["method"], "o200k_base")
+        self.assertIn("cache_missing_or_invalid", gain["token_errors"])
+        self.assertIsNone(gain["saved_tokens"])
+        self.assertFalse(cache.exists())
+        self.assertEqual(self.run_cli("gain")["method"], "bytes/4")
+
+    def test_prune_preserves_uncollected_logs_and_ledger(self):
+        tasks = [task("keep", "print(123)")]
+        self.submit(tasks)
+        self.wait()
+        log = self.folder / "t-keep/stdout.log"
+        prune = ("prune", "--older-than", "0h")
+        self.assertEqual(self.run_cli(*prune, "--logs-only")["files"], 0)
+        self.assertEqual(self.run_cli("list")["batches"][0]["uncollected"], 1)
+        self.run_cli("collect", "keep")
+        db = sqlite3.connect(self.folder / "state.db")
+        try:
+            with db:
+                db.execute("UPDATE task SET state='future_state'")
+            self.assertEqual(self.run_cli(*prune, "--logs-only")["files"], 0)
+            self.assertTrue(log.is_file())
+            with db:
+                db.execute("UPDATE task SET state='succeeded'")
+        finally:
+            db.close()
+        self.assertEqual(self.run_cli(*prune)["files"], 2)
+        self.assertTrue(log.is_file())
+        self.assertEqual(self.run_cli(*prune, "--logs-only")["files"], 2)
+        self.assertFalse(log.exists())
+        self.assertTrue(self.submit(tasks)["duplicate"])
+        self.assertEqual(self.run_cli("stats")["totals"]["delivery_samples"], 1)
+
+    def test_shared_reservations_are_atomic(self):
+        limits = {"memory_mb": 100, "resource/license": 1}
+        first = coordination.Pool(self.folder, limits)
+        second = coordination.Pool(self.root / "b-other", limits)
+        self.assertTrue(first.acquire("task", {"memory_mb": 80, "lock/device": 1}))
+        self.assertFalse(second.acquire("task", {"memory_mb": 21, "resource/license": 1}))
+        self.assertFalse(second.acquire("task", {"lock/device": 1}))
+        self.assertTrue(second.acquire("task", {"memory_mb": 20, "resource/license": 1}))
+        first.release("task")
+        second.release("task")
+
+    def test_inputs_and_log_accounting(self):
+        source = self.root / "input"
+        source.write_bytes(b"before")
+        plan = dict(project="rtl", tasks=[task("read", "print('hello')", inputs=["input"])])
+        self.run_cli("run", "-", data=plan)
+        source.write_bytes(b"after")
+        self.assertIn("inputs changed", self.run_cli("submit", "-", data=plan, error=True))
+        result = self.run_cli("logs", "read", "--match", "hello")
+        self.assertEqual(result["text"].strip(), "hello")
+        self.assertTrue(result["untrusted"])
+        gain = self.run_cli("gain", "--project", "rtl", "--by-project")
+        self.assertEqual(gain["by_command"]["logs"]["calls"], 1)
+        self.assertEqual(gain["groups"]["rtl"]["calls"], 2)
+
+    def test_checkpoint_cancel_blocks_dependents(self):
+        code = ("import os,time,pathlib\np=pathlib.Path\np('ready').touch()\n"
+                "while not p(os.environ['LTR_CANCEL_FILE']).exists(): time.sleep(.02)\n"
+                "p(os.environ['LTR_CHECKPOINT']).write_bytes(b'saved')")
+        self.submit([task("pilot", code, checkpoint="saved.bin", timeout=30),
+                     sleep("next", 0, after=["pilot"])])
+        deadline = time.monotonic() + 15
+        while not (self.root / "ready").exists():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(.02)
+        self.run_cli("cancel", "pilot", "--grace", "10")
+        self.assertEqual(self.run_cli("run", error=True), "")
+        tasks = {t["id"]: t for t in self.run_cli("recover")["tasks"]}
+        self.assertEqual(tasks["pilot"]["state"], "cancelled")
+        self.assertTrue(tasks["pilot"]["graceful_exit"])
+        self.assertEqual(tasks["pilot"]["checkpoint"]["sha256"], hashlib.sha256(b"saved").hexdigest())
+        self.assertEqual(tasks["next"]["state"], "blocked")
+
     def test_disk(self):
+        if shutil.disk_usage(self.root).free >= 1048576 * winjob.MIB:
+            self.skipTest("free space exceeds the largest supported disk reserve")
         result = self.run_cli("submit", "-", "--wait", "--timeout", "8", data={
             "tasks": [task("disk", "open('oops','w')")], "reserve_mb": 1048576})
         self.assertEqual(result["tasks"][0]["state"], "disk_limit")
@@ -248,14 +411,15 @@ class Integration(unittest.TestCase):
         first_done = int((self.root / "first-done").read_text())
         self.assertGreaterEqual((second["born"] - 116444736000000000) * 100, first_done - 20_000_000)
 
-    def tree(self, seconds):
+    def tree(self, seconds=None):
+        wait = "p.wait()" if seconds is None else f"time.sleep({seconds})"
         return task("tree", "import subprocess,sys,time; "
                     "p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(25)']); "
-                    f"open('child','w').write(str(p.pid)); time.sleep({seconds})", timeout=5)
+                    f"open('child','w').write(str(p.pid)); {wait}", timeout=35)
 
     def child(self):
         path = self.root / "child"
-        end = time.monotonic() + 4
+        end = time.monotonic() + 15
         while time.monotonic() < end:
             if path.exists() and path.stat().st_size:
                 pid = int(path.read_text())
@@ -265,17 +429,17 @@ class Integration(unittest.TestCase):
         self.fail("descendant did not start")
 
     def test_cancel_timeout(self):
-        self.submit([self.tree(4), sleep("timeout", 4, timeout=1), sleep("pending", 1)])
+        self.submit([self.tree(), sleep("timeout", 4, timeout=1), sleep("pending", 1, after=["tree"])])
         pid = self.child()
         self.run_cli("cancel", "tree", "pending")
-        self.wait("timeout")
+        self.assertEqual(self.run_cli("run", "--timeout", "12", error=True), "")
         rows = self.run_cli("recover")["tasks"]
         self.assertEqual({r["id"]: r["state"] for r in rows},
                          dict(tree="cancelled", timeout="timeout", pending="cancelled"))
         self.assertIsNone(winjob.identity(pid))
 
     def test_cancel_all(self):
-        self.submit([self.tree(4), sleep("other", 4), sleep("queued", 1, after=["tree"])], parallel=2)
+        self.submit([self.tree(), sleep("other", 25), sleep("queued", 1, after=["tree"])], parallel=2)
         pid = self.child()
         self.assertIn("--all", self.run_cli("cancel", error=True))
         self.assertIn("--all", self.run_cli("cancel", "tree", "--all", error=True))
@@ -295,7 +459,7 @@ class Integration(unittest.TestCase):
         self.assertIsNone(winjob.identity(pid))
 
     def test_supervisor_death(self):
-        tasks = [self.tree(4), sleep("queued", 1, after=["tree"])]
+        tasks = [self.tree(), sleep("queued", 1, after=["tree"])]
         worker = self.submit(tasks)
         child = self.child()
         root = self.run_cli("recover", "tree")["tasks"][0]
@@ -306,6 +470,8 @@ class Integration(unittest.TestCase):
         self.assertIsNone(winjob.identity(child))
         self.assertIsNone(winjob.identity(root["pid"]))
         self.assertTrue(self.submit(tasks)["duplicate"])
+        self.assertTrue(rows[0]["temp_retained"])
+        self.assertEqual(self.run_cli("summary")["temp_retained"], 1)
 
 
 if __name__ == "__main__":

@@ -26,7 +26,10 @@ MARKER = ".local-task-runner.json"
 # arbitrary files to delete, or omit an executable that check will launch.
 V1_FILES = {"app/__main__.py", "app/winjob.py", "app/README.md", "app/LICENSE",
             "bin/ltr.cmd", "skill/SKILL.md"}
-CURRENT_FILES = V1_FILES | {"app/example.json"}
+V12_FILES = V1_FILES | {"app/example.json"}
+V13_FILES = V12_FILES | {"app/history.py"}
+METER_FILES = V13_FILES | {"app/token_meter.py"}
+CURRENT_FILES = METER_FILES | {"app/reporting.py", "app/coordination.py"}
 
 
 def require(ok, error):
@@ -88,8 +91,8 @@ def files(root):
         return "'" + str(value).replace("'", "''") + "'"
 
     entry = f"& {quote(interpreter)} -X utf8 -I -S -B {quote(root / 'app')}"
-    start = skill.index("Use `ltr` in the commands")
-    end = skill.index("## Execution", start)
+    start = skill.index("<!-- ltr-entry -->")
+    end = skill.index("<!-- /ltr-entry -->", start) + len("<!-- /ltr-entry -->")
     skill = (skill[:start] + "Use ltr on PATH (ltr.cmd in Git Bash). If PATH is stale, "
              "use the following absolute invocation in PowerShell only. In other shells "
              "use the equivalent quoted executable and arguments without the PowerShell call operator."
@@ -98,6 +101,10 @@ def files(root):
              + skill[end:])
     return {
         "app/__main__.py": (SOURCE / "runner.py").read_bytes(),
+        "app/history.py": (SOURCE / "history.py").read_bytes(),
+        "app/reporting.py": (SOURCE / "reporting.py").read_bytes(),
+        "app/coordination.py": (SOURCE / "coordination.py").read_bytes(),
+        "app/token_meter.py": (SOURCE / "token_meter.py").read_bytes(),
         "app/winjob.py": (SOURCE / "winjob.py").read_bytes(),
         "app/README.md": (SOURCE / "README.md").read_bytes(),
         "app/LICENSE": (SOURCE / "LICENSE").read_bytes(),
@@ -173,7 +180,7 @@ def run(action, root, key):
     exists = os.path.lexists(root)
     require(root.is_absolute() and root == root.resolve() and not any(c in str(root) for c in ";%"),
             "use a dedicated absolute directory without links, ';' or '%'")
-    for item in [marker, target, root / "app", root / "bin", *(root / f for f in CURRENT_FILES | V1_FILES)]:
+    for item in [marker, target, root / "app", root / "bin", *(root / f for f in CURRENT_FILES)]:
         if os.path.lexists(item):
             require(not item.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT,
                     f"refusing linked install file: {item}")
@@ -182,7 +189,7 @@ def run(action, root, key):
         require(old, f"unmanaged directory: {root}. Choose a new --root.")
     metadata = json.loads(old) if old else {"files": {}, "path_added": False}
     managed = metadata["files"]
-    require(isinstance(managed, dict) and set(managed) in (set(), V1_FILES, CURRENT_FILES),
+    require(isinstance(managed, dict) and set(managed) in (set(), V1_FILES, V12_FILES, V13_FILES, METER_FILES, CURRENT_FILES),
             "unexpected install manifest")
     names = sorted(managed.keys() | content.keys())
     previous = {}
@@ -236,8 +243,6 @@ def run(action, root, key):
             unlink(target)
             rollback.callback(link, target)
         for name in names:
-            if removing and name not in managed:
-                continue
             desired = None if removing else content.get(name)
             if previous[name] != desired:
                 replace(root / name, desired)

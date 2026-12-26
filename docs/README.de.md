@@ -5,7 +5,7 @@
 **Schluss damit, dass KI-Agenten bei langen Windows-Befehlen ständig pollen und Token verbrennen.**  
 Starte einen ganzen Batch aus Builds, Tests oder Simulationen auf einmal, reagiere sofort auf das erste fertige Ergebnis und schließe das Terminal, ohne auch nur ein Resultat zu verlieren. Läuft eigenständig als CLI (`ltr`) oder direkt als Skill für OpenAI Codex.
 
-**[Windows-Download · v1.2.1](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.2.1/local-task-runner-1.2.1-windows.zip)** · [Versionshinweise](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Tests & Validierung](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT-Lizenz](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+**[Windows-Download · v1.3.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.3.0/local-task-runner-1.3.0-windows.zip)** · [Versionshinweise](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Tests & Validierung](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT-Lizenz](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
 
 ![Beide Aufgaben starten gleichzeitig. quick endet nach etwa einer Sekunde, slow nach fünf.](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
 
@@ -35,7 +35,7 @@ Voraussetzungen: **Windows 10/11 (x64)**, **64-Bit-CPython 3.11+** (`py -3` oder
 Lieber mit Git? Einzeiler in PowerShell:
 
 ```powershell
-git clone --depth 1 --branch v1.2.1 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.3.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
 Standardmäßig wird nach `%LOCALAPPDATA%\local-task-runner` installiert, `bin` im **Benutzer-PATH** ergänzt und eine NTFS-Junction im [Codex-Benutzer-Skill-Ordner](https://developers.openai.com/codex/skills/) angelegt — System-PATH, `AGENTS.md` und `config.toml` bleiben unberührt. Für ein anderes Laufwerk (`D:` oder `E:`) stattdessen Folgendes ausführen (neuen privaten Ordner außerhalb deiner Repos ohne `;` oder `%` wählen und später denselben `--root` angeben):
@@ -67,8 +67,9 @@ Sind beide Aufgaben schon fertig, kommen sie zusammen zurück. Identische ID + P
 
 ## Befehlsreferenz
 
-Jeder Befehl gibt eine kompakte JSON-Zeile aus. Direkt aus dem Quellverzeichnis? Ersetze `ltr` durch `python -B runner.py` (Zustand liegt dort unter `.ltr`).
+Aufgabenbefehle geben eine JSON-Zeile aus. Fehlerhafte Anfragen erscheinen auf `stderr`. Direkt aus dem Quellverzeichnis? Ersetze `ltr` durch `python -B runner.py` (Zustand liegt dort unter `.ltr`).
 
+[Befehle und Felder auf Englisch · 1.3](../README.md#command-reference)
 
 Für den unkompliziertesten Komplettdurchlauf reicht `ltr run demo-3 example.json`: übermittelt den Batch, wartet alle Zweige ab, bestätigt abgeschlossene Aufgaben atomar und liefert eine kompakte JSON-Zusammenfassung. Client verloren? Mit `ltr summary demo-3` reinschauen und ohne Plandatei über `ltr run demo-3` wieder einklinken (startet niemals neue Jobs). Pro Batch nur einen Konsumenten nutzen.
 
