@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import uuid
 import winreg
 
@@ -12,13 +13,15 @@ import install
 
 class Installer(unittest.TestCase):
     def setUp(self):
-        space = tempfile.TemporaryDirectory(dir=install.SOURCE)
+        space = tempfile.TemporaryDirectory()
         self.addCleanup(space.cleanup)
-        self.root = Path(space.name) / "程序 files"
+        # Windows TEMP can use an 8.3 alias. Pass the real directory to the installer.
+        private = Path(space.name).resolve(strict=True)
+        self.root = private / "程序 files"
         self.addCleanup(setattr, install, "SKILL", install.SKILL)
-        install.SKILL = Path(space.name) / "skills/local-task-runner"
-        self.addCleanup(os.environ.__setitem__, "PATH", os.environ["PATH"])
-        os.environ["PATH"] = str(install.SYSTEM)
+        install.SKILL = private / "skills/local-task-runner"
+        self.home = private / "codex"
+        self.enterContext(patch.dict(os.environ, CODEX_HOME=str(self.home), PATH=str(install.SYSTEM)))
         key = "Software\\ltr-test-" + uuid.uuid4().hex
         self.key = winreg.CreateKey(winreg.HKEY_CURRENT_USER, key)
         self.addCleanup(winreg.DeleteKey, winreg.HKEY_CURRENT_USER, key)
@@ -27,6 +30,10 @@ class Installer(unittest.TestCase):
         winreg.SetValueEx(self.key, "Path", 0, winreg.REG_EXPAND_SZ, self.initial)
 
     def test_upgrade_and_uninstall(self):
+        self.home.mkdir()
+        prompt = self.home / "AGENTS.md"
+        custom = b"\xef\xbb\xbf# User\r\n<!-- CODEGRAPH_START -->\r\n<!-- CODEGRAPH_END -->"
+        prompt.write_bytes(custom)
         install.run("install", self.root, self.key)
         marker = self.root / install.MARKER
         original = marker.read_bytes()
@@ -36,7 +43,8 @@ class Installer(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "manifest"):
             install.run("check", self.root, self.key)
         # Upgrade each previous manifest, from newest to oldest.
-        for layout in (install.METER_FILES, install.V13_FILES, install.V12_FILES, install.V1_FILES):
+        for layout in (install.R2_FILES, install.V130_FILES, install.METER_FILES,
+                       install.V13_FILES, install.V12_FILES, install.V1_FILES):
             info = json.loads(original)
             for name in install.CURRENT_FILES - layout:
                 del info["files"][name]
@@ -46,11 +54,13 @@ class Installer(unittest.TestCase):
             self.assertTrue((self.root / "app/history.py").is_file())
             self.assertTrue((self.root / "app/token_meter.py").is_file())
         install.run("check", self.root, self.key)
+        self.assertEqual(prompt.read_bytes().count(b"<!-- LTR_START -->"), 1)
         self.assertEqual((self.root / "app/example.json").read_bytes(),
                          (install.SOURCE / "example.json").read_bytes())
         self.assertNotIn(b"chcp", (self.root / "bin/ltr.cmd").read_bytes())
         self.assertEqual(install.read_path(self.key)[0].split(";").count(str(self.root / "bin")), 1)
         install.run("uninstall", self.root.with_name(self.root.name.upper()), self.key)
+        self.assertEqual(prompt.read_bytes(), custom)
         self.assertEqual(install.read_path(self.key), (self.initial, winreg.REG_EXPAND_SZ))
         self.assertFalse(os.path.lexists(install.SKILL))
 
@@ -59,6 +69,7 @@ class Installer(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 install.run("install", self.root, readonly)
         self.assertFalse(self.root.exists())
+        self.assertFalse(self.home.exists())
         self.assertFalse(os.path.lexists(install.SKILL))
         self.assertEqual(install.read_path(self.key)[0], self.initial)
 

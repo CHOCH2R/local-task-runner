@@ -38,7 +38,9 @@ Vous préférez Git ? Une seule ligne dans PowerShell :
 git clone --depth 1 --branch v1.3.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
-Par défaut, l’installation se fait dans `%LOCALAPPDATA%\local-task-runner`, ajoute `bin` au `PATH` **utilisateur** et crée une jonction NTFS dans le [dossier de compétences Codex](https://developers.openai.com/codex/skills/) sans toucher au `PATH` système, à `AGENTS.md` ni à `config.toml`. Pour un autre lecteur (`D:` ou `E:`), utilisez ces commandes à la place (choisissez un nouveau dossier privé hors projet, sans `;` ni `%`, et réutilisez ce `--root`) :
+Le programme d’installation du code source actuel met à jour automatiquement les instructions globales de Codex pour votre compte. [LTR](../README.md#global-codex-instructions)
+
+Par défaut, l’installation se fait dans `%LOCALAPPDATA%\local-task-runner`, ajoute `bin` au `PATH` **utilisateur** et crée une jonction NTFS dans le [dossier de compétences Codex](https://developers.openai.com/codex/skills/) sans toucher au `PATH` système, au fichier `AGENTS.md` du dépôt ni à `config.toml`. Pour un autre lecteur (`D:` ou `E:`), utilisez ces commandes à la place (choisissez un nouveau dossier privé hors projet, sans `;` ni `%`, et réutilisez ce `--root`) :
 
 ```powershell
 python -I -S -B install.py install --root "D:\MyTools\local-task-runner-user"
@@ -67,11 +69,11 @@ Si les deux tâches ont déjà fini, le premier appel renvoie les deux résultat
 
 ## Commandes
 
-Les commandes de tâches renvoient une ligne JSON. Les erreurs de requête sont envoyées sur `stderr`. Depuis les sources sans installation, remplacez `ltr` par `python -B runner.py` (dossier d’état par défaut : `.ltr`).
+Le terminal affiche du texte. Une sortie redirigée produit une ligne JSON. Choisissez le format avec `--format text` ou `--format json`. Les erreurs sont envoyées sur `stderr`. Depuis les sources sans installation, remplacez `ltr` par `python -B runner.py` (dossier d’état par défaut : `.ltr`).
 
 [Référence des commandes et des champs en anglais · 1.3](../README.md#command-reference)
 
-Pour le parcours le plus direct, `ltr run demo-3 example.json` soumet le lot, attend toutes les branches, confirme atomiquement les résultats et affiche un seul résumé JSON. Terminal perdu ? Consultez `ltr summary demo-3` puis rejoignez avec `ltr run demo-3` sans fichier de plan (ne relance jamais rien). Un seul consommateur par lot.
+Pour le parcours le plus direct, `ltr run demo-3 example.json` soumet le lot, attend toutes les branches, confirme atomiquement les résultats et affiche un seul résumé. Terminal perdu ? Consultez `ltr summary demo-3` puis rejoignez avec `ltr run demo-3` sans fichier de plan (ne relance jamais rien). Un seul consommateur par lot.
 
 | Commande | Ce qu’elle fait |
 |---|---|

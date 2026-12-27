@@ -23,7 +23,7 @@ def measure(folder, encoding, line, pending):
     """Bound optional work and keep the response out of command lines and files."""
     if encoding not in ENCODINGS:
         return None, {}, "unknown_encoding"
-    if line is not None and len(line) > MAX_BYTES:
+    if line is not None and len(line.encode("utf-8")) > MAX_BYTES:
         line = None
     payload = json.dumps([line, pending]).encode()
     try:

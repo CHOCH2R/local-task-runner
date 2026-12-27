@@ -38,7 +38,9 @@ Requiere **Windows 10/11 (x64)**, **CPython 3.11+ de 64 bits** (`py -3` o `pytho
 git clone --depth 1 --branch v1.3.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
-Por defecto se instala en `%LOCALAPPDATA%\local-task-runner`, añade `bin` al `PATH` de **usuario** y enlaza el directorio de [skills de usuario de Codex](https://developers.openai.com/codex/skills/) mediante una unión NTFS. Nunca toca el `PATH` del sistema, `AGENTS.md` ni `config.toml`.
+El instalador del código fuente actual actualiza automáticamente las instrucciones globales de Codex del usuario. [LTR](../README.md#global-codex-instructions)
+
+Por defecto se instala en `%LOCALAPPDATA%\local-task-runner`, añade `bin` al `PATH` de **usuario** y enlaza el directorio de [skills de usuario de Codex](https://developers.openai.com/codex/skills/) mediante una unión NTFS. Nunca toca el `PATH` del sistema, el `AGENTS.md` del repositorio ni `config.toml`.
 
 ¿Quieres otra unidad (por ejemplo `D:` o `E:`)? Ejecuta esto **en su lugar** desde la carpeta descomprimida —elige una carpeta privada nueva fuera de tus repos (sin `;` ni `%`) y repite el mismo `--root` para verificar, actualizar o desinstalar:
 
@@ -69,11 +71,11 @@ Si ambas tareas terminaron antes de consultar, la primera espera devuelve las do
 
 ## Comandos
 
-Los comandos de tareas devuelven una línea JSON. Los errores de solicitud se envían a `stderr`. Si ejecutas desde el código fuente sin instalar, sustituye `ltr` por `python -B runner.py` (el estado por defecto cambia de `state` a `.ltr`).
+La terminal muestra texto y la salida redirigida devuelve una línea JSON. Elige el formato con `--format text` o `--format json`. Los errores van a `stderr`. Si ejecutas desde el código fuente sin instalar, sustituye `ltr` por `python -B runner.py` (el estado por defecto cambia de `state` a `.ltr`).
 
 [Referencia de comandos y campos en inglés · 1.3](../README.md#command-reference)
 
-Para el flujo más directo, `ltr run demo-3 example.json` envía el lote, espera todas las ramas, confirma las tareas terminadas de forma atómica e imprime un único resumen JSON. Si perdiste el cliente, revisa con `ltr summary demo-3` y reconéctate con `ltr run demo-3` (sin pasar archivo de plan nunca inicia trabajo nuevo). Usa un solo consumidor por lote.
+Para el flujo más directo, `ltr run demo-3 example.json` envía el lote, espera todas las ramas, confirma las tareas terminadas de forma atómica e imprime un único resumen. Si perdiste el cliente, revisa con `ltr summary demo-3` y reconéctate con `ltr run demo-3` (sin pasar archivo de plan nunca inicia trabajo nuevo). Usa un solo consumidor por lote.
 
 | Comando | Qué hace |
 |---|---|

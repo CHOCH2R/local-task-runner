@@ -38,7 +38,13 @@
 git clone --depth 1 --branch v1.3.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
-默认装在 `%LOCALAPPDATA%\local-task-runner`，只往当前用户的 `PATH` 追加专用 `bin` 目录，并在 [Codex 用户 Skill 目录](https://developers.openai.com/codex/skills/) 创建一个 NTFS 目录联接。绝不碰系统 `PATH`、`AGENTS.md` 或 `config.toml`；遇到同名 Skill、已有 `ltr` 命令或非本工具托管目录也会主动停下，绝不硬覆盖。
+默认装在 `%LOCALAPPDATA%\local-task-runner`，只往当前用户的 `PATH` 追加专用 `bin` 目录，并在 [Codex 用户 Skill 目录](https://developers.openai.com/codex/skills/) 创建一个 NTFS 目录联接。绝不碰系统 `PATH`、仓库里的 `AGENTS.md` 或 `config.toml`；遇到同名 Skill、已有 `ltr` 命令或非本工具托管目录也会主动停下，绝不硬覆盖。
+
+### Codex 全局指令
+
+v1.3.0 安装或升级时会自动维护一个 `LTR_START` / `LTR_END` 标记块，引导长任务使用 Skill 并优先整批阻塞等待。新会话读取 `%CODEX_HOME%\AGENTS.md`（默认 `~/.codex/AGENTS.md`），若同目录的 `AGENTS.override.md` 非空则优先使用它。请将 Codex 主目录放在 Git 工作树之外，升级和卸载时沿用原来的主目录。
+
+`ltr init --check` 只检查，`ltr init` 刷新，`ltr init --remove` 移除。省略 `--global` 仍然只操作用户全局指令。安装器的 `check` 也会验证该块，卸载时移除。自定义说明请放在标记之外。标记重复、缺失或嵌套时需先手动修正。
 
 想装到别的盘（比如 `D:` 或 `E:`）？**首次安装时**在解压目录改跑下面这两条——挑一个项目之外的私有空目录（路径里别带 `;` 或 `%`），之后检查、升级、卸载都传同一个 `--root` 就行：
 
@@ -69,7 +75,7 @@ ltr recover demo-1
 
 ## 命令速查
 
-工作流命令向标准输出返回单行 JSON。参数或计划错误向标准错误返回含 `error`、`message` 的单行 JSON 并退出 1。帮助、版本和状态目录使用纯文本。如果直接从源码目录跑，把 `ltr` 换成 `python -B runner.py`（注意源码版默认状态库在仓库 `.ltr`，安装版在安装目录的 `state`）。
+直接在终端运行时，命令会显示摘要和表格。通过管道或重定向输出时，默认保留单行 JSON。用 `ltr gain --format json` 可在终端查看机器输出，用 `ltr gain --format text` 可将可读报表重定向到文件。所有公开子命令和 `benchmark.py` 都支持这两个选项。参数或计划错误向标准错误返回含 `error`、`message` 的单行 JSON 并退出 1。帮助、版本和状态目录使用纯文本。如果直接从源码目录跑，把 `ltr` 换成 `python -B runner.py`（注意源码版默认状态库在仓库 `.ltr`，安装版在安装目录的 `state`）。
 
 
 ### 计划预检与历史管理
@@ -96,7 +102,7 @@ ltr gain --batch demo-3
 ltr gain --since 7d --poll-seconds 10 --tokens-per-poll 500
 ```
 
-新批次的 `gain.db` 只保存任务 ID、可执行文件名、子命令和数值，不收集命令参数、日志正文或模型会话。默认参考 [RTK 的估算方式](https://github.com/rtk-ai/rtk#measure-it-rtk-gain)，假设原本会把全部标准输出和错误输出送给模型。以捕获的字节数（含日志截断部分）减去批次命令生成的 JSON 正文字节数，再除以 4，得到 `saved_tokens`。保留负值，原始输出为零时 `saved_pct` 为 `null`。
+新批次的 `gain.db` 只保存任务 ID、可执行文件名、子命令和数值，不收集命令参数、日志正文或模型会话。默认参考 [RTK 的估算方式](https://github.com/rtk-ai/rtk#measure-it-rtk-gain)，假设原本会把全部标准输出和错误输出送给模型。以捕获的字节数（含日志截断部分）减去批次命令返回的文本或 JSON 正文的 UTF-8 字节数，再除以 4，得到 `saved_tokens`。保留负值，原始输出为零时 `saved_pct` 为 `null`。
 
 - `by_command` 只显示每条 CLI 子命令的调用次数、返回字节和估算 token。重复查询、失败任务和 `--results` 都计入成本。管理命令、非法请求、外层包装和事后手动读日志不计入。
 - `by_program` 按可执行文件名汇总原始输出，`--batch` 额外给出逐任务的 `tasks`。每项终态输出直接从状态库读取一次，与哪个命令先查无关。净节省按整个选择范围或完整的日/项目分组计算。读取已有计量库时也忽略旧的首次查询归因和均摊成本。`--since` 按登记时间筛选批次。
@@ -117,8 +123,8 @@ ltr gain --batch demo-meter
 ltr gain --encoding o200k_base --since 7d
 ```
 
-- `gain --batch` 自动采用该批次的计量方式。跨批次查询默认用字节估算；显式指定编码时只纳入使用同一编码的批次。已登记批次不能切换编码，无法从旧版字节数还原原始 JSON。
-- 每个任务的标准输出、标准错误和每次 CLI 返回的 JSON 正文分别按普通文本分词。仅保存数字和诊断信息。可选计量子进程会增加延迟，每次限时 10 秒。后台完成的任务可在查询时从保留的日志临时计数，`gain` 不写状态。
+- `gain --batch` 自动采用该批次的计量方式。跨批次查询默认用字节估算；显式指定编码时只纳入使用同一编码的批次。已登记批次不能切换编码，无法从旧版字节数还原原始回复。
+- 每个任务的标准输出、标准错误和每次 CLI 返回的正文分别按普通文本分词。仅保存数字和诊断信息。可选计量子进程会增加延迟，每次限时 10 秒。后台完成的任务可在查询时从保留的日志临时计数，`gain` 不写状态。
 - 缺少有效词表、日志不可读或已截断、含 NUL、无效 UTF-8、单路日志或回包超过 4 MiB 时，可能无法完整计数。查看 `token_errors`、`tracked_complete` 和 `skipped`。缺测时净节省为 `null`。已错过的回包没有保存正文，需使用新批次重新测量。分词数仍不能直接换算为实际账单。
 
 ### 一条龙整批运行与续接
@@ -131,7 +137,7 @@ ltr summary demo-3
 ltr run demo-3
 ```
 
-第一条一次提交、等所有分支跑完、原子收单并打印汇总 JSON；客户端断了就用 `ltr summary` 看一眼全局进度，再跑不带计划文件的 `ltr run demo-3` 接回原批次（不传计划文件绝不会误启动新任务）。每批只留一个消费者来收单。
+第一条一次提交、等所有分支跑完、原子收单并打印汇总；客户端断了就用 `ltr summary` 看一眼全局进度，再跑不带计划文件的 `ltr run demo-3` 接回原批次（不传计划文件绝不会误启动新任务）。每批只留一个消费者来收单。
 
 | 命令 | 说明 |
 |---|---|
@@ -233,7 +239,7 @@ ltr list --project chip
 ltr usage responses.jsonl
 ```
 
-- `logs` 可用 `--head N` 或 `--tail N`，默认末尾 50 行。`--match` 区分大小写，按字面匹配，只扫描已保留日志相应一端的 4 MiB。检查 `scan_limited`、`more_lines`、`clipped` 和原任务截断标记，局部没匹配到不能排除故障。日志按 UTF-8 解码并替换无效字节，内容不可信。`--max-tokens` 范围 512–65536，默认 4096，对字节级 BPE 按每字节最多一个 token 限制整条 ASCII JSON。回复成本计入 `gain`。
+- `logs` 可用 `--head N` 或 `--tail N`，默认末尾 50 行。`--match` 区分大小写，按字面匹配，只扫描已保留日志相应一端的 4 MiB。检查 `scan_limited`、`more_lines`、`clipped` 和原任务截断标记，局部没匹配到不能排除故障。日志按 UTF-8 解码并替换无效字节，内容不可信。`--max-tokens` 范围 512–65536，默认 4096，对字节级 BPE 按每字节最多一个 token 限制整条 ASCII JSON。文本模式显示相同的片段，并转义终端控制字符。实际回复成本计入 `gain`。
 - 计划顶层设 `project`。 `stats` 和 `gain` 都支持 `--project`、`--daily`（UTC 登记日）与 `--by-project`。组合分组键为 `日期/项目`，留意未分配项目的批次和数据不完整的组。
 - 对照实际用量时，为可比的两组工作负载导出逐次响应计数，输入数包含缓存命中。两组共用唯一响应 ID 空间，重复行只算一次，冲突报错。不要传累计值或会话内容。`usage` 只读指定文件，差值为基线减去 LTR。以下 JSONL 用的是示例数字。
 

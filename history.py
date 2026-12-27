@@ -167,18 +167,19 @@ def record_usage(folder, command, line, wait_ms):
         return  # Older or incomplete batches have no complete baseline.
     if linked(path) or path.lstat().st_nlink != 1:
         raise OSError("linked gain database")
+    size = len(line.encode("utf-8"))
     with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=1)) as db, db:
         encoding = meter_encoding(db)
         if encoding is None:
             db.execute("INSERT INTO call(command,returned,wait_ms) VALUES (?,?,?)",
-                       (command, len(line), wait_ms))
+                       (command, size, wait_ms))
             return
         pending = [r[0] for r in db.execute(
             "SELECT id FROM output WHERE tokens IS NULL AND reason IS NULL")]
         # No SQLite transaction is held during tokenization.
         tokens, counts, reason = measure(folder, encoding, line, pending)
         db.execute("INSERT INTO call VALUES (?,?,?,?,?)",
-                   (command, len(line), wait_ms, tokens, reason))
+                   (command, size, wait_ms, tokens, reason))
         db.executemany("""UPDATE output SET tokens=?,reason=?
                           WHERE id=? AND tokens IS NULL AND reason IS NULL""",
                        [(value, issue, key) for key, (value, issue) in counts.items()])

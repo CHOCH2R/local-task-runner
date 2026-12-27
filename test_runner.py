@@ -330,7 +330,8 @@ class Integration(unittest.TestCase):
     def test_inputs_and_log_accounting(self):
         source = self.root / "input"
         source.write_bytes(b"before")
-        plan = dict(project="rtl", tasks=[task("read", "print('hello')", inputs=["input"])])
+        plan = dict(project="rtl", tasks=[task("read", "import sys; print('hello'); "
+                                               "sys.stdout.buffer.write('中文\\x1b[2J\\n'.encode())", inputs=["input"])])
         self.run_cli("run", "-", data=plan)
         source.write_bytes(b"after")
         self.assertIn("inputs changed", self.run_cli("submit", "-", data=plan, error=True))
@@ -340,6 +341,11 @@ class Integration(unittest.TestCase):
         gain = self.run_cli("gain", "--project", "rtl", "--by-project")
         self.assertEqual(gain["by_command"]["logs"]["calls"], 1)
         self.assertEqual(gain["groups"]["rtl"]["calls"], 2)
+        out = subprocess.check_output([sys.executable, "-B", ROOT / "runner.py", "logs", "test", "read",
+                                       "--format", "text"], cwd=self.root, env=self.env, timeout=15)
+        self.assertIn("中文\\u001b[2J", out.decode("utf-8"))
+        cost = self.run_cli("gain")["returned_bytes"] - gain["returned_bytes"]
+        self.assertEqual(cost, len(out.removesuffix(b"\n")))
 
     def test_checkpoint_cancel_blocks_dependents(self):
         code = ("import os,time,pathlib\np=pathlib.Path\np('ready').touch()\n"

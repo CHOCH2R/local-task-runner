@@ -38,7 +38,9 @@ Lieber mit Git? Einzeiler in PowerShell:
 git clone --depth 1 --branch v1.3.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
-Standardmäßig wird nach `%LOCALAPPDATA%\local-task-runner` installiert, `bin` im **Benutzer-PATH** ergänzt und eine NTFS-Junction im [Codex-Benutzer-Skill-Ordner](https://developers.openai.com/codex/skills/) angelegt — System-PATH, `AGENTS.md` und `config.toml` bleiben unberührt. Für ein anderes Laufwerk (`D:` oder `E:`) stattdessen Folgendes ausführen (neuen privaten Ordner außerhalb deiner Repos ohne `;` oder `%` wählen und später denselben `--root` angeben):
+Das Installationsskript im aktuellen Quellcode aktualisiert automatisch die globalen Codex-Anweisungen des Benutzers. [LTR](../README.md#global-codex-instructions)
+
+Standardmäßig wird nach `%LOCALAPPDATA%\local-task-runner` installiert, `bin` im **Benutzer-PATH** ergänzt und eine NTFS-Junction im [Codex-Benutzer-Skill-Ordner](https://developers.openai.com/codex/skills/) angelegt — System-PATH, die `AGENTS.md` des Projekts und `config.toml` bleiben unberührt. Für ein anderes Laufwerk (`D:` oder `E:`) stattdessen Folgendes ausführen (neuen privaten Ordner außerhalb deiner Repos ohne `;` oder `%` wählen und später denselben `--root` angeben):
 
 ```powershell
 python -I -S -B install.py install --root "D:\MyTools\local-task-runner-user"
@@ -67,11 +69,11 @@ Sind beide Aufgaben schon fertig, kommen sie zusammen zurück. Identische ID + P
 
 ## Befehlsreferenz
 
-Aufgabenbefehle geben eine JSON-Zeile aus. Fehlerhafte Anfragen erscheinen auf `stderr`. Direkt aus dem Quellverzeichnis? Ersetze `ltr` durch `python -B runner.py` (Zustand liegt dort unter `.ltr`).
+Im Terminal erscheint lesbarer Text, bei Umleitung eine JSON-Zeile. Mit `--format text` oder `--format json` lässt sich das Format wählen. Fehler erscheinen auf `stderr`. Direkt aus dem Quellverzeichnis? Ersetze `ltr` durch `python -B runner.py` (Zustand liegt dort unter `.ltr`).
 
 [Befehle und Felder auf Englisch · 1.3](../README.md#command-reference)
 
-Für den unkompliziertesten Komplettdurchlauf reicht `ltr run demo-3 example.json`: übermittelt den Batch, wartet alle Zweige ab, bestätigt abgeschlossene Aufgaben atomar und liefert eine kompakte JSON-Zusammenfassung. Client verloren? Mit `ltr summary demo-3` reinschauen und ohne Plandatei über `ltr run demo-3` wieder einklinken (startet niemals neue Jobs). Pro Batch nur einen Konsumenten nutzen.
+Für den unkompliziertesten Komplettdurchlauf reicht `ltr run demo-3 example.json`: übermittelt den Batch, wartet alle Zweige ab, bestätigt abgeschlossene Aufgaben atomar und liefert eine kompakte Zusammenfassung. Client verloren? Mit `ltr summary demo-3` reinschauen und ohne Plandatei über `ltr run demo-3` wieder einklinken (startet niemals neue Jobs). Pro Batch nur einen Konsumenten nutzen.
 
 | Befehl | Funktion |
 |---|---|

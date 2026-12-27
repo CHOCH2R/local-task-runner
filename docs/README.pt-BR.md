@@ -38,7 +38,9 @@ Prefere Git? Uma linha no PowerShell:
 git clone --depth 1 --branch v1.3.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
-Por padrão, instala em `%LOCALAPPDATA%\local-task-runner`, adiciona `bin` ao `PATH` do **usuário** e cria uma junção NTFS no [diretório de skills do Codex](https://developers.openai.com/codex/skills/). Não toca no `PATH` do sistema, `AGENTS.md` nem `config.toml`. Quer outro drive (`D:` ou `E:`)? Execute isto **em vez do instalador padrão** (escolha uma pasta privada nova fora dos repositórios, sem `;` nem `%`, e repita o mesmo `--root`):
+O instalador do código-fonte atual atualiza automaticamente as instruções globais do Codex para o usuário. [LTR](../README.md#global-codex-instructions)
+
+Por padrão, instala em `%LOCALAPPDATA%\local-task-runner`, adiciona `bin` ao `PATH` do **usuário** e cria uma junção NTFS no [diretório de skills do Codex](https://developers.openai.com/codex/skills/). Não toca no `PATH` do sistema, no `AGENTS.md` do repositório nem `config.toml`. Quer outro drive (`D:` ou `E:`)? Execute isto **em vez do instalador padrão** (escolha uma pasta privada nova fora dos repositórios, sem `;` nem `%`, e repita o mesmo `--root`):
 
 ```powershell
 python -I -S -B install.py install --root "D:\MyTools\local-task-runner-user"
@@ -67,11 +69,11 @@ Se as duas tarefas já tiverem acabado, a primeira espera traz ambas juntas. Ree
 
 ## Referência de comandos
 
-Os comandos de tarefas retornam uma linha JSON. Erros de solicitação são enviados para `stderr`. Rodando direto do código-fonte? Troque `ltr` por `python -B runner.py` (o estado padrão fica em `.ltr`).
+O terminal mostra texto e a saída redirecionada gera uma linha JSON. Escolha o formato com `--format text` ou `--format json`. Os erros vão para `stderr`. Rodando direto do código-fonte? Troque `ltr` por `python -B runner.py` (o estado padrão fica em `.ltr`).
 
 [Referência de comandos e campos em inglês · 1.3](../README.md#command-reference)
 
-Para o fluxo ponta a ponta mais direto, `ltr run demo-3 example.json` envia o lote, espera todas as ramificações, confirma as tarefas atomicamente e imprime um único resumo JSON. Perdeu o cliente? Rode `ltr summary demo-3` e reconecte com `ltr run demo-3` sem arquivo de plano (nunca inicia trabalho novo). Use um consumidor por lote.
+Para o fluxo ponta a ponta mais direto, `ltr run demo-3 example.json` envia o lote, espera todas as ramificações, confirma as tarefas atomicamente e imprime um único resumo. Perdeu o cliente? Rode `ltr summary demo-3` e reconecte com `ltr run demo-3` sem arquivo de plano (nunca inicia trabalho novo). Use um consumidor por lote.
 
 | Comando | O que faz |
 |---|---|

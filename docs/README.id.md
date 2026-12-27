@@ -38,7 +38,9 @@ Lebih suka Git? Satu baris di PowerShell:
 git clone --depth 1 --branch v1.3.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
-Secara default terpasang di `%LOCALAPPDATA%\local-task-runner`, menambahkan `bin` ke `PATH` **pengguna**, dan membuat NTFS junction di [direktori skill pengguna Codex](https://developers.openai.com/codex/skills/). Tidak menyentuh `PATH` sistem, `AGENTS.md`, maupun `config.toml`.
+Penginstal dari kode sumber saat ini otomatis memperbarui instruksi global Codex milik pengguna. [LTR](../README.md#global-codex-instructions)
+
+Secara default terpasang di `%LOCALAPPDATA%\local-task-runner`, menambahkan `bin` ke `PATH` **pengguna**, dan membuat NTFS junction di [direktori skill pengguna Codex](https://developers.openai.com/codex/skills/). Tidak menyentuh `PATH` sistem, `AGENTS.md` repositori, maupun `config.toml`.
 
 Ingin pasang di drive lain (mis. `D:` atau `E:`)? Jalankan ini **sebagai gantinya** dari folder hasil ekstrak—pilih folder privat baru di luar repo proyekmu (tanpa `;` atau `%`) dan pakai `--root` yang sama untuk check, upgrade, atau uninstall:
 
@@ -69,11 +71,11 @@ Kalau keduanya sudah selesai lebih dulu, tunggu pertama langsung mengembalikan k
 
 ## Referensi perintah
 
-Perintah tugas menghasilkan satu baris JSON. Kesalahan permintaan dikirim ke `stderr`. Menjalankan langsung dari source checkout? Ganti `ltr` dengan `python -B runner.py` (folder state default berubah ke `.ltr`).
+Terminal menampilkan teks, sedangkan keluaran yang dialihkan berupa satu baris JSON. Pilih format dengan `--format text` atau `--format json`. Kesalahan dikirim ke `stderr`. Menjalankan langsung dari source checkout? Ganti `ltr` dengan `python -B runner.py` (folder state default berubah ke `.ltr`).
 
 [Referensi perintah dan kolom dalam bahasa Inggris · 1.3](../README.md#command-reference)
 
-Untuk alur ujung-ke-ujung paling praktis, `ltr run demo-3 example.json` mengirim batch, menunggu semua cabang selesai, mengonfirmasi tugas secara atomik, lalu mencetak satu ringkasan JSON. Klien terputus? Cek `ltr summary demo-3` lalu gabung kembali dengan `ltr run demo-3` tanpa file rencana (tidak pernah memicu pekerjaan baru). Pakai satu konsumen per batch.
+Untuk alur ujung-ke-ujung paling praktis, `ltr run demo-3 example.json` mengirim batch, menunggu semua cabang selesai, mengonfirmasi tugas secara atomik, lalu mencetak satu ringkasan. Klien terputus? Cek `ltr summary demo-3` lalu gabung kembali dengan `ltr run demo-3` tanpa file rencana (tidak pernah memicu pekerjaan baru). Pakai satu konsumen per batch.
 
 | Perintah | Fungsi |
 |---|---|

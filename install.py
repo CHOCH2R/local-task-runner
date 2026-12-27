@@ -9,7 +9,6 @@ import re
 import stat
 import subprocess
 import sys
-import tempfile
 from contextlib import ExitStack
 
 if sys.platform != "win32" or sys.version_info < (3, 11) or sys.maxsize <= 2**32:
@@ -18,6 +17,12 @@ if sys.platform != "win32" or sys.version_info < (3, 11) or sys.maxsize <= 2**32
 import winreg
 
 SOURCE = Path(__file__).resolve().parent
+# The documented -I invocation excludes the installer's own directory.
+if sys.flags.isolated:
+    sys.path.insert(0, str(SOURCE))
+import guidance
+from guidance import replace
+
 SKILL = Path.home() / ".agents" / "skills" / "local-task-runner"
 SYSTEM = Path(os.environ["SystemRoot"]) / "System32"
 DEFAULT = Path(os.environ["LOCALAPPDATA"]) / "local-task-runner"
@@ -29,7 +34,9 @@ V1_FILES = {"app/__main__.py", "app/winjob.py", "app/README.md", "app/LICENSE",
 V12_FILES = V1_FILES | {"app/example.json"}
 V13_FILES = V12_FILES | {"app/history.py"}
 METER_FILES = V13_FILES | {"app/token_meter.py"}
-CURRENT_FILES = METER_FILES | {"app/reporting.py", "app/coordination.py"}
+V130_FILES = METER_FILES | {"app/reporting.py", "app/coordination.py"}
+R2_FILES = V130_FILES | {"app/guidance.py"}
+CURRENT_FILES = R2_FILES | {"app/display.py"}
 
 
 def require(ok, error):
@@ -101,6 +108,8 @@ def files(root):
              + skill[end:])
     return {
         "app/__main__.py": (SOURCE / "runner.py").read_bytes(),
+        "app/guidance.py": (SOURCE / "guidance.py").read_bytes(),
+        "app/display.py": (SOURCE / "display.py").read_bytes(),
         "app/history.py": (SOURCE / "history.py").read_bytes(),
         "app/reporting.py": (SOURCE / "reporting.py").read_bytes(),
         "app/coordination.py": (SOURCE / "coordination.py").read_bytes(),
@@ -112,20 +121,6 @@ def files(root):
         "bin/ltr.cmd": launcher.encode("utf-8"),
         "skill/SKILL.md": skill.encode("utf-8"),
     }
-
-
-def replace(path, content):
-    if content is None:
-        path.unlink(missing_ok=True)
-        return
-    stream = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
-    temp = Path(stream.name)
-    try:
-        with stream:
-            stream.write(content)
-        os.replace(temp, path)
-    finally:
-        temp.unlink(missing_ok=True)
 
 
 def link(target):
@@ -189,7 +184,8 @@ def run(action, root, key):
         require(old, f"unmanaged directory: {root}. Choose a new --root.")
     metadata = json.loads(old) if old else {"files": {}, "path_added": False}
     managed = metadata["files"]
-    require(isinstance(managed, dict) and set(managed) in (set(), V1_FILES, V12_FILES, V13_FILES, METER_FILES, CURRENT_FILES),
+    require(isinstance(managed, dict) and set(managed) in (
+        set(), V1_FILES, V12_FILES, V13_FILES, METER_FILES, V130_FILES, R2_FILES, CURRENT_FILES),
             "unexpected install manifest")
     names = sorted(managed.keys() | content.keys())
     previous = {}
@@ -203,14 +199,19 @@ def run(action, root, key):
             require(not file.exists(), f"unmanaged file: {file}")
         previous[name] = data
 
-    if action == "check":
-        require(linked and matches and metadata["files"], "missing installation, skill or user PATH")
-        subprocess.run([root / "bin/ltr.cmd", "--version"], check=True, cwd=root)
-        say(f"Verified user PATH, app files and skill: {SKILL} -> {target}")
-        return
     removing = action == "uninstall"
     if removing and not metadata["files"]:
         print("Already uninstalled.")
+        return
+    if metadata.get("codex_home"):
+        require(Path(metadata["codex_home"]) == guidance.codex_home(),
+                "use the same CODEX_HOME as the original installation")
+    if action == "check":
+        require(linked and matches and metadata["files"], "missing installation, skill or user PATH")
+        instructions = guidance.init("check")
+        subprocess.run([root / "bin/ltr.cmd", "--version"], check=True, cwd=root)
+        say(f"Verified global Codex instructions in {instructions['path']}")
+        say(f"Verified user PATH, app files and skill: {SKILL} -> {target}")
         return
     if not removing:
         for directory in os.get_exec_path():
@@ -229,7 +230,8 @@ def run(action, root, key):
     updated = ";".join(parts)
     require(len(updated) < 32767, "user PATH is too long")
     hashes = {} if removing else {k: hashlib.sha256(v).hexdigest() for k, v in content.items()}
-    new = json.dumps({"files": hashes, "path_added": added and not removing}).encode()
+    new = json.dumps({"files": hashes, "path_added": added and not removing,
+                      "codex_home": None if removing else str(guidance.codex_home())}).encode()
     with ExitStack() as rollback:
         if not exists:
             require(not linked and not matches, "install path already referenced")
@@ -253,6 +255,10 @@ def run(action, root, key):
                 link(target)
                 rollback.callback(unlink, target)
                 require(check_link(target), "skill registration failed")
+        if not removing or "app/guidance.py" in managed:
+            instructions = guidance.update(action, rollback)
+        else:
+            instructions = {"changed": []}
         replace(marker, new)
         rollback.callback(replace, marker, old)
         if updated != path:
@@ -261,6 +267,8 @@ def run(action, root, key):
         rollback.pop_all()
     if updated != path:
         notify()
+    for file in instructions["changed"]:
+        say(f"Updated global Codex instructions in {file}")
     say("Uninstalled. Retained state and install marker." if removing else
         f"Installed {root / 'bin/ltr.cmd'} and {SKILL}. Restart terminals and Codex.")
 

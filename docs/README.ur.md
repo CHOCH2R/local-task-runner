@@ -40,7 +40,9 @@ Git پسند ہے؟ PowerShell میں ایک ہی کمانڈ:
 git clone --depth 1 --branch v1.3.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
-ڈیفالٹ طور پر یہ `%LOCALAPPDATA%\local-task-runner` میں انسٹال ہوتا ہے، یوزر `PATH` میں `bin` شامل کرتا ہے اور [Codex یوزر اسکل ڈائریکٹری](https://developers.openai.com/codex/skills/) میں NTFS جنکشن بناتا ہے۔ یہ سسٹم `PATH`، `AGENTS.md` یا `config.toml` کو نہیں چھیڑتا۔ کسی دوسری ڈرائیو (`D:` یا `E:`) کے لیے ان زپ فولڈر سے نیچے دی گئی کمانڈز چلائیں (پروجیکٹس سے باہر `;` یا `%` کے بغیر نیا پرائیویٹ فولڈر چنیں اور آگے وہی `--root` دیں):
+موجودہ سورس کوڈ کا انسٹالر صارف کی عالمی Codex ہدایات خودکار طور پر اپ ڈیٹ کرتا ہے۔ [LTR](../README.md#global-codex-instructions)
+
+ڈیفالٹ طور پر یہ `%LOCALAPPDATA%\local-task-runner` میں انسٹال ہوتا ہے، یوزر `PATH` میں `bin` شامل کرتا ہے اور [Codex یوزر اسکل ڈائریکٹری](https://developers.openai.com/codex/skills/) میں NTFS جنکشن بناتا ہے۔ یہ سسٹم `PATH`، ریپوزٹری کی `AGENTS.md` یا `config.toml` کو نہیں چھیڑتا۔ کسی دوسری ڈرائیو (`D:` یا `E:`) کے لیے ان زپ فولڈر سے نیچے دی گئی کمانڈز چلائیں (پروجیکٹس سے باہر `;` یا `%` کے بغیر نیا پرائیویٹ فولڈر چنیں اور آگے وہی `--root` دیں):
 
 ```powershell
 python -I -S -B install.py install --root "D:\MyTools\local-task-runner-user"
@@ -69,11 +71,11 @@ ltr recover demo-1
 
 ## کمانڈز کا حوالہ
 
-ٹاسک کمانڈز ایک سطر میں JSON دیتی ہیں۔ درخواست کی خرابیاں `stderr` پر آتی ہیں۔ انسٹال کیے بغیر سورس سے چلانے کے لیے `ltr` کی جگہ `python -B runner.py` لکھیں (ڈیفالٹ اسٹیٹ فولڈر `.ltr`)۔
+ٹرمینل میں قابلِ مطالعہ متن اور آؤٹ پٹ ری ڈائریکٹ کرنے پر JSON کی ایک سطر ملتی ہے۔ فارمیٹ `--format text` یا `--format json` سے منتخب کریں۔ خرابیاں `stderr` پر آتی ہیں۔ انسٹال کیے بغیر سورس سے چلانے کے لیے `ltr` کی جگہ `python -B runner.py` لکھیں (ڈیفالٹ اسٹیٹ فولڈر `.ltr`)۔
 
 [کمانڈز اور فیلڈز کی انگریزی رہنمائی · 1.3](../README.md#command-reference)
 
-مکمل بیچ ایک ساتھ چلانے کے لیے `ltr run demo-3 example.json` استعمال کریں: یہ بیچ شروع کرتا ہے، تمام شاخیں مکمل ہونے تک رکتا ہے، نتائج کو ایٹامک طور پر اکٹھا کرتا ہے اور ایک JSON خلاصہ دیتا ہے۔ کنکشن ٹوٹ جائے تو `ltr summary demo-3` دیکھیں اور بغیر پلان فائل `ltr run demo-3` سے دوبارہ جڑیں۔
+مکمل بیچ ایک ساتھ چلانے کے لیے `ltr run demo-3 example.json` استعمال کریں: یہ بیچ شروع کرتا ہے، تمام شاخیں مکمل ہونے تک رکتا ہے، نتائج کو ایٹامک طور پر اکٹھا کرتا ہے اور ایک خلاصہ دیتا ہے۔ کنکشن ٹوٹ جائے تو `ltr summary demo-3` دیکھیں اور بغیر پلان فائل `ltr run demo-3` سے دوبارہ جڑیں۔
 
 | کمانڈ | کام |
 |---|---|

@@ -38,7 +38,9 @@ Git이 편하다면 PowerShell 한 줄로 끝:
 git clone --depth 1 --branch v1.3.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
-기본 경로는 `%LOCALAPPDATA%\local-task-runner`이며 **사용자 PATH**에만 `bin`을 추가하고 [Codex 사용자 스킬 폴더](https://developers.openai.com/codex/skills/)에 NTFS 정션을 만듭니다(시스템 PATH, `AGENTS.md`, `config.toml`은 건드리지 않습니다). 다른 드라이브(`D:`/`E:`)에 설치하려면 압축을 푼 폴더에서 아래 명령을 대신 실행하세요(프로젝트 밖의 `;`·`%` 없는 새 개인 폴더를 지정하고 이후에도 같은 `--root` 사용):
+현재 소스의 설치 프로그램은 사용자 전역 Codex 지침을 자동으로 업데이트합니다. [LTR](../README.md#global-codex-instructions)
+
+기본 경로는 `%LOCALAPPDATA%\local-task-runner`이며 **사용자 PATH**에만 `bin`을 추가하고 [Codex 사용자 스킬 폴더](https://developers.openai.com/codex/skills/)에 NTFS 정션을 만듭니다(시스템 PATH, 저장소의 `AGENTS.md`, `config.toml`은 건드리지 않습니다). 다른 드라이브(`D:`/`E:`)에 설치하려면 압축을 푼 폴더에서 아래 명령을 대신 실행하세요(프로젝트 밖의 `;`·`%` 없는 새 개인 폴더를 지정하고 이후에도 같은 `--root` 사용):
 
 ```powershell
 python -I -S -B install.py install --root "D:\MyTools\local-task-runner-user"
@@ -67,11 +69,11 @@ ltr recover demo-1
 
 ## 명령어 레퍼런스
 
-작업 명령은 한 줄의 JSON을 반환합니다. 요청 오류는 `stderr`로 출력합니다. 설치 없이 소스에서 바로 돌릴 때는 `ltr` 대신 `python -B runner.py`를 사용하세요(기본 상태 폴더는 `.ltr`).
+터미널에는 읽기 쉬운 텍스트가, 출력을 리디렉션하면 한 줄의 JSON이 표시됩니다. `--format text` 또는 `--format json`으로 형식을 지정하세요. 오류는 `stderr`로 출력됩니다. 설치 없이 소스에서 바로 돌릴 때는 `ltr` 대신 `python -B runner.py`를 사용하세요(기본 상태 폴더는 `.ltr`).
 
 [명령 및 필드 참조 문서(영문) · 1.3](../README.md#command-reference)
 
-가장 단순한 원스톱 실행은 `ltr run demo-3 example.json`입니다. 제출부터 모든 분기 완료 대기, 원자적 수령, 한 줄 JSON 요약까지 한 번에 끝냅니다. 연결이 끊겼다면 `ltr summary demo-3`로 현황을 보고 계획 파일 없이 `ltr run demo-3`으로 다시 합류하세요(새 작업은 절대 시작하지 않습니다). 배치당 컨슈머는 하나만 두세요.
+가장 단순한 원스톱 실행은 `ltr run demo-3 example.json`입니다. 제출부터 모든 분기 완료 대기, 원자적 수령, 요약까지 한 번에 끝냅니다. 연결이 끊겼다면 `ltr summary demo-3`로 현황을 보고 계획 파일 없이 `ltr run demo-3`으로 다시 합류하세요(새 작업은 절대 시작하지 않습니다). 배치당 컨슈머는 하나만 두세요.
 
 | 명령어 | 하는 일 |
 |---|---|

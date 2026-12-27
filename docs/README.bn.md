@@ -38,7 +38,9 @@ Git ব্যবহার করেন? PowerShell-এ এক লাইনের
 git clone --depth 1 --branch v1.3.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
-ডিফল্টভাবে `%LOCALAPPDATA%\local-task-runner`-এ ইনস্টল হয়, ইউজার `PATH`-এ `bin` যোগ করে এবং [Codex ইউজার স্কিল ফোল্ডারে](https://developers.openai.com/codex/skills/) একটি NTFS জাংশন তৈরি করে। সিস্টেম `PATH`, `AGENTS.md` বা `config.toml` স্পর্শ করে না। অন্য ড্রাইভে (`D:` বা `E:`) রাখতে চাইলে আনজিপ ফোল্ডার থেকে নিচের কমান্ড চালান (`;` বা `%` ছাড়া নতুন প্রাইভেট ফোল্ডার নিন এবং পরবর্তীতে একই `--root` ব্যবহার করুন):
+বর্তমান সোর্সের ইনস্টলার ব্যবহারকারীর গ্লোবাল Codex নির্দেশনা স্বয়ংক্রিয়ভাবে আপডেট করে। [LTR](../README.md#global-codex-instructions)
+
+ডিফল্টভাবে `%LOCALAPPDATA%\local-task-runner`-এ ইনস্টল হয়, ইউজার `PATH`-এ `bin` যোগ করে এবং [Codex ইউজার স্কিল ফোল্ডারে](https://developers.openai.com/codex/skills/) একটি NTFS জাংশন তৈরি করে। সিস্টেম `PATH`, রিপোজিটরির `AGENTS.md` বা `config.toml` স্পর্শ করে না। অন্য ড্রাইভে (`D:` বা `E:`) রাখতে চাইলে আনজিপ ফোল্ডার থেকে নিচের কমান্ড চালান (`;` বা `%` ছাড়া নতুন প্রাইভেট ফোল্ডার নিন এবং পরবর্তীতে একই `--root` ব্যবহার করুন):
 
 ```powershell
 python -I -S -B install.py install --root "D:\MyTools\local-task-runner-user"
@@ -67,11 +69,11 @@ ltr recover demo-1
 
 ## কমান্ড রেফারেন্স
 
-টাস্ক কমান্ড এক লাইনে JSON দেয়। অনুরোধের ত্রুটি `stderr`-এ যায়। ইনস্টল ছাড়া সোর্স থেকে চালাতে `ltr`-এর বদলে `python -B runner.py` ব্যবহার করুন (ডিফল্ট স্টেট ফোল্ডার `.ltr`)।
+টার্মিনালে পাঠযোগ্য লেখা এবং আউটপুট অন্যত্র পাঠালে এক লাইনের JSON দেখা যায়। `--format text` বা `--format json` দিয়ে ফরম্যাট বেছে নিন। ত্রুটি যায় `stderr`-এ। ইনস্টল ছাড়া সোর্স থেকে চালাতে `ltr`-এর বদলে `python -B runner.py` ব্যবহার করুন (ডিফল্ট স্টেট ফোল্ডার `.ltr`)।
 
 [ইংরেজিতে কমান্ড ও ফিল্ডের নির্দেশিকা · 1.3](../README.md#command-reference)
 
-সবচেয়ে সহজ সম্পূর্ণ ফ্লো হলো `ltr run demo-3 example.json`: এটি ব্যাচ শুরু করে, সব শাখা শেষ হওয়া পর্যন্ত অপেক্ষা করে, অ্যাটোমিকভাবে রেজাল্ট কালেক্ট করে এবং একটি JSON সারাংশ দেয়। সংযোগ বিচ্ছিন্ন হলে `ltr summary demo-3` দেখুন এবং প্ল্যান ফাইল ছাড়াই `ltr run demo-3` দিয়ে আবার যুক্ত হোন।
+সবচেয়ে সহজ সম্পূর্ণ ফ্লো হলো `ltr run demo-3 example.json`: এটি ব্যাচ শুরু করে, সব শাখা শেষ হওয়া পর্যন্ত অপেক্ষা করে, অ্যাটোমিকভাবে রেজাল্ট কালেক্ট করে এবং একটি সারাংশ দেয়। সংযোগ বিচ্ছিন্ন হলে `ltr summary demo-3` দেখুন এবং প্ল্যান ফাইল ছাড়াই `ltr run demo-3` দিয়ে আবার যুক্ত হোন।
 
 | কমান্ড | কাজ |
 |---|---|

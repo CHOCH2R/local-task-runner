@@ -23,6 +23,7 @@ if sys.platform != "win32" or sys.version_info < (3, 11) or sys.maxsize <= 2**32
 
 import winjob as win
 import coordination
+import display
 import reporting
 from history import age, check_encoding, history, meter_warning, record_usage, start_meter
 from token_meter import ENCODINGS
@@ -1057,44 +1058,69 @@ class Parser(argparse.ArgumentParser):
 
 
 def main():
-    parser = Parser(description=__doc__, allow_abbrev=False)
+    parser = Parser(prog="ltr" if INSTALLED else None, description=__doc__, allow_abbrev=False,
+                    epilog="Use COMMAND --help for details. Reports use text in a terminal and "
+                           "JSON in pipes. Override with COMMAND --format text or --format json.")
     parser.add_argument("--version", action="version", version="ltr " + VERSION)
     parser.add_argument("--home", action="store_true", help="print the absolute state directory")
-    commands = parser.add_subparsers(dest="command")
-    commands.add_parser("validate").add_argument("file")
-    listing = commands.add_parser("list")
-    listing.add_argument("--active", action="store_true")
-    listing.add_argument("--limit", type=int, default=20)
-    stats = commands.add_parser("stats")
-    stats.add_argument("--since", type=age, metavar="AGE")
-    commands.add_parser("usage", help="compare paired exported response counters").add_argument("file", type=Path)
-    logs = commands.add_parser("logs", help="read a bounded selection of untrusted log text")
+    commands = parser.add_subparsers(dest="command", title="commands", metavar="COMMAND")
+
+    def add_command(name, description):
+        # Preserve the original option abbreviations on reporting commands.
+        abbreviate = name in ("validate", "list", "stats", "usage", "logs", "gain")
+        p = commands.add_parser(name, allow_abbrev=abbreviate, help=description, description=description)
+        display.add_format(p)
+        return p
+
+    init = add_command("init", "Install or refresh global Codex instructions")
+    init.add_argument("--global", action="store_true", help="user scope (always global)")
+    mode = init.add_mutually_exclusive_group()
+    mode.add_argument("--check", dest="action", action="store_const", const="check", help="verify without writing")
+    mode.add_argument("--remove", dest="action", action="store_const", const="uninstall", help="remove the LTR block")
+    init.set_defaults(action="install")
+    add_command("validate", "Check a plan without launching tasks").add_argument("file", help="plan or - for stdin")
+    listing = add_command("list", "List batches, most recent first")
+    listing.add_argument("--active", action="store_true", help="show only unfinished batches")
+    listing.add_argument("--limit", type=int, default=20, help="maximum rows (default 20)")
+    stats = add_command("stats", "Summarize task outcomes, timings and resource use")
+    stats.add_argument("--since", type=age, metavar="AGE", help="registration window, e.g. 12h or 7d")
+    add_command("usage", "Compare exported baseline and LTR token counts").add_argument("file", type=Path, help="response JSONL")
+    logs = add_command("logs", "Read a bounded excerpt of untrusted task output")
     logs.add_argument("batch")
     logs.add_argument("task", type=name)
     side = logs.add_mutually_exclusive_group()
-    side.add_argument("--head", type=int)
-    side.add_argument("--tail", type=int)
+    side.add_argument("--head", type=int, metavar="N", help="first N matching lines")
+    side.add_argument("--tail", type=int, metavar="N", help="last N matching lines (default 50)")
     logs.add_argument("--match", help="literal substring")
-    logs.add_argument("--stderr", action="store_true")
-    logs.add_argument("--max-tokens", type=int, default=4096)
-    gain = commands.add_parser("gain", help="estimate command output token savings")
-    listing.add_argument("--project", type=name)
+    logs.add_argument("--stderr", action="store_true", help="read stderr instead of stdout")
+    logs.add_argument("--max-tokens", type=int, default=4096, help="excerpt budget (512..65536, default 4096)")
+    gain = add_command("gain", "Estimate token savings from captured output and CLI replies")
+    listing.add_argument("--project", type=name, help="filter by project ID")
     for report in (stats, gain):
-        report.add_argument("--project", type=name)
-        report.add_argument("--daily", action="store_true")
-        report.add_argument("--by-project", action="store_true")
+        report.add_argument("--project", type=name, help="filter by project ID")
+        report.add_argument("--daily", action="store_true", help="group by UTC registration date")
+        report.add_argument("--by-project", action="store_true", help="group by project")
     scope = gain.add_mutually_exclusive_group()
-    scope.add_argument("--since", type=age, metavar="AGE")
-    scope.add_argument("--batch", type=name)
+    scope.add_argument("--since", type=age, metavar="AGE", help="registration window, e.g. 12h or 7d")
+    scope.add_argument("--batch", type=name, help="show one batch with task details")
     gain.add_argument("--encoding", choices=ENCODINGS, help="only batches metered with this encoding")
-    gain.add_argument("--poll-seconds", type=int)
-    gain.add_argument("--tokens-per-poll", type=int)
-    prune = commands.add_parser("prune", allow_abbrev=False)
-    prune.add_argument("--older-than", type=age, required=True, metavar="AGE")
-    prune.add_argument("--dry-run", action="store_true")
+    gain.add_argument("--poll-seconds", type=int, help="hypothetical polling interval, requires --tokens-per-poll")
+    gain.add_argument("--tokens-per-poll", type=int, help="cost of each hypothetical poll, requires --poll-seconds")
+    prune = add_command("prune", "Preview log retention or delete eligible logs")
+    prune.add_argument("--older-than", type=age, required=True, metavar="AGE", help="time since completion, e.g. 30d")
+    prune.add_argument("--dry-run", action="store_true", help="preview only, even with --logs-only")
     prune.add_argument("--logs-only", action="store_true", help="delete eligible stdout and stderr logs")
-    for cmd in ("run", "summary", "submit", "wait_any", "collect", "cancel", "recover", "_run"):
-        p = commands.add_parser(cmd, allow_abbrev=False)
+    workflows = {
+        "run": "Submit or rejoin a batch, wait and collect all results",
+        "summary": "Show batch progress and checks without collecting",
+        "submit": "Start a batch in the background",
+        "wait_any": "Wait for uncollected results from any selected task",
+        "collect": "Acknowledge completed tasks by ID",
+        "cancel": "Request cancellation, then use recover to confirm",
+        "recover": "Inspect task state and evidence without collecting",
+    }
+    for cmd, description in workflows.items():
+        p = add_command(cmd, description)
         p.add_argument("batch")
         if cmd in ("run", "submit"):
             p.add_argument("--encoding", choices=ENCODINGS, help="opt into token counting for a new batch")
@@ -1110,12 +1136,14 @@ def main():
         elif cmd == "cancel":
             p.add_argument("--all", action="store_true", help="cancel the entire batch")
             p.add_argument("--grace", type=int, default=0, help="seconds to allow a cooperative checkpoint")
-            p.add_argument("ids", nargs="*")
-        elif cmd != "_run":
-            p.add_argument("ids", nargs="+" if cmd == "collect" else "*")
+            p.add_argument("ids", nargs="*", metavar="ID", help="task IDs unless using --all")
+        else:
+            p.add_argument("ids", nargs="+" if cmd == "collect" else "*", metavar="ID",
+                           help="task IDs" if cmd == "collect" else "task IDs (default all)")
         if cmd in ("wait_any", "submit"):
-            p.add_argument("--timeout", type=int)
-            p.add_argument("--merge-ms", type=int, default=200)
+            p.add_argument("--timeout", type=int, help="limit client wait in seconds")
+            p.add_argument("--merge-ms", type=int, default=200, help="group completions within N ms (default 200)")
+    commands.add_parser("_run", allow_abbrev=False).add_argument("batch")
     args = parser.parse_args()
     require(ROOT.is_absolute(), "LTR_HOME must be an absolute path")
     if args.home:
@@ -1124,8 +1152,12 @@ def main():
         return
     if not args.command:
         parser.error("specify a command, or use --help")
+    if args.command == "init":
+        import guidance
+        print(display.render(args, guidance.init(args.action)))
+        return
     if args.command == "usage":
-        print(json.dumps(reporting.usage(args.file, unique_fields), separators=(",", ":")))
+        print(display.render(args, reporting.usage(args.file, unique_fields)))
         return
     if args.command == "validate":
         spec = load_plan(args.file)
@@ -1134,8 +1166,7 @@ def main():
             if error:
                 raise ValueError(f"{task['id']}: {error[1]['error']}")
         inputs = {t["id"]: t["inputs"] for t in spec["tasks"] if "inputs" in t}
-        print(json.dumps(dict(valid=True, tasks=len(spec["tasks"]), parallel=spec["parallel"], inputs=inputs),
-                         separators=(",", ":")))
+        print(display.render(args, dict(valid=True, tasks=len(spec["tasks"]), parallel=spec["parallel"], inputs=inputs)))
         return
     if args.command == "gain":
         if args.poll_seconds is not None or args.tokens_per_poll is not None:
@@ -1146,7 +1177,7 @@ def main():
     if args.command in ("list", "prune", "stats", "gain"):
         if args.command == "list":
             positive(args.limit, 10000)
-        print(json.dumps(history(ROOT.resolve(), args, read_batch), separators=(",", ":")))
+        print(display.render(args, history(ROOT.resolve(), args, read_batch)))
         return
     if args.command == "cancel":
         require(bool(args.all) != bool(args.ids), "specify task IDs or --all")
@@ -1181,9 +1212,9 @@ def main():
         data.update(operate(folder, args))
         if args.command in ("run", "wait_any"):
             wait_ms = round((time.monotonic() - start) * 1000)
-    line = json.dumps(dict(batch=args.batch, **data), separators=(",", ":"))
+    line = display.render(args, dict(batch=args.batch, **data))
     try:
-        # json.dumps defaults to ASCII. Count only the payload, not shell framing.
+        # Count the selected payload, excluding shell framing.
         record_usage(folder, command, line, wait_ms)
     except (OSError, sqlite3.Error):
         meter_warning(folder)

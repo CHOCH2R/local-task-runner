@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 
+import display
 import winjob
 from runner import VERSION
 from token_meter import ENCODINGS
@@ -114,6 +115,7 @@ def sample(root, profile, mode, interval):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    display.add_format(parser)
     parser.add_argument("--profile", choices=PROFILES, default="short")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--warmup", type=int, default=1)
@@ -140,10 +142,18 @@ def main():
     for mode, rows in results.items():
         times = sorted(r["seconds"] for r in rows)
         percentiles[mode] = {f"p{p}": times[math.ceil(p * len(times) / 100)-1] for p in (50, 95, 99)}
-    print(json.dumps(dict(version=VERSION, python=platform.python_version(), os=platform.platform(),
-                          profile=args.profile, warmup=args.warmup, runs=args.runs,
-                          poll_seconds=args.poll_seconds, evidence=str(root), samples=results,
-                          seconds=percentiles, model_requests=None), separators=(",", ":")))
+    report = dict(version=VERSION, python=platform.python_version(), os=platform.platform(),
+                  profile=args.profile, warmup=args.warmup, runs=args.runs,
+                  poll_seconds=args.poll_seconds, evidence=str(root), samples=results,
+                  seconds=percentiles, model_requests=None)
+    if display.use_json(args):
+        print(json.dumps(report, separators=(",", ":")))
+    else:
+        lines = [f"Benchmark  /  {args.profile}  /  {args.runs} runs, {args.warmup} warmup",
+                 f"LTR {VERSION}  |  Python {report['python']}  |  {report['os']}"]
+        display.table(lines, ("Mode", "p50 (s)", "p95 (s)", "p99 (s)"),
+                      ((mode, *values.values()) for mode, values in percentiles.items()))
+        print(display.text_report([*lines, "", f"Evidence  {root}"]))
 
 
 if __name__ == "__main__":

@@ -38,7 +38,9 @@ Git 派なら PowerShell 1 行で完了：
 git clone --depth 1 --branch v1.3.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
 ```
 
-既定のインストール先は `%LOCALAPPDATA%\local-task-runner`。**ユーザー PATH** に `bin` を追加し、[Codex ユーザースキルディレクトリ](https://developers.openai.com/codex/skills/)に NTFS ジャンクションを張ります（システム PATH、`AGENTS.md`、`config.toml` は一切変更しません）。別ドライブ（`D:` や `E:`）に置く場合は代わりに以下を実行してください（リポジトリ外の `;`・`%` を含まない新規フォルダーを指定し、今後も同じ `--root` を渡します）：
+現行ソースのインストーラーはユーザーの Codex グローバル指示を自動更新します。 [LTR](../README.md#global-codex-instructions)
+
+既定のインストール先は `%LOCALAPPDATA%\local-task-runner`。**ユーザー PATH** に `bin` を追加し、[Codex ユーザースキルディレクトリ](https://developers.openai.com/codex/skills/)に NTFS ジャンクションを張ります（システム PATH、リポジトリの `AGENTS.md`、`config.toml` は一切変更しません）。別ドライブ（`D:` や `E:`）に置く場合は代わりに以下を実行してください（リポジトリ外の `;`・`%` を含まない新規フォルダーを指定し、今後も同じ `--root` を渡します）：
 
 ```powershell
 python -I -S -B install.py install --root "D:\MyTools\local-task-runner-user"
@@ -67,11 +69,11 @@ ltr recover demo-1
 
 ## コマンドリファレンス
 
-タスクのコマンドは 1 行の JSON を返します。リクエストのエラーは `stderr` に出力されます。ソースから直接動かす場合は `ltr` を `python -B runner.py` に置き換えてください（既定の状態先は `.ltr`）。
+端末には読みやすいテキストを、リダイレクト時には 1 行の JSON を出力します。`--format text` または `--format json` で形式を指定できます。エラーは `stderr` に出力されます。ソースから直接動かす場合は `ltr` を `python -B runner.py` に置き換えてください（既定の状態先は `.ltr`）。
 
 [コマンドとフィールドのリファレンス（英語） · 1.3](../README.md#command-reference)
 
-一番シンプルな一気通貫フローは `ltr run demo-3 example.json`。投入・全ブランチ完了待ち・アトミックな受領・1 行サマリー出力までまとめて行います。途中で切断されたら `ltr summary demo-3` で確認し、計画ファイルなしの `ltr run demo-3` で合流できます（新しい処理は起動しません）。1 バッチにつきコンシューマーは 1 つにしてください。
+一番シンプルな一気通貫フローは `ltr run demo-3 example.json`。投入・全ブランチ完了待ち・アトミックな受領・サマリー出力までまとめて行います。途中で切断されたら `ltr summary demo-3` で確認し、計画ファイルなしの `ltr run demo-3` で合流できます（新しい処理は起動しません）。1 バッチにつきコンシューマーは 1 つにしてください。
 
 | コマンド | 動作 |
 |---|---|
