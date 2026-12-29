@@ -6,7 +6,7 @@
 
 LTR koordiniert Builds, Tests, Datenverarbeitung und Simulationen. Unabhängige Aufgaben laufen parallel. Abhängige Schritte beginnen erst, wenn die vorausgesetzten Prüfungen bestanden sind. Die CLI und der Codex-Skill verwenden dasselbe lokale Protokoll.
 
-**[Windows-Download · v1.3.2](https://github.com/CHOCH2R/ltr/releases/download/v1.3.2/ltr-1.3.2-windows.zip)** · [Versionshinweise](https://github.com/CHOCH2R/ltr/releases/latest) · [Tests & Validierung](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT-Lizenz](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[Windows-Download · v1.3.4](https://github.com/CHOCH2R/ltr/releases/download/v1.3.4/ltr-1.3.4-windows.zip)** · [Versionshinweise](https://github.com/CHOCH2R/ltr/releases/latest) · [Tests & Validierung](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT-Lizenz](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
 ![Beide Aufgaben starten gleichzeitig. quick endet nach etwa einer Sekunde, slow nach fünf.](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
@@ -20,7 +20,7 @@ Der Supervisor speichert den Status in SQLite und benachrichtigt den wartenden C
 
 Voraussetzungen: **Windows 10/11 (x64)**, **64-Bit-CPython 3.11+** (`py -3` oder `python.exe`) und ein lokales NTFS-Verzeichnis.
 
-1. ZIP entpacken und **`install.cmd`** mit normalem Benutzerkonto doppelt anklicken.
+1. Starten Sie nach dem Entpacken `.\install.cmd` in PowerShell.
 2. Terminal und Codex vollständig neu starten und in PowerShell prüfen:
    ```powershell
    ltr --version
@@ -31,10 +31,10 @@ Voraussetzungen: **Windows 10/11 (x64)**, **64-Bit-CPython 3.11+** (`py -3` oder
 Lieber mit Git? Einzeiler in PowerShell:
 
 ```powershell
-git clone --depth 1 --branch v1.3.2 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.3.4 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
-Erstinstallation aus dem Quellcode mit Codex als Standard. Wähle andere Clients mit [`install.cmd --host`](../README.md#global-codex-instructions)
+Erstinstallation aus dem Quellcode mit Codex als Standard. Wähle andere Clients mit [`.\install.cmd --host`](../README.md#global-codex-instructions)
 
 Standardmäßig wird nach `%LOCALAPPDATA%\local-task-runner` installiert, `bin` im **Benutzer-PATH** ergänzt und eine NTFS-Junction im [Codex-Benutzer-Skill-Ordner](https://developers.openai.com/codex/skills/) angelegt — System-PATH, die `AGENTS.md` des Projekts und `config.toml` bleiben unberührt. Für ein anderes Laufwerk (`D:` oder `E:`) stattdessen Folgendes ausführen (neuen privaten Ordner außerhalb deiner Repos ohne `;` oder `%` wählen und später denselben `--root` angeben):
 
@@ -45,7 +45,15 @@ python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 
 ## Zwei parallele Aufgaben
 
-Im [mitgelieferten Beispiel](https://github.com/CHOCH2R/ltr/blob/main/example.json) starten `quick` (~1 s) und `slow` (~5 s) parallel. Sobald `quick` fertig ist, liefert `submit --wait` zurück, während `slow` weiterläuft. Selbst nach dem Schließen der Shell holt `ltr recover demo-1` alles zurück.
+**Kurzanleitung** · [v1.3.4](../README.md#command-reference)
+
+Nur in einer dauerhaften Sitzung können Sie Zwischenergebnisse einzeln abrufen. Bei unbekannter Lebensdauer lassen Sie `ltr run demo-1 example.json --brief` bis zum Ende laufen.
+
+[`ltr exec BATCH -- PROGRAM`](../README.md#run-without-a-plan-file) · `--stages "a,b c"` · `wait_any BATCH --brief --limit 16` · `more:true` → `collect BATCH ID...` → `wait_any BATCH --brief` · `recover BATCH ID --results`
+
+`ltr host` · `host_job` · `LTR_HOME` · `fresh_artifacts: true` · `--match-file` · `checks_required` · `checks_passed`
+
+`timed_out: true` → `3` · `active` / `batch_active` · `ltr cancel BATCH ID --wait --timeout 30`
 
 **Direkt in Codex:**
 
@@ -54,10 +62,8 @@ Im [mitgelieferten Beispiel](https://github.com/CHOCH2R/ltr/blob/main/example.js
 **Oder manuell in PowerShell** (eine Kopie von `example.json` liegt auch in `app/` der Installation):
 
 ```powershell
-ltr submit demo-1 example.json --wait
-ltr collect demo-1 quick
-ltr wait_any demo-1
-ltr collect demo-1 slow
+ltr submit demo-1 example.json --wait --brief --collect
+ltr wait_any demo-1 --brief --collect
 ltr summary demo-1 --brief
 ```
 
@@ -67,7 +73,7 @@ Sind beide Aufgaben schon fertig, kommen sie zusammen zurück. Identische ID + P
 
 Im Terminal erscheint lesbarer Text, bei Umleitung eine JSON-Zeile. Mit `--format text` oder `--format json` lässt sich das Format wählen. Fehler erscheinen auf `stderr`. Direkt aus dem Quellverzeichnis? Ersetze `ltr` durch `python -I -S -B -X utf8 runner.py` (Zustand liegt dort unter `.ltr`).
 
-[Befehle und Felder auf Englisch · 1.3.2](../README.md#command-reference)
+[Befehle und Felder auf Englisch · 1.3.4](../README.md#command-reference)
 
 ```powershell
 ltr run demo-3 example.json --brief
@@ -103,23 +109,23 @@ Bei `source_truncated:true` fehlt ein Teil des ursprünglichen Protokolls. Ein l
 | `ltr handoff --project NAME --output FILE`, `ltr reconcile FILE` | Projekt übergeben und Änderungen abgleichen |
 | `ltr cancel BATCH ID --grace 15 --wait` | Abbruch anfordern und auf das Ende warten * |
 
-\* v1.3.2 · `install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
+\* v1.3.4 · `.\install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
 
 `limits.json` · Begrenzt gemeinsam genutzte Ressourcen (`cpu_slots`, `memory_mb`, `resources`).
 
-- Außer bei `run` bestätigt Exit `0` nur die Bearbeitung der Anfrage — prüfe stets `state`.
+- Außer bei `run` und `exec` bestätigt Exit `0` nur die Bearbeitung der Anfrage — prüfe stets `state`.
 - `submit --wait` und `wait_any` unterstützen `--merge-ms` (Standard `200`); alle Wartebefehle akzeptieren `--timeout` in Sekunden (`timed_out:true` beendet nur das Client-Warten).
 - IDs: 1–64 Zeichen (`a-z`, `0-9`, `_`, `-`), beginnend mit Kleinbuchstabe oder Ziffer.
 
 ### Optionale strukturierte Ergebnisse (`result`)
 
-Schreibt eine Aufgabe einen eigenen UTF-8-JSON-Bericht, gib `"result": "result.json"` an:
+Schreibt eine Aufgabe einen eigenen UTF-8-JSON-Bericht, gib `"result": "result.json", "artifacts": {"out/report.json": null}` an:
 
 ```json
 {"status":"success","metrics":{"rows":304},"checks":{"complete":true},"artifacts":["out/report.json"]}
 ```
 
-Nur `status` (`"success"`) ist Pflicht. Der Pfad muss relativ, eindeutig, ohne Links in `cwd` und vor Start nicht vorhanden sein. Maximal 64 KiB, bis zu 128 endliche numerische `metrics` und 128 boolesche `checks` (alle `true`). Ungültige Berichte ergeben `invalid_result` und blockieren Nachfolger. Der Snapshot wird nur mit `--results` bei `run` oder `summary` ausgegeben.
+Nur `status` (`"success"`) ist Pflicht. Der Pfad muss relativ, eindeutig, ohne Links in `cwd` und vor Start nicht vorhanden sein. Maximal 64 KiB, bis zu 128 endliche numerische `metrics` und 128 boolesche `checks` (alle `true`). Ungültige Berichte ergeben `invalid_result` und blockieren Nachfolger. `run --results` · `summary --results` · `recover BATCH ID --results`
 
 ## Eigenen Plan schreiben
 
@@ -139,12 +145,14 @@ Speichere UTF-8-JSON oder verwende `-` für stdin. `after` legt die Reihenfolge 
       "timeout": 3600,
       "env": {"OMP_NUM_THREADS": "2"},
       "memory_mb": 2048,
+      "fresh_artifacts": true,
       "artifacts": {"out/report.json": null}
     },
     {
       "id": "check",
       "argv": ["python", "verify.py"],
       "after": ["build"],
+      "inputs": ["out/report.json"],
       "decision_exit": 42
     }
   ]

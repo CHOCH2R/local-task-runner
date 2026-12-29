@@ -1,5 +1,6 @@
 """Bounded task log delivery and opt-in comparison of exported model usage."""
 from collections import Counter
+import codecs
 import json
 import os
 import stat
@@ -17,7 +18,11 @@ def logs(folder, args, task):
     stream = "stderr" if args.stderr else "stdout"
     directory = folder / ("t-" + args.task)
     path = directory / (stream + ".log")
-    entry = path.lstat()
+    try:
+        entry = path.lstat()
+    except FileNotFoundError:
+        reason = "log missing or pruned" if task.get("pid") else "no process log was created"
+        raise ValueError(f"{args.task} ({task['state']}): {reason}. Use recover {args.batch} {args.task}") from None
     if (linked(directory) or linked(path) or not stat.S_ISREG(entry.st_mode)
             or entry.st_nlink != 1):
         raise ValueError("expected a regular task log")
@@ -29,11 +34,39 @@ def logs(folder, args, task):
         if not stat.S_ISREG(finfo.st_mode) or finfo.st_nlink != 1 or not os.path.samestat(entry, finfo):
             raise ValueError("expected a regular task log")
         size = finfo.st_size
+        bom = source.read(2) == b"\xff\xfe"
+        encoding = args.encoding
+        if encoding == "auto":
+            encoding = "utf-16-le" if bom else "utf-8"
         offset = max(0, size - window) if tail else 0
-        source.seek(offset)
-        raw = source.read(min(size, window))
-    decoded = raw.decode("utf-8", errors="replace")
+        if encoding == "utf-16-le" and offset % 2:
+            offset += 1
+        width = 2 if encoding == "utf-16-le" else 1
+        source.seek(max(0, offset - width))
+        previous = source.read(width) if offset else b""
+        partial = offset > (2 if bom and width == 2 else 0) and previous != "\n".encode(encoding)
+        raw = source.read(window)
+    if offset and encoding == "utf-8":
+        # Ignore only the incomplete leading code point. The line is partial.
+        for _ in range(3):
+            if not raw or raw[0] & 0xc0 != 0x80:
+                break
+            raw = raw[1:]
+    decoder = codecs.getincrementaldecoder(encoding)
+    try:
+        decoded = decoder().decode(raw, final=tail or size <= window)
+        loss = False
+    except UnicodeDecodeError:
+        decoded = decoder(errors="replace").decode(raw, final=tail or size <= window)
+        loss = True
+    if not offset:
+        decoded = decoded.removeprefix("\ufeff")
     lines = decoded.splitlines(keepends=True)
+    if size > window and len(lines) > 1:
+        if tail and partial:
+            lines.pop(0)
+        elif not tail and not lines[-1].endswith(("\r", "\n")):
+            lines.pop()
     if args.match is not None:
         lines = [line for line in lines if args.match in line]
     selected = lines[-limit:] if tail else lines[:limit]
@@ -42,7 +75,11 @@ def logs(folder, args, task):
                 scan_limited=size > window, more_lines=len(lines) > limit, clipped=False)
     truncated = task.get(stream + "_truncated")
     data["source_truncated"] = truncated
-    if "\ufffd" in decoded:
+    if loss:
+        data["decode_loss"] = True
+    if loss or encoding != "utf-8":
+        data["encoding"] = encoding
+    if "\ufffd" in text:
         data["replacement_character"] = True
     if args.match is not None:
         data["filtered"] = True
@@ -52,21 +89,23 @@ def logs(folder, args, task):
         data["source_status"] = "log_error"
     elif truncated is None or (not truncated and task.get(stream + "_bytes") != size):
         data["source_status"] = "unknown"
-    # ASCII JSON consumes at most one ordinary byte-level BPE token per byte.
+    # UTF-8 JSON consumes at most one ordinary byte-level BPE token per byte.
     # Include the outer batch envelope, escaping, and the truncation indicator.
     budget = args.max_tokens - len(json.dumps(dict(batch=args.batch, **data, text=""),
-                                              separators=(",", ":")))
+                                              separators=(",", ":"), ensure_ascii=False).encode())
     def part(length):
         return text[len(text) - length:] if tail else text[:length]
 
     low, high = 0, min(len(text), budget)
     while low < high:
         mid = (low + high + 1) // 2
-        if len(json.dumps(part(mid))) - 2 <= budget:
+        if len(json.dumps(part(mid), ensure_ascii=False).encode()) - 2 <= budget:
             low = mid
         else:
             high = mid - 1
     data.update(text=part(low), clipped=low < len(text))
+    if "\ufffd" not in data["text"]:
+        data.pop("replacement_character", None)
     return data
 
 

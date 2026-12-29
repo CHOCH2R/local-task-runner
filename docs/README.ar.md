@@ -8,7 +8,7 @@
 
 ينظّم LTR عمليات البناء والاختبار ومعالجة البيانات والمحاكاة. تعمل المهام المستقلة بالتوازي وتنتظر المراحل اللاحقة اجتياز الفحوص المطلوبة. تستخدم واجهة الأوامر ومهارة Codex السجل المحلي نفسه.
 
-**[تنزيل لنظام Windows · v1.3.2](https://github.com/CHOCH2R/ltr/releases/download/v1.3.2/ltr-1.3.2-windows.zip)** · [ملاحظات الإصدار](https://github.com/CHOCH2R/ltr/releases/latest) · [نتائج الاختبارات والتحقق](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [رخصة MIT](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[تنزيل لنظام Windows · v1.3.4](https://github.com/CHOCH2R/ltr/releases/download/v1.3.4/ltr-1.3.4-windows.zip)** · [ملاحظات الإصدار](https://github.com/CHOCH2R/ltr/releases/latest) · [نتائج الاختبارات والتحقق](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [رخصة MIT](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
 ![تبدأ المهمتان معًا؛ تنتهي quick بعد ثانية تقريبًا وتواصل slow حتى خمس ثوانٍ.](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
@@ -22,7 +22,7 @@
 
 يتطلب **Windows 10/11 (64-bit)** و**CPython 3.11+ بمعمارية 64-bit** (`py -3` أو `python.exe`) ومجلد NTFS محليًا.
 
-1. نزّل ملف ZIP وفك ضغطه، ثم انقر نقرًا مزدوجًا على **`install.cmd`** بحسابك العادي.
+1. فك ضغط الملف ثم شغّل `.\install.cmd` في PowerShell.
 2. أعد تشغيل الطرفية وCodex بالكامل، ثم تحقق في نافذة PowerShell جديدة:
    ```powershell
    ltr --version
@@ -33,10 +33,10 @@
 تفضّل Git؟ أمر واحد في PowerShell:
 
 ```powershell
-git clone --depth 1 --branch v1.3.2 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.3.4 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
-عند التثبيت الأول من المصدر يكون Codex هو الخيار الافتراضي. لتحديد بيئة أخرى استخدم [`install.cmd --host`](../README.md#global-codex-instructions)
+عند التثبيت الأول من المصدر يكون Codex هو الخيار الافتراضي. لتحديد بيئة أخرى استخدم [`.\install.cmd --host`](../README.md#global-codex-instructions)
 
 افتراضيًا يُثبّت في `%LOCALAPPDATA%\local-task-runner`، ويضيف `bin` إلى متغير `PATH` الخاص بـ **المستخدم فقط**، وينشئ وصلة NTFS في [مجلد مهارات مستخدم Codex](https://developers.openai.com/codex/skills/). لا يلمس `PATH` للنظام ولا ملف `AGENTS.md` للمستودع ولا `config.toml`.
 
@@ -49,7 +49,15 @@ python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 
 ## تنفيذ مهمتين بالتوازي
 
-في [المثال المرفق](https://github.com/CHOCH2R/ltr/blob/main/example.json)، تبدأ `quick` (~1ث) و`slow` (~5ث) معًا. يعود `submit --wait` بمجرد انتهاء `quick` بينما تواصل `slow` العمل. حتى لو أغلقت النافذة، يستعيد `ltr recover demo-1` الحالة المحفوظة.
+**دليل مختصر** · [v1.3.4](../README.md#command-reference)
+
+استخدم النتائج المرحلية في جلسة مستمرة فقط. عند الشك اترك `ltr run demo-1 example.json --brief` يعمل حتى النهاية.
+
+[`ltr exec BATCH -- PROGRAM`](../README.md#run-without-a-plan-file) · `--stages "a,b c"` · `wait_any BATCH --brief --limit 16` · `more:true` → `collect BATCH ID...` → `wait_any BATCH --brief` · `recover BATCH ID --results`
+
+`ltr host` · `host_job` · `LTR_HOME` · `fresh_artifacts: true` · `--match-file` · `checks_required` · `checks_passed`
+
+`timed_out: true` → `3` · `active` / `batch_active` · `ltr cancel BATCH ID --wait --timeout 30`
 
 **اطلب من Codex مباشرة:**
 
@@ -58,10 +66,8 @@ python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 **أو جرّبه يدويًا في PowerShell** (توجد نسخة من `example.json` أيضًا في مجلد `app/`):
 
 ```powershell
-ltr submit demo-1 example.json --wait
-ltr collect demo-1 quick
-ltr wait_any demo-1
-ltr collect demo-1 slow
+ltr submit demo-1 example.json --wait --brief --collect
+ltr wait_any demo-1 --brief --collect
 ltr summary demo-1 --brief
 ```
 
@@ -71,7 +77,7 @@ ltr summary demo-1 --brief
 
 تعرض الأوامر نصًا في الطرفية وسطر JSON واحدًا عند إعادة توجيه المخرجات. اختر التنسيق باستخدام `--format text` أو `--format json`، وتُرسل أخطاء الطلب إلى `stderr`. عند التشغيل من الشيفرة المصدرية دون تثبيت، استبدل `ltr` بـ `python -I -S -B -X utf8 runner.py` (مجلد الحالة الافتراضي يكون `.ltr`).
 
-[دليل الأوامر والحقول بالإنجليزية · 1.3.2](../README.md#command-reference)
+[دليل الأوامر والحقول بالإنجليزية · 1.3.4](../README.md#command-reference)
 
 ```powershell
 ltr run demo-3 example.json --brief
@@ -107,23 +113,23 @@ ltr run demo-3 --brief
 | `ltr handoff --project NAME --output FILE`, `ltr reconcile FILE` | سلّم المشروع وقارن التغييرات |
 | `ltr cancel BATCH ID --grace 15 --wait` | اطلب الإلغاء وانتظر انتهاء المهمة * |
 
-\* v1.3.2 · `install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
+\* v1.3.4 · `.\install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
 
 `limits.json` · يحدد الموارد المشتركة (`cpu_slots`, `memory_mb`, `resources`).
 
-- في جميع الأوامر عدا `run`، يعني رمز الخروج `0` أن الطلب عولج — تحقق دائمًا من حقل `state` لكل مهمة.
+- في جميع الأوامر عدا `run` و`exec`، يعني رمز الخروج `0` أن الطلب عولج — تحقق دائمًا من حقل `state` لكل مهمة.
 - يدعم `submit --wait` و`wait_any` خيار `--merge-ms` (الافتراضي `200`) لدمج الإكمالات المتقاربة، وتقبل جميع أوامر الانتظار `--timeout` بالثواني (`timed_out:true` يوقف انتظار العميل فقط).
 - المعرّفات من 1 إلى 64 حرفًا (`a-z`، `0-9`، `_`، `-`) تبدأ بحرف صغير أو رقم.
 
 ### النتائج المهيكلة الاختيارية (`result`)
 
-إذا كانت المهمة تكتب تقرير JSON بصيغة UTF-8، أضف `"result": "result.json"` للتحقق منه وحفظ لقطة منه عند الاكتمال:
+إذا كانت المهمة تكتب تقرير JSON بصيغة UTF-8، أضف `"result": "result.json", "artifacts": {"out/report.json": null}` للتحقق منه وحفظ لقطة منه عند الاكتمال:
 
 ```json
 {"status":"success","metrics":{"rows":304},"checks":{"complete":true},"artifacts":["out/report.json"]}
 ```
 
-فقط `status` (`"success"`) مطلوب. يجب أن يكون المسار نسبيًا وفريدًا وداخل `cwd` وبلا روابط وألا يكون موجودًا قبل الإطلاق. الحد الأقصى 64 KiB، حتى 128 قياسًا رقميًا منتهيًا في `metrics` و128 فحصًا منطقيًا في `checks` (جميعها `true`). أي خطأ ينتج `invalid_result` ويوقف التوابع. تُعاد اللقطة المحفوظة فقط عند تمرير `--results` إلى `run` أو `summary`.
+فقط `status` (`"success"`) مطلوب. يجب أن يكون المسار نسبيًا وفريدًا وداخل `cwd` وبلا روابط وألا يكون موجودًا قبل الإطلاق. الحد الأقصى 64 KiB، حتى 128 قياسًا رقميًا منتهيًا في `metrics` و128 فحصًا منطقيًا في `checks` (جميعها `true`). أي خطأ ينتج `invalid_result` ويوقف التوابع. `run --results` · `summary --results` · `recover BATCH ID --results`
 
 ## كتابة خطتك الخاصة
 
@@ -143,12 +149,14 @@ ltr run demo-3 --brief
       "timeout": 3600,
       "env": {"OMP_NUM_THREADS": "2"},
       "memory_mb": 2048,
+      "fresh_artifacts": true,
       "artifacts": {"out/report.json": null}
     },
     {
       "id": "check",
       "argv": ["python", "verify.py"],
       "after": ["build"],
+      "inputs": ["out/report.json"],
       "decision_exit": 42
     }
   ]

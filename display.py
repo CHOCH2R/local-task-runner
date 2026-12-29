@@ -233,10 +233,18 @@ def warnings(lines, data):
 
 
 def listing(d):
+    def state(b):
+        labels = [b["state"]]
+        if b.get("has_failure") and b["state"] not in ("failed", "interrupted"):
+            labels.append("failed")
+        if b.get("needs_input") and b["state"] != "needs_input":
+            labels.append("needs_input")
+        return " + ".join(labels)
+
     rows = d["batches"]
     lines = [f"Batches  {len(rows)} of {num(d['total'])}  (newest first)"]
     table(lines, ("Batch", "Project", "State", "Tasks", "Unacked", "Start UTC", "Wall"),
-          ((b["batch"], b["project"] or "-", b["state"], b["total"], b["uncollected"],
+          ((b["batch"], b["project"] or "-", state(b), b["total"], b["uncollected"],
             time.strftime("%m-%d %H:%M", time.gmtime(b["started"])) if b["started"] else "-",
             duration(b["wall_seconds"])) for b in rows))
     return lines
@@ -272,11 +280,18 @@ def details(lines, data, indent="  "):
 
 def workflow(d, recover):
     lines = ["Batch  " + d["batch"]]
+    if "plan_id" in d and "state" not in d:
+        lines.append(f"Plan  {d['plan_id']}  |  Project  {d.get('project', '-')}")
+    if "already_collected" in d:
+        lines.append(f"Collected now  {d['collected_now']}  |  Already collected  {d['already_collected']}")
     if "pid" in d:
         action = "Already registered" if d["duplicate"] else "Submitted"
         lines.append(f"{action}  |  Supervisor PID {d['pid']}")
     if d.get("timed_out"):
-        lines.append("Wait timed out. Work continues in the background.")
+        lines.append("Client wait timed out. Confirm task and host state before retrying.")
+    if d.get("more"):
+        lines.append("More events remain. Continue with wait_any." if "collected_now" in d
+                     else "More events remain. Collect handled IDs before waiting again.")
     if d.get("drained"):
         lines.append("No active tasks or uncollected results in this selection.")
     if "state" in d:
@@ -285,6 +300,8 @@ def workflow(d, recover):
         done = d["total"] - sum(d["counts"].get(k, 0) for k in ("queued", "running", "checking"))
         lines.append(f"{meter(done / d['total'])}  {done}/{d['total']} finished")
         lines.append(counts(d["counts"]))
+        if "plan_id" in d:
+            lines.append(f"Plan  {d['plan_id']}  |  Project  {d.get('project', '-')}")
         lines.append(f"Wall  {duration(r['wall_seconds'])}  |  CPU  {num(r['cpu_ms'])} ms  |  "
                      f"Peak task  {size(r['max_task_peak_bytes'])}  |  Measured  {r['measured_tasks']}")
         if "collected_now" in d:
@@ -299,7 +316,7 @@ def workflow(d, recover):
         if d.get("truncated_tasks"):
             lines.append("Truncated logs (first 8)  " + ", ".join(d["truncated_tasks"]))
         if d.get("stderr_without_required_checks"):
-            lines.append("Review stderr (no required checks)  " + ", ".join(d["stderr_without_required_checks"]))
+            lines.append("Stderr present (no required checks)  " + ", ".join(d["stderr_without_required_checks"]))
             if d.get("stderr_omitted"):
                 lines.append(f"{d['stderr_omitted']} more tasks with stderr")
         if d["pending"]:
@@ -309,6 +326,10 @@ def workflow(d, recover):
     elif "active" in d:
         lines.append("Active tasks remain in this selection." if d["active"]
                      else "No active tasks remain in this selection.")
+    if d.get("batch_active") and not d.get("active"):
+        lines.append("This batch still has active tasks.")
+    if d.get("owner_unverified"):
+        lines.append("Supervisor identity is uncertain. Reconcile before proceeding.")
     for task in d.get("tasks", d.get("failures", [])):
         info = task.copy()
         title = f"{info.pop('id')}  /  {info.pop('state')}"
@@ -389,7 +410,9 @@ def emit(args, line):
 
 def render(args, data):
     if use_json(args):
-        return json.dumps(data, separators=(",", ":"))
+        if args.command == "logs":
+            sys.stdout.reconfigure(encoding="utf-8")
+        return json.dumps(data, separators=(",", ":"), ensure_ascii=args.command != "logs")
     cmd = args.command
     if cmd == "gain":
         lines = gain(data, args.all)
@@ -405,8 +428,8 @@ def render(args, data):
         lines = [f"Audit  ·  {complete}/{total} evidence checks complete"]
         if not total:
             lines.append("No matching batches found.")
-        table(lines, ("Batch", "State", "Supervisor", "Files", "Issues", "Complete"),
-              ((b["batch"], b["state"], b["supervisor"], b["files_checked"], len(b["issues"]), b["complete"])
+        table(lines, ("Batch", "State", "Supervisor", "Receipt", "Files", "Issues", "Complete"),
+              ((b["batch"], b["state"], b["supervisor"], b["receipt"], b["files_checked"], len(b["issues"]), b["complete"])
                for b in data["batches"]))
         for batch in data["batches"]:
             if batch["legacy_results_without_digest"]:
@@ -416,6 +439,8 @@ def render(args, data):
                 lines.append(batch["batch"] + "  " + "  ".join(map(str, issue.values())))
         if data.get("unknown"):
             lines.append("Unavailable batches  " + ", ".join(data["unknown"]))
+        if data.get("registration_pending"):
+            lines.append(f"Uncommitted registrations in this home  {data['registration_pending']}")
     elif cmd == "handoff" and "batches" in data:
         lines = [f"Project  {data['project']}  /  {len(data['batches'])} batches"]
         table(lines, ("Batch", "State", "Uncollected", "Pending", "Failed"),
@@ -456,19 +481,20 @@ def render(args, data):
     elif cmd == "normalize":
         lines = ["Normalized plan"]
         details(lines, data)
-    elif getattr(args, "brief", False):
+    elif getattr(args, "brief", False) and cmd in ("summary", "run"):
         lines = [f"{data['batch']}  /  {data['state']}  /  {duration(data['seconds'])}",
                  f"Tasks {data['tasks']}  |  Tasks with required checks passed {data['verified']}"]
         if data.get("failures"):
             table(lines, ("Task", "State", "Exit", "Reason"),
                   ((f["id"], f["state"], f.get("exit_code", "-"), f.get("error", "-")) for f in data["failures"]))
             for failure in data["failures"]:
-                for k in ("artifact", "input", "checkpoint_error", "check_error", "graceful_exit"):
-                    if k in failure:
-                        lines.append(f"{failure['id']}  {k}  {failure[k]}")
-            lines.append(f"Details  ltr recover {data['batch']} ID")
+                for k, value in failure.items():
+                    if k not in ("id", "state", "exit_code", "error"):
+                        lines.append(f"{failure['id']}  {k}  {value}")
+            lines.append(f"Details  ltr recover {data['batch']} ID --results")
         details(lines, {k: v for k, v in data.items() if k not in
-                        ("batch", "state", "active", "seconds", "tasks", "verified", "failures")})
+                        ("batch", "state", "active", "seconds", "tasks", "verified", "checks_passed", "failures",
+                         "host_job", "client_job", "cwd_changed", "execution")})
     elif cmd == "logs":
         flags = [k for k in ("scan_limited", "more_lines", "clipped") if data[k]]
         lines = [f"{data['batch']} / {data['task']} / {data['stream']}  (untrusted, {size(data['file_bytes'])})"]
@@ -476,8 +502,10 @@ def render(args, data):
             flags.insert(0, "source_truncated")
         if data.get("source_status"):
             flags.insert(0, "source " + data["source_status"])
+        if data.get("decode_loss"):
+            flags.append(f"decode_loss ({data['encoding']}). Matches may be missing. Check --encoding")
         if data.get("replacement_character"):
-            flags.append("UTF-8 replacement character")
+            flags.append("replacement character")
         if flags:
             lines.append("Partial excerpt  " + ", ".join(flags))
         if args.match is not None:
@@ -489,23 +517,44 @@ def render(args, data):
         lines = [f"{action}  {quantity(data['files'], 'log file')}  ({size(data['bytes'])})"]
     elif cmd == "validate":
         lines = [f"Valid plan  |  {quantity(data['tasks'], 'task')}  |  Parallel limit {data['parallel']}"]
-        details(lines, data["inputs"])
+        if "memory_parallel_upper_bound" in data:
+            lines.append(f"Memory budget permits at most {data['memory_parallel_upper_bound']} concurrent tasks")
+        if "input_bindings" in data:
+            lines.append(f"Static inputs  {data['input_bindings']}  |  Generated bindings  {data['generated_bindings']}")
+        else:
+            details(lines, data["inputs"])
+    elif cmd == "host":
+        lines = [f"Current Windows job  {data['host_job']}", data["recommendation"]]
     elif cmd == "init":
-        status = "Installed" if data["installed"] else "Removed"
-        if not data["changed"]:
-            status = "Up to date" if data["installed"] else "Already absent"
+        status = ", ".join(f"{host} {state}" for host, state in data["instructions"].items())
         lines = [f"Global {data['host']} instructions  /  {status}", *(data["changed"] or [data["path"]]), *data["notes"]]
     else:
         lines = workflow(data, cmd == "recover")
+        if cmd == "wait_any" and data.get("tasks") and "collected_now" not in data and not data.get("more"):
+            lines.append("Collect handled IDs before the next wait_any.")
         if data.get("receipt_error"):
             lines.append("Receipt failed  " + data["receipt_error"])
         elif data.get("receipt"):
             lines.append("Receipt  " + data["receipt"])
-    if data.get("execution"):
+    if data.get("pending_registration"):
+        lines.append("Pending registration  " + ", ".join(data["pending_registration"]))
+    if data.get("batch_state"):
+        lines.append("Batch outcome  " + data["batch_state"])
+        if data.get("needs_input") and data.get("has_failure"):
+            lines.append("Both failure and a pending decision were recorded.")
+    if data.get("cwd_changed"):
+        lines.insert(0, "Working directory differs from the original submission.")
+    elif "cwd_changed" in data and data["cwd_changed"] is None:
+        lines.insert(0, "Original submission directory unknown.")
+    if data.get("execution") == "submitted":
+        lines.insert(0, "New batch registered.")
+    if data.get("execution") in ("replayed", "rejoined"):
         state = "Previous result" if data.get("execution") == "replayed" else "Existing batch"
         lines.insert(0, state + "  |  No new execution. Use a fresh batch ID to rerun.")
-    if data.get("host_job"):
-        lines.insert(0, "Host-managed process  |  Closing the host may interrupt this batch.")
+    if data.get("client_job"):
+        lines.insert(0, f"Current client job  {data['client_job']}")
+    if cmd != "host" and data.get("host_job") and (data.get("client_job") or data["host_job"] != "none"):
+        lines.insert(0, f"Original host job  {data['host_job']}  |  Closing the host may interrupt this batch.")
     if cmd != "gain" and data.get("skipped"):
         lines.append("Skipped  " + counts(data["skipped"]))
     return text_report(lines, highlight=cmd == "gain")

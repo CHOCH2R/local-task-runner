@@ -6,7 +6,7 @@
 
 LTR coordina compilaciones, pruebas, procesos de datos y simulaciones. Las tareas independientes se ejecutan en paralelo. Cada etapa posterior espera a que se cumplan sus requisitos. La línea de comandos y la habilidad de Codex comparten el registro local.
 
-**[Descargar para Windows · v1.3.2](https://github.com/CHOCH2R/ltr/releases/download/v1.3.2/ltr-1.3.2-windows.zip)** · [Notas de la versión](https://github.com/CHOCH2R/ltr/releases/latest) · [Pruebas y validación](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [Licencia MIT](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[Descargar para Windows · v1.3.4](https://github.com/CHOCH2R/ltr/releases/download/v1.3.4/ltr-1.3.4-windows.zip)** · [Notas de la versión](https://github.com/CHOCH2R/ltr/releases/latest) · [Pruebas y validación](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [Licencia MIT](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
 ![Ambas tareas arrancan juntas. quick termina en ~1 s y slow sigue hasta los 5 s.](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
@@ -20,7 +20,7 @@ El supervisor guarda el estado en SQLite y avisa al cliente que espera. Mientras
 
 Requiere **Windows 10/11 (x64)**, **CPython 3.11+ de 64 bits** (`py -3` o `python.exe`) y una carpeta NTFS local.
 
-1. Descarga y descomprime el ZIP; luego haz doble clic en **`install.cmd`** con tu cuenta normal.
+1. Tras extraer el ZIP, ejecute `.\install.cmd` en PowerShell.
 2. Reinicia por completo la terminal y Codex, y verifica en una nueva ventana de PowerShell:
    ```powershell
    ltr --version
@@ -31,10 +31,10 @@ Requiere **Windows 10/11 (x64)**, **CPython 3.11+ de 64 bits** (`py -3` o `pytho
 ¿Prefieres Git? Una sola línea en PowerShell:
 
 ```powershell
-git clone --depth 1 --branch v1.3.2 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.3.4 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
-La primera instalación desde el código fuente elige Codex por defecto. Para seleccionar otro entorno, usa [`install.cmd --host`](../README.md#global-codex-instructions)
+La primera instalación desde el código fuente elige Codex por defecto. Para seleccionar otro entorno, usa [`.\install.cmd --host`](../README.md#global-codex-instructions)
 
 Por defecto se instala en `%LOCALAPPDATA%\local-task-runner`, añade `bin` al `PATH` de **usuario** y enlaza el directorio de [skills de usuario de Codex](https://developers.openai.com/codex/skills/) mediante una unión NTFS. Nunca toca el `PATH` del sistema, el `AGENTS.md` del repositorio ni `config.toml`.
 
@@ -47,7 +47,15 @@ python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 
 ## Dos tareas en paralelo
 
-En el [ejemplo incluido](https://github.com/CHOCH2R/ltr/blob/main/example.json), `quick` (~1 s) y `slow` (~5 s) arrancan en paralelo. `submit --wait` te devuelve el control en cuanto termina `quick` mientras `slow` sigue corriendo. Incluso si cierras la consola, `ltr recover demo-1` recupera el estado guardado.
+**Guía breve** · [v1.3.4](../README.md#command-reference)
+
+Use eventos intermedios solo en sesiones persistentes. En caso de duda, mantenga `ltr run demo-1 example.json --brief` en ejecución hasta el final.
+
+[`ltr exec BATCH -- PROGRAM`](../README.md#run-without-a-plan-file) · `--stages "a,b c"` · `wait_any BATCH --brief --limit 16` · `more:true` → `collect BATCH ID...` → `wait_any BATCH --brief` · `recover BATCH ID --results`
+
+`ltr host` · `host_job` · `LTR_HOME` · `fresh_artifacts: true` · `--match-file` · `checks_required` · `checks_passed`
+
+`timed_out: true` → `3` · `active` / `batch_active` · `ltr cancel BATCH ID --wait --timeout 30`
 
 **Pídeselo directo a Codex:**
 
@@ -56,10 +64,8 @@ En el [ejemplo incluido](https://github.com/CHOCH2R/ltr/blob/main/example.json),
 **O pruébalo a mano en PowerShell** (también hay una copia de `example.json` dentro de `app/` en tu instalación):
 
 ```powershell
-ltr submit demo-1 example.json --wait
-ltr collect demo-1 quick
-ltr wait_any demo-1
-ltr collect demo-1 slow
+ltr submit demo-1 example.json --wait --brief --collect
+ltr wait_any demo-1 --brief --collect
 ltr summary demo-1 --brief
 ```
 
@@ -69,7 +75,7 @@ Si ambas tareas terminaron antes de consultar, la primera espera devuelve las do
 
 La terminal muestra texto y la salida redirigida devuelve una línea JSON. Elige el formato con `--format text` o `--format json`. Los errores van a `stderr`. Si ejecutas desde el código fuente sin instalar, sustituye `ltr` por `python -I -S -B -X utf8 runner.py` (el estado por defecto cambia de `state` a `.ltr`).
 
-[Referencia de comandos y campos en inglés · 1.3.2](../README.md#command-reference)
+[Referencia de comandos y campos en inglés · 1.3.4](../README.md#command-reference)
 
 ```powershell
 ltr run demo-3 example.json --brief
@@ -105,13 +111,13 @@ Con `source_truncated:true` se perdió parte del registro original. Una búsqued
 | `ltr handoff --project NAME --output FILE`, `ltr reconcile FILE` | Transferir el proyecto y comparar cambios |
 | `ltr cancel BATCH ID --grace 15 --wait` | Solicitar la cancelación y esperar el fin * |
 
-\* v1.3.2 · `install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
+\* v1.3.4 · `.\install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
 
 `limits.json` · Limita los recursos compartidos (`cpu_slots`, `memory_mb`, `resources`).
 
-- En todos los comandos salvo `run`, código `0` significa que la petición fue procesada; revisa siempre el campo `state` de cada tarea.
+- En todos los comandos salvo `run` y `exec`, código `0` significa que la petición fue procesada; revisa siempre el campo `state` de cada tarea.
 - `submit --wait` y `wait_any` admiten `--merge-ms` (por defecto `200`) para agrupar llegadas cercanas. Todas las esperas aceptan `--timeout` en segundos (`timed_out:true` solo corta la espera del cliente).
-- Los resultados no confirmados siguen disponibles hasta `collect`. `drained:true` indica que no queda nada activo ni pendiente.
+- Los resultados no confirmados siguen disponibles hasta `collect`. `drained:true` se refiere solo a las tareas seleccionadas. Consulta `batch_active` para saber si el lote sigue en ejecución.
 - IDs: 1–64 caracteres (`a-z`, `0-9`, `_`, `-`), empezando por letra o número.
 
 ### Resultados estructurados opcionales (`result`)
@@ -122,7 +128,7 @@ Si una tarea escribe un informe JSON propio (por ejemplo `result.json`), declara
 {"status":"success","metrics":{"rows":304},"checks":{"complete":true},"artifacts":["out/report.json"]}
 ```
 
-Solo `status` (`"success"`) es obligatorio. La ruta debe ser relativa, única, sin enlaces dentro de `cwd` y no existir antes de arrancar. Límite de 64 KiB, hasta 128 métricas numéricas finitas y 128 `checks` booleanos (todos `true`), claves de 1–64 caracteres (`a-z`, `A-Z`, `0-9`, `_`, `.`, `-`). Cualquier campo duplicado, desconocido, check fallido o artefacto no declarado produce `invalid_result` y bloquea dependientes. Los artefactos del plan se validan aparte. El snapshot solo se incluye si pasas `--results` a `run` o `summary`.
+Solo `status` (`"success"`) es obligatorio. La ruta debe ser relativa, única, sin enlaces dentro de `cwd` y no existir antes de arrancar. Límite de 64 KiB, hasta 128 métricas numéricas finitas y 128 `checks` booleanos (todos `true`), claves de 1–64 caracteres (`a-z`, `A-Z`, `0-9`, `_`, `.`, `-`). Cualquier campo duplicado, desconocido, check fallido o artefacto no declarado produce `invalid_result` y bloquea dependientes. Los artefactos del plan se validan aparte. `run --results` · `summary --results` · `recover BATCH ID --results`
 
 ## Diseña tu propio plan
 
@@ -142,12 +148,14 @@ Guarda un JSON en UTF-8 o usa `-` para leer de stdin. `after` indica el orden de
       "timeout": 3600,
       "env": {"OMP_NUM_THREADS": "2"},
       "memory_mb": 2048,
+      "fresh_artifacts": true,
       "artifacts": {"out/report.json": null}
     },
     {
       "id": "check",
       "argv": ["python", "verify.py"],
       "after": ["build"],
+      "inputs": ["out/report.json"],
       "decision_exit": 42
     }
   ]
@@ -182,7 +190,7 @@ python -I -S -B install.py install
 python -I -S -B install.py uninstall
 ```
 
-Desinstalar borra los binarios gestionados, la entrada en `PATH` y el enlace de la skill, conservando el historial de estado y el marcador. Reinicia tu terminal y Codex. Si `ltr` no aparece, revisa `Get-Command ltr -All` o ejecuta `bin\ltr.cmd` directamente.
+Desinstalar borra los binarios gestionados, la entrada en `PATH` y el enlace de la skill, conservando el historial de estado y el marcador. Reinicia tu terminal y Codex. Si `ltr` no aparece, revisa `Get-Command ltr -All` o ejecuta `bin\ltr.exe` directamente.
 
 Pruebas en Windows con procesos reales:
 

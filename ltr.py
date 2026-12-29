@@ -9,8 +9,8 @@ import sys
 
 
 RESULT_KEY = re.compile(r"[a-zA-Z0-9_.-]{1,64}")
-RESULT_FIELDS = {"status": "required, literal success", "metrics": "up to 128 finite numbers",
-                 "checks": "up to 128 boolean true values", "artifacts": "distinct declared relative paths"}
+RESULT_FIELDS = {"status": "success for acceptance; failed preserves false checks", "metrics": "up to 128 finite numbers",
+                 "checks": "up to 128 booleans, all true for acceptance", "artifacts": "distinct declared relative paths"}
 
 
 def require(condition, message):
@@ -28,18 +28,20 @@ class CheckFailure(ValueError):
     """A required check was absent or a reported check did not pass."""
 
 
-def artifact_path(value):
+def artifact_path(value, field="artifact"):
     require(isinstance(value, str) and ":" not in value and "\0" not in value,
-            "invalid artifact path")
+            f"invalid {field} path")
     path = Path(value)
     require(path.parts and not path.anchor and ".." not in path.parts,
-            "output outside working directory or invalid artifact path")
+            f"{field} outside working directory or invalid {field} path. Use a relative path inside cwd")
+    require(not any(part.endswith((".", " ")) for part in path.parts),
+            "ambiguous Windows path ending in a dot or space")
     return path
 
 
 def validate_structure(doc, task=None):
     require(isinstance(doc, dict) and doc.keys() <= RESULT_FIELDS.keys()
-            and doc.get("status") == "success", "invalid result status or fields")
+            and doc.get("status") in ("success", "failed"), "invalid result status or fields")
     for key in ("metrics", "checks"):
         data = doc.get(key, {})
         require(isinstance(data, dict) and len(data) <= 128 and all(
@@ -50,6 +52,8 @@ def validate_structure(doc, task=None):
                     "expected flat, finite numeric metrics")
         else:
             require(all(type(v) is bool for v in data.values()), "checks must be booleans")
+    require(doc["status"] != "failed" or not all(doc.get("checks", {}).values()),
+            "failed status requires a false check")
     outputs = doc.get("artifacts", [])
     require(isinstance(outputs, list), "invalid or undeclared result artifact")
     declared = {artifact_path(k) for k in task.get("artifacts", ())} if task is not None else None
@@ -62,17 +66,22 @@ def validate_structure(doc, task=None):
     return doc
 
 
-def validate(doc, task=None):
-    validate_structure(doc, task)
+def check_values(doc, required):
     checks = doc.get("checks", {})
     if not all(checks.values()):
         raise CheckFailure("result check failed")
-    if task and not checks.keys() >= set(task.get("required_checks", ())):
+    if not checks.keys() >= set(required):
         raise CheckFailure("missing required check")
+
+
+def validate(doc, task=None):
+    validate_structure(doc, task)
+    check_values(doc, task.get("required_checks", ()) if task else ())
     return doc
 
 
 def read_result_evidence(path, task=None):
+    path = Path(path)
     entry = path.lstat()
     require(stat.S_ISREG(entry.st_mode) and not entry.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT,
             "expected a regular result file")
@@ -98,7 +107,10 @@ def read_result(path, task=None):
 class Result:
     """Publish valid reports including failed checks. LTR gates downstream work."""
     def __init__(self, path):
-        self.path = Path(path)
+        self.path = Path(os.path.abspath(path))
+        managed = os.getenv("LTR_RESULT_FILE")
+        self._managed = Path(managed) if managed else None
+        self._required = os.getenv("LTR_REQUIRED_CHECKS")
         self.doc = dict(status="success", checks={}, metrics={}, artifacts=[])
 
     def __enter__(self):
@@ -107,6 +119,23 @@ class Result:
     def check(self, key, passed):
         require(key not in self.doc["checks"], "duplicate check")
         self.doc["checks"][key] = passed
+
+    def _declared(self):
+        if not self._managed:
+            return False
+        try:
+            return self.path.samefile(self._managed)
+        except FileNotFoundError:
+            return False
+
+    def require_passed(self):
+        """Check the saved report after the block. Only the supervisor gates artifacts."""
+        if self._managed:
+            require(self._declared(), "not the task's declared result file")
+            require(self._required is not None, "supervisor did not supply its check contract")
+        doc = read_result(self.path)
+        if self._managed and self._required:
+            check_values(doc, self._required.split(","))
 
     def metric(self, key, value):
         require(key not in self.doc["metrics"], "duplicate metric")
@@ -117,10 +146,11 @@ class Result:
 
     def __exit__(self, exc_type, exc, tb):
         if exc_type is None:
+            if not all(self.doc["checks"].values()):
+                self.doc["status"] = "failed"
             raw = json.dumps(validate_structure(self.doc), separators=(",", ":")).encode()
             require(len(raw) <= 65536, "result exceeds 64 KiB")
             with self.path.open("xb") as out:
                 out.write(raw)
-            managed = os.getenv("LTR_RESULT_FILE")
-            if not managed or Path(managed) != self.path.absolute():
+            if not self._declared():
                 validate(self.doc)  # Standalone producers still signal failed checks.

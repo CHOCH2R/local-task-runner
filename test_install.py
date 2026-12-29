@@ -1,5 +1,8 @@
 """Exercise the real installer with an isolated HKCU key and a private skill directory."""
+import hashlib
 import json
+import subprocess
+import sys
 import os
 from pathlib import Path
 import tempfile
@@ -17,7 +20,7 @@ class Installer(unittest.TestCase):
         self.addCleanup(space.cleanup)
         # Windows TEMP can use an 8.3 alias. Pass the real directory to the installer.
         private = Path(space.name).resolve(strict=True)
-        self.root = private / "程序 files"
+        self.root = private / "程序 files $TEMP"
         self.addCleanup(setattr, install, "SKILL", install.SKILL)
         install.SKILL = private / "skills/local-task-runner"
         self.home = private / "codex"
@@ -38,17 +41,23 @@ class Installer(unittest.TestCase):
         marker = self.root / install.MARKER
         original = marker.read_bytes()
         incomplete = json.loads(original)
-        del incomplete["files"]["bin/ltr.cmd"]
+        del incomplete["files"]["bin/ltr.exe"]
         marker.write_text(json.dumps(incomplete), encoding="utf8")
         with self.assertRaisesRegex(ValueError, "manifest"):
             install.run("check", self.root, self.key)
         # Upgrade each previous manifest, from newest to oldest.
-        for layout in (install.DISPLAY_FILES, install.R2_FILES, install.V130_FILES, install.METER_FILES,
+        for layout in (install.CMD_FILES, install.V132_FILES, install.DISPLAY_FILES, install.R2_FILES, install.V130_FILES, install.METER_FILES,
                        install.V13_FILES, install.V12_FILES, install.V1_FILES):
             info = json.loads(original)
+            if layout not in (install.V132_FILES, install.CMD_FILES):  # Pre-host manifest (v1.3.1 and earlier).
+                del info["hosts"], info["profiles"]
+                info["codex_home"] = str(self.home)
             for name in install.CURRENT_FILES - layout:
                 del info["files"][name]
                 (self.root / name).unlink()
+            legacy = self.root / "bin/ltr.cmd"
+            legacy.write_bytes(b"@exit /b 1")
+            info["files"]["bin/ltr.cmd"] = hashlib.sha256(legacy.read_bytes()).hexdigest()
             marker.write_text(json.dumps(info), encoding="utf8")
             install.run("install", self.root, self.key)
             self.assertTrue((self.root / "app/history.py").is_file())
@@ -57,7 +66,13 @@ class Installer(unittest.TestCase):
         self.assertEqual(prompt.read_bytes().count(b"<!-- LTR_START -->"), 1)
         self.assertEqual((self.root / "app/example.json").read_bytes(),
                          (install.SOURCE / "example.json").read_bytes())
-        self.assertNotIn(b"chcp", (self.root / "bin/ltr.cmd").read_bytes())
+        self.assertFalse(legacy.exists())
+        args = ['a "quote" & | b', '^', '%TEMP%', '中文', '', 'trailing space ']
+        env = dict(os.environ, LTR_HOME=str(self.home / "state"))
+        code = "import json,sys;open('args','w').write(json.dumps(sys.argv[1:]))"
+        subprocess.run([self.root / "bin/ltr.exe", "exec", "args", "--", sys.executable, "-S",
+                        "-c", code, *args], cwd=self.home, env=env, check=True, capture_output=True)
+        self.assertEqual(json.loads((self.home / "args").read_bytes()), args)
         self.assertEqual(install.read_path(self.key)[0].split(";").count(str(self.root / "bin")), 1)
         install.run("uninstall", self.root.with_name(self.root.name.upper()), self.key)
         self.assertEqual(prompt.read_bytes(), custom)
@@ -79,6 +94,26 @@ class Installer(unittest.TestCase):
         marker.write_bytes(reinstalled)
         install.run("uninstall", self.root, self.key)
 
+    def test_stale_shell_path(self):
+        state = self.root.with_name("state")
+        install.run("install", self.root, self.key, "cli", state_dir=state)
+        env = dict(os.environ)
+        env.pop("LTR_HOME", None)
+        home = subprocess.check_output([self.root / "bin/ltr.exe", "--home"], env=env)
+        self.assertEqual(Path(home.decode("utf8").strip()), state)
+        other = self.root.with_name("other")
+        with self.assertRaisesRegex(ValueError, "another ltr command"):
+            install.run("install", other, self.key, "cli")
+        self.assertFalse(other.exists())
+        other.mkdir()
+        (other / "ltr.exe").touch()
+        with patch.dict(os.environ, OTHER_BIN=str(other)):
+            path = "%OTHER_BIN%;" + install.read_path(self.key)[0]
+            winreg.SetValueEx(self.key, "Path", 0, winreg.REG_EXPAND_SZ, path)
+            with self.assertRaisesRegex(ValueError, "ltr.exe"):
+                install.run("check", self.root, self.key)
+            install.run("uninstall", self.root, self.key)
+
     def test_host_selection(self):
         gemini, claude = self.home.parent / "gemini", self.home.parent / "claude"
         self.enterContext(patch.dict(os.environ, LTR_GEMINI_HOME=str(gemini), CLAUDE_CONFIG_DIR=str(claude)))
@@ -90,13 +125,36 @@ class Installer(unittest.TestCase):
         custom = self.home / "AGENTS.md"
         custom.write_bytes(b"<!-- LTR_START -->\nlegacy\n<!-- LTR_END -->\nUse ltr run selectively")
         install.run("install", self.root, self.key, "all")
-        self.assertEqual(custom.read_bytes(), b"Use ltr run selectively")
+        self.assertTrue(custom.read_bytes().endswith(b"Use ltr run selectively"))
+        self.assertIn(install.guidance.RULES["codex"], custom.read_bytes())
+        before = custom.read_bytes() + b"\n\n"
+        custom.write_bytes(before)
+        install.run("check", self.root, self.key)
+        self.assertEqual(custom.read_bytes(), before)
+        override = self.home / "AGENTS.override.md"
+        override.write_text("personal")
+        with self.assertRaisesRegex(ValueError, "shadowed"):
+            install.run("check", self.root, self.key)
+        override.unlink()
         install.run("check", self.root, self.key)
         self.assertTrue(prompt.read_bytes().startswith(raw))
         self.assertIn("native background", prompt.read_text())
         self.assertIn("native shell", (claude / "CLAUDE.md").read_text())
+        for cmd in ("run", "wait_any", "cancel", "audit", "host", "recover"):
+            rule = f"Use ltr {cmd} selectively\n\n".encode()
+            custom.write_bytes(rule)
+            self.assertEqual(install.guidance.init("install")["instructions"]["codex"], "manual")
+            self.assertEqual(custom.read_bytes(), rule)
+        self.assertFalse(install.guidance.init("check")["installed"])
+        with self.assertRaisesRegex(ValueError, "manual"):
+            install.run("check", self.root, self.key)
+        custom.write_bytes(b"# Tools\n- E:\\Tools\\local-task-runner\n")
+        self.assertTrue(install.guidance.init("install")["installed"])
+        custom.write_bytes(before)
         install.run("install", self.root, self.key, "cli")
+        self.assertFalse((claude / "CLAUDE.md").exists())
         self.assertEqual(prompt.read_bytes(), raw)
+        self.assertEqual(custom.read_bytes(), b"Use ltr run selectively\n\n")
         self.assertFalse(os.path.lexists(install.SKILL))
         install.run("uninstall", self.root, self.key)
 

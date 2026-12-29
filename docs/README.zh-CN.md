@@ -6,7 +6,9 @@
 
 构建、回归测试、数据处理和仿真通常要等几分钟甚至几小时。执行顺序和验收条件确定后，LTR 可以在本地完成调度和等待，Agent 只需在结果影响下一步决策时介入。运行器可单独使用，也可由 Codex、Antigravity 和 Claude Code 调用，无需常驻服务、管理员权限、第三方依赖或 API 密钥。
 
-**[下载 Windows 安装包 · v1.3.2](https://github.com/CHOCH2R/ltr/releases/download/v1.3.2/ltr-1.3.2-windows.zip)** · [![CI](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml/badge.svg)](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml) · [发行说明](https://github.com/CHOCH2R/ltr/releases/latest) · [实测与对照记录](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT 许可](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[下载 Windows 安装包 · v1.3.4](https://github.com/CHOCH2R/ltr/releases/download/v1.3.4/ltr-1.3.4-windows.zip)** · [![CI](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml/badge.svg)](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml) · [发行说明](https://github.com/CHOCH2R/ltr/releases/latest) · [实测与对照记录](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT 许可](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+
+**v1.3.4 编排成本实测**　同一项 2,400 万行数据校验任务，修订前后各运行 3 次，总 Token 中位数从 190,662 降至 133,552。新版有两次直接使用 `exec --stages`，无需编写计划文件。[实验数据、失败样本与适用范围](../VALIDATION.md)。
 
 ![两项任务同时启动，quick 约一秒后完成，slow 继续运行到第五秒](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
@@ -51,7 +53,7 @@ Windows 监督进程先将结果写入 SQLite，再通知正在等待的客户�
 
 需要 **64 位 Windows 10/11**、**64 位 CPython 3.11+**（`py -3` 或 `python.exe`）以及本地 NTFS 目录。建议使用长期保留的 Python 解释器安装。各任务可继续使用独立的虚拟环境。
 
-1. 下载并解压 [v1.3.2 Windows ZIP](https://github.com/CHOCH2R/ltr/releases/download/v1.3.2/ltr-1.3.2-windows.zip)，在普通用户账户下双击 **`install.cmd`**。
+1. 下载并解压 [v1.3.4 Windows ZIP](https://github.com/CHOCH2R/ltr/releases/download/v1.3.4/ltr-1.3.4-windows.zip)。在解压目录打开 PowerShell，以普通用户身份执行 `.\install.cmd`。
 2. 重启终端和 Codex，在新的 PowerShell 窗口中检查版本与状态目录。
    ```powershell
    ltr --version
@@ -62,33 +64,62 @@ Windows 监督进程先将结果写入 SQLite，再通知正在等待的客户�
 也可以通过 Git 获取指定版本，下载成功后再执行安装程序。
 
 ```powershell
-git clone --depth 1 --branch v1.3.2 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.3.4 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
-默认安装目录为 `%LOCALAPPDATA%\local-task-runner`。安装器将专用的 `bin` 目录追加到当前用户的 `PATH`，并在 [Codex 技能目录](https://developers.openai.com/codex/skills/) 创建 NTFS 目录联接。系统 `PATH`、项目内的 `AGENTS.md` 和 `config.toml` 保持不变。若已有同名命令、技能或非托管目录，安装器会报告冲突。
+默认安装目录为 `%LOCALAPPDATA%\local-task-runner`。安装器将专用的 `bin` 目录追加到当前用户的 `PATH`，并在 [Codex 技能目录](https://developers.openai.com/codex/skills/) 创建 NTFS 目录联接。仅更新选中的宿主配置，请将配置目录与项目分开。系统 `PATH` 和 `config.toml` 保持不变。若已有同名命令、技能或非托管目录，安装器会报告冲突。
 
 ### 按宿主安装与等待
+
+安装时使用 Windows 自带的 .NET Framework 编译器生成 `bin\ltr.exe`，替换旧的批处理入口。参数直接交给 Python，调用方 Shell 仍会解析引号，复杂脚本建议存成文件。缺少编译器时可直接运行源码。用 `.\install.cmd --state-dir E:\jobs\state` 可以保存默认目录。它不会迁移旧批次。`--home-dir` 优先于 `LTR_HOME`，再按安装时的设置选择。
 
 首次安装默认选择 Codex。升级时省略 `--host` 会沿用原配置，明确指定则替换原选择。
 
 | 安装命令 | 指令文件 | 等待策略 |
 |---|---|---|
-| `install.cmd --host codex` | `~/.codex/AGENTS.md` | 缺少完成通知时，在一次工具调用内等待 |
-| `install.cmd --host antigravity` | `~/.gemini/GEMINI.md` | 普通任务优先用原生后台通知，需要限额、回收、验收或恢复时使用 LTR |
-| `install.cmd --host claude` | `~/.claude/CLAUDE.md` | 优先用原生后台命令，当前会话禁用后台任务时使用阻塞等待 |
-| `install.cmd --host all` | 上述三处 | 各宿主独立选择 |
-| `install.cmd --host cli` | 无 | 仅安装命令行程序 |
+| `.\install.cmd --host codex` | `~/.codex/AGENTS.md` | 缺少完成通知时，在一次工具调用内等待 |
+| `.\install.cmd --host antigravity` | `~/.gemini/GEMINI.md` | 普通任务优先用原生后台通知，需要限额、回收、验收或恢复时使用 LTR |
+| `.\install.cmd --host claude` | `~/.claude/CLAUDE.md` | 优先用原生后台命令，当前会话禁用后台任务时使用阻塞等待 |
+| `.\install.cmd --host all` | 上述三处 | 各宿主独立选择 |
+| `.\install.cmd --host cli` | 无 | 仅安装命令行程序 |
 
-使用 `ltr init --host antigravity --check` 检查指令，去掉 `--check` 可刷新，改成 `--remove` 可移除托管内容。安装器保留已有的手写 LTR 规则。非空的 Codex 覆盖文件可能遮蔽主文件。可用 `CODEX_HOME`、`LTR_GEMINI_HOME`、`CLAUDE_CONFIG_DIR` 指定用户目录，用 `LTR_SKILLS_HOME` 指定 Codex 技能目录，升级和卸载时沿用原路径。
+使用 `ltr init --host antigravity --check` 检查指令，去掉 `--check` 可刷新，改成 `--remove` 可移除托管内容。已有的托管块原地更新，保留块外备注。只有手写规则而没有托管块时，安装器保留手写规则。非空的 Codex 覆盖文件可能遮蔽主文件。可用 `CODEX_HOME`、`LTR_GEMINI_HOME`、`CLAUDE_CONFIG_DIR` 指定用户目录，用 `LTR_SKILLS_HOME` 指定 Codex 技能目录，升级和卸载时沿用原路径。
 
-需要提前处理部分结果时，后台运行 `submit --wait`，确认已处理的任务后再后台运行 `wait_any`。只在整批结束时决策则使用 `run --brief`。出现 `host_job` 提示时，宿主结束可能连带终止监督器，尤其要留意 `kill_on_close`。跨会话使用同一 `ltr --home`，源码与安装版的默认目录不同。
+先运行 `ltr host` 查看当前 Windows Job。`host_job` 描述提交时的直接宿主，旧批次可能显示 `unknown`。重连时若当前环境不同，另列 `client_job`。这些信息无法证明任务能在工具调用结束后继续运行。
 
-如需安装到其他磁盘，首次安装时可在解压目录中执行以下命令。请选择项目目录之外的私有空目录，路径中不能包含 `;` 或 `%`。检查、升级与卸载时沿用相同的 `--root`。
+普通并行命令优先使用宿主的原生后台通知。需要依赖、限额、取证或恢复时，让宿主在后台保持完整的 `ltr run BATCH PLAN --brief` 调用。缺少通知时，保持同一次阻塞调用。只有确认宿主会保留后台进程时，才分步等待中间事件。否则按决策点拆批。Windows 事件负责唤醒本地客户端，模型何时收到通知由宿主决定。
+
+`ltr --home` 只显示目录。要指定位置，在 PowerShell 设置 `$env:LTR_HOME = 'E:\jobs\state'`，或始终使用 `ltr --home-dir E:\jobs\state 命令`。源码与安装版默认目录不同。安装版的 `init` 仅管理已登记宿主的指令。`managed` 表示存在托管块，`manual` 表示保留手写规则，`shadowed` 表示 Codex 覆盖文件遮蔽了主规则。后两种状态下 `init --check` 与 `install.py check` 均返回 1，手写规则会保留。
+
+如需安装到其他磁盘，首次安装时可在解压目录中执行以下命令。请选择项目目录之外、尚未创建的私有目录，路径中不能包含 `;` 或 `%`。检查、升级与卸载时沿用相同的 `--root`。
 
 ```powershell
 python -I -S -B install.py install --root "D:\MyTools\local-task-runner-user"
 python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 ```
+
+## 无需计划文件的任务
+
+短命令直接执行即可。单个命令需要中断恢复、日志留存或进程树管理时，使用 `exec`。默认等待终态并保存回执，任务 ID 为 `main`。
+
+```powershell
+ltr exec regression-1 -- python -m pytest
+ltr run regression-1 --brief
+```
+
+第二行只在重连时使用。相同的批次 ID 不会重新执行命令。`--timeout` 限制客户端等待时间。`--` 后面的内容作为程序和参数传递，注意调用方 Shell 自身的引号和变量展开规则。
+
+若宿主会在命令结束时回收整个进程树，请把完整的 `exec` 或 `run` 放进同一个工具调用，避免用 `submit` 或客户端 `--timeout` 拆开等待。客户端超时后，整批等待用 `run BATCH --brief` 接回，事件等待沿用原选择范围调用 `wait_any`。自动确认后丢失回复时先 `recover`。终端内的 Agent 可显式添加 `--format json`，放在 `-- PROGRAM` 前面。
+
+`exec` 也接受 `--cwd`、`--project` 和每项任务的 `--task-timeout`。四个默认内存的分片可用 `--parallel 4 --memory-mb 8192`。`validate` 在内存不足以达到指定并行度时给出 `memory_parallel_upper_bound`，依赖或共享配额还可能进一步限制并发。
+
+同一个程序分阶段运行时，可以直接指定任务分组。下面的 `a` 和 `b` 可以并发执行，两者都通过后才会启动 `check`，最后运行 `publish`。
+
+```powershell
+ltr exec batch-1 --stages "a,b check publish" --artifact "{id}.out" --result "{id}.json" --check ready -- python worker.py "{id}"
+```
+
+逗号分隔同组任务，空格分隔阶段。只有使用 `--stages` 时才会替换 `{id}`。每个任务都必须生成全新的非空产物和报告，报告中的 `checks.ready` 必须为真。`--artifact` 和 `--check` 可以重复指定。默认并行上限为 2。各阶段命令不同、需要绑定输入摘要、指定资源配额或为各任务设置不同时限时，请使用 JSON 计划。一般使用只需查看 `ltr schema plan` 或子命令的 `--help`。
 
 ## 示例：并行执行两个任务
 
@@ -101,9 +132,9 @@ ltr run demo-1 example.json --brief
 示例没有声明业务检查，所以即使两个进程均成功退出，`verified` 仍为 0。若需要在第一个任务结束时先查看结果，可用另一个批次演示分步处理。
 
 ```powershell
-ltr submit demo-2 example.json --wait
+ltr submit demo-2 example.json --wait --brief
 ltr collect demo-2 quick
-ltr wait_any demo-2
+ltr wait_any demo-2 --brief
 ltr collect demo-2 slow
 ```
 
@@ -121,10 +152,12 @@ ltr export demo-3 --output evidence.json
 
 | 简报字段 | 判读方法 |
 |---|---|
-| `state`、`tasks`、`verified` | 先核对批次状态和任务总数，再将 `verified` 与计划中声明必需检查的任务数比较。 |
-| `stderr_without_required_checks` | 进程成功退出，但标准错误流有输出且没有通过指定的业务检查。核对相应任务的日志，标准错误流也可能包含一般提示。 |
+| `state`、`tasks`、`succeeded` | 先核对终态和成功任务数。`checks_required` 与 `checks_passed` 都按任务计数。历史批次的前者可能为 `null`，`verified` 是后者的兼容字段。 |
+| `stderr_without_required_checks` | 如果工具习惯向标准错误流写进度，无需逐项调取日志。存在异常信号或验收疑问时再查对应任务。 |
 | `truncated`、`truncated_tasks`、`memory_limit_hits` | 每类提示最多列出 8 个任务 ID。`memory_limit_hits_omitted` 和 `stderr_omitted` 分别给出未列出的任务数。完整记录保存在回执中。 |
-| `pending`、`failures` | 各列出前 8 项。若还有其他任务，`pending_omitted` 或 `failures_omitted` 给出省略数量。 |
+| `pending`、`failures` | 各列出最多 8 项。若还有其他任务，`pending_omitted` 或 `failures_omitted` 给出省略数量。 |
+
+整批简报的 JSON 正文上限也是 4096 字节。失败列表优先展示直接失败的任务，随后列出受阻的下游。若为满足预算进一步省略了细节，会标记 `details_omitted`。按任务 ID 运行 `ltr recover BATCH ID --results` 查看证据，或用 `ltr logs BATCH ID --stderr` 查看错误日志。
 
 如需保留常规汇总并保存回执，使用 `run --receipt auto`。若只需查看进度，使用 `summary --brief`。
 
@@ -134,7 +167,7 @@ ltr export demo-3 --output evidence.json
 - `ltr export BATCH --output FILE` 导出私有快照，不确认结果。版本化的 `ltr.receipt/1` 包含任务及监督进程记录、验收结果、规范化计划元数据和 SHA-256 指纹。时间使用 Unix 秒，单调时钟和 Windows 进程创建标识除外。命令参数只保留摘要，环境变量只保留名称。请另存原计划，注意路径、检查和指标也可能敏感。导出文件须不存在。
 - `ltr handoff --project NAME --output handoff.json` 保存项目状态。新会话运行 `ltr reconcile handoff.json` 可核对同一状态目录中新增、缺失和变化的批次。文件变化用审计命令核对。两条命令均不会确认结果或重跑任务。
 - `ltr schema plan`、`ltr schema result`、`ltr explain invalid_result`、`ltr normalize PLAN` 分别提供字段说明、错误解释与计划指纹。`ltr validate-result FILE` 检查结果格式，加上 `--plan PLAN --task ID` 后还核对声明的产物名和必需检查。产物内容在正式执行时校验。
-- Python 作业可以将 [ltr.py](https://github.com/CHOCH2R/ltr/blob/main/ltr.py) 放在脚本旁，或把安装目录的 `app` 加入导入路径。计划中声明 `"result":"report.json","required_checks":["complete"]`。检查未通过时会抛出异常，不写成功报告。
+- Python 作业可以将 [ltr.py](https://github.com/CHOCH2R/ltr/blob/main/ltr.py) 放在脚本旁，或把安装目录的 `app` 加入导入路径。计划中声明 `"result":"report.json","required_checks":["complete"]`。托管的 `Result` 在正常退出代码块时保存报告，即使检查为假也会保留指标。新版本的辅助类遇到失败项时写入 `status: failed`。旧脚本即使写入 `success`，只要检查为假仍会拒收。LTR 会将失败检查判为 `invalid_result` 并阻断下游。当前脚本仍会继续执行。在 `with` 之后调用 `report.require_passed()` 可读取已保存的报告，核对所有已报项以及托管计划的必需项。`LTR_REQUIRED_CHECKS` 由监督器提供，请勿覆盖。若此时异常未捕获，进程以非零状态退出，已保存的报告仍可核验。若异常从 `with` 块内部直接抛出，辅助类不会写出未完成的报告。此方法不替代产物与进程树核验。独立运行时，失败检查会在写入报告后抛出异常。发布等操作应放在受检查约束的下游任务。
 
 ```python
 from ltr import Result
@@ -157,7 +190,7 @@ with Result("report.json") as report:
 
 | 命令 | 用途 |
 |---|---|
-| `ltr validate FILE` | 检查计划、重复键、路径和启动前条件，不提交任务，不创建状态库。支持标准输入 `-`。 |
+| `ltr validate FILE [--brief]` | 检查计划和启动条件，不创建批次。`--brief` 分别返回静态输入和生成文件的绑定数。支持标准输入 `-`。 |
 | `ltr list [--active] [--limit N]` | 按登记时间从新到旧列出批次，默认 20 条。 |
 | `ltr gain [--since 7d \| --batch BATCH] [--encoding NAME]` | 分别统计命令返回成本与任务原始输出。指定批次可查看各任务明细。 |
 | `ltr stats [--since 7d]` | 汇总任务与批次状态、CPU、峰值内存、排队、运行、交付耗时、日志字节、截断及临时目录残留。 |
@@ -166,7 +199,7 @@ with Result("report.json") as report:
 
 查询不会消费结果或修改任务状态。遇到 `unrecovered` 时用 `recover BATCH` 确认中断。检查 `skipped` 了解未读到或被保护的批次。时间范围可用小时或天，统计按登记时间筛选，缺少登记时间的旧批次不计入指定窗口。状态计数包含在途任务，资源汇总只统计终态。批次墙时按批累加，可能重叠。`seconds` 是从调用创建进程到监管线程观察到退出或请求终止的单调计时时长之和（旧版本可能含清理）。`delivery_seconds` 统计从任务结束到 CLI 首次登记取件的延迟，不包含后续合并窗口，不能证明输出已送达或模型已恢复。`averages` 对缺少样本的项目返回 `null`。输出字节包含截断部分。
 
-清理按批次最后结束时间计算，仅删除整批已确认的普通 stdout 和 stderr 日志。所有任务须处于明确允许清理的终态，登记、结束和确认时间须有效且顺序正确。遇到未知状态、异常时间、中断或收尾未核实则跳过整批，原因见 `skipped`。保留状态库、防重记录、监督器日志、临时目录与工作产物。历史日志路径可能已失效。
+保留期从登记、结束、领取和确认时间中的最晚一项算起，仅删除整批已确认的普通 stdout 和 stderr 日志。所有任务须处于明确允许清理的终态，时间戳须有效，允许相邻记录因校时回退最多一秒。遇到未知状态、异常时间、中断或收尾未核实则跳过整批，原因见 `skipped`。保留状态库、防重记录、监督器日志、临时目录与工作产物。历史日志路径可能已失效。
 
 ### 如何解读 token 节省量
 
@@ -204,18 +237,18 @@ Excluded    2 incomplete batches  ·  full total unavailable
 
 #### 按指定编码在本地分词
 
-新批次可在 `run` 或 `submit` 时指定 `--encoding o200k_base` 或 `--encoding cl100k_base`。基础 Python 解释器需要已安装 [tiktoken](https://github.com/openai/tiktoken)。将 `TIKTOKEN_CACHE_DIR` 指向私有绝对目录，跨终端保持相同设置。词表未就绪时，第二条命令可一次性下载公开词表。
+新批次可在 `run` 或 `submit` 时指定 `--encoding o200k_base` 或 `--encoding cl100k_base`。分词子进程支持用户包目录，也可将 `LTR_TOKENIZER_SITE` 指向同版本虚拟环境的 `Lib\site-packages` 绝对路径。需要已安装 [tiktoken](https://github.com/openai/tiktoken)。将 `TIKTOKEN_CACHE_DIR` 指向私有绝对目录，跨终端保持相同设置。词表未就绪时，第二条命令可一次性下载公开词表。
 
 ```powershell
 $env:TIKTOKEN_CACHE_DIR = 'E:\Tools\tiktoken-cache'
-python -I -B -c "import tiktoken as t; t.get_encoding('o200k_base'); t.get_encoding('cl100k_base')"
+python -E -P -B -c "import tiktoken as t; t.get_encoding('o200k_base'); t.get_encoding('cl100k_base')"
 ltr run demo-meter example.json --encoding o200k_base
 ltr gain --batch demo-meter
 ltr gain --encoding o200k_base --since 7d
 ```
 
 - `gain --batch` 自动采用该批次的计量方式。跨批次查询默认用字节估算；显式指定编码时只纳入使用同一编码的批次。已登记批次不能切换编码，无法从旧版字节数还原原始回复。
-- 每个任务的标准输出、标准错误和每次 CLI 返回的正文分别按普通文本分词。仅保存数字和诊断信息。可选计量子进程会增加延迟，每次限时 10 秒。后台完成的任务可在查询时分组计数，`gain` 默认只读。对已使用相同编码登记的批次，可用 `gain --encoding cl100k_base --cache-counts` 保存成功核验的计数。
+- 每个任务的标准输出、标准错误和每次 CLI 返回的正文分别按普通文本分词。仅保存数字和诊断信息。可选计量子进程会增加延迟，每次限时 10 秒。先保存回复计数，再按任务分组处理日志，每组目标为 4 MiB。单任务两路输出合计最多 8 MiB，保持整项计量。超时前已返回的计数仍可用。`gain` 会继续处理待计量任务，`gain` 默认只读。对已使用相同编码登记的批次，可用 `gain --encoding cl100k_base --cache-counts` 保存成功核验的计数。
 - 缺少有效词表、日志不可读或已截断、含 NUL、无效 UTF-8、单路日志或回包超过 4 MiB 时，可能无法完整计数。查看 `token_errors`、`tracked_complete` 和 `skipped`。缺测时净节省为 `null`。已错过的回包没有保存正文，需使用新批次重新测量。分词数仍不能直接换算为实际账单。
 
 ### 整批执行与中断恢复
@@ -262,11 +295,11 @@ ltr run nightly --brief
 {"status":"success","metrics":{"rows":304},"checks":{"complete":true},"artifacts":["out/report.json"]}
 ```
 
-- 默认只需填写 `status`，取值为 `"success"`。每个任务的结果文件都应使用相对于 `cwd` 的独立路径。路径不能经过链接，文件在启动前必须不存在。
+- 验收要求 `"status":"success"`。含失败项的报告可写 `"status":"failed"`，供排查使用。每个任务的结果文件都应使用相对于 `cwd` 的独立路径。路径不能经过链接，文件在启动前必须不存在。
 - 计划和结果报告中的产物名遵循同一套 Windows 路径规则。正斜杠和反斜杠均可使用，重复的分隔符和 `.` 会被合并。含 `..` 的路径、空名称和规范化后重名的路径会被拒绝。
 - 验收通过后，LTR 用解析报告时读取的原始字节计算 `result_sha256`。即使没有把报告列入 `artifacts`，`ltr audit BATCH` 也会复核原文件。仅修改空格也会改变摘要。旧版未记录摘要的任务单列在 `legacy_results_without_digest` 中，此时审计完整性仅涵盖当时已记录的证据。
 - 上限 64 KiB，`metrics`（有限数值）和 `checks`（必须全为 `true`）各最多 128 项，键名限 1–64 个 ASCII 字母、数字、`_`、`.` 或 `-`。重复键、未知字段、检查失败或未在 `artifacts` 里声明的产物名都会判 `invalid_result` 并阻断下游。
-- 计划里声明的 `artifacts` 依然单独校验。校验通过的快照只会在显式加 `--results` 时随 `run` / `summary` 返回，仅在允许披露的上下文中开启。
+- 计划里声明的 `artifacts` 依然单独校验。用 `run --results` 或 `summary --results` 查看成功任务的报告。若只需一份报告，或要查看保留下来的失败证据，可用 `recover BATCH ID --results`。
 
 ### 按任务完成顺序处理结果
 
@@ -274,30 +307,37 @@ ltr run nightly --brief
 
 | 命令 | 说明 |
 |---|---|
-| `ltr submit BATCH FILE [--wait]` | 启动批次并返回监督器 PID；加 `--wait` 阻塞到首组结果。批次 ID 与规范化计划强绑定，同名异参直接拒绝。 |
-| `ltr wait_any BATCH [ID ...]` | 等待指定任务里的任意一个完成；未指定 ID 时等待批次内任一任务。 |
-| `ltr collect BATCH ID [ID ...]` | 原子确认已结束的任务。同一个 ID 只有首次确认得到 `new:true`，重复调用仍可查看结果。 |
-| `ltr cancel BATCH (ID ... \| --all)` | 请求取消排队、运行或收尾检查中的任务（`--all` 取消整批在途任务）；继续等待以确认最终状态。 |
+| `ltr submit BATCH FILE [--wait [--brief] [--collect]]` | 启动批次并返回监督器 PID；加 `--wait` 阻塞到首组结果。批次 ID 与规范化计划强绑定，同名异参直接拒绝。 |
+| `ltr wait_any BATCH [ID ...] [--brief] [--collect] [--limit N]` | 等待指定任务里的任意一个完成；未指定 ID 时等待批次内任一任务。 |
+| `ltr collect BATCH ID [ID ...] [--brief]` | 原子确认已结束的任务。同一个 ID 只有首次确认得到 `new:true`，重复调用仍可查看结果。 |
+| `ltr cancel BATCH (ID ... \| --all) --wait` | 请求取消排队、运行或收尾检查中的任务（`--all` 取消整批在途任务），并等待选中任务结束。 |
 | `ltr recover BATCH [ID ...]` | 查看所有任务状态和历史记录但不消费；已完成项按结束时间排在前面。 |
 
-- 除 `run` 外，CLI 退出码 `0` 仅代表请求本身被处理，任务成败请看每项的 `state`。
-- `submit --wait` 和 `wait_any` 支持 `--merge-ms`（默认 `200` ms）合并几乎同时到达的事件；所有等待都支持 `--timeout 秒`（`timed_out:true` 只结束客户端等待，后台任务继续执行）。
-- 执行 `collect` 之前，结果在下次等待时可安全重放；全部消费完返回 `drained:true`。ID 限 1–64 位小写字母、数字、`_`、`-`，且以字母或数字开头。
+- `exec` 和 `run` 都要求全部任务成功才返回 `0`。查询或审计命令即使返回 `0`，批次也可能失败。请分别核对任务状态、验收结果和证据完整性。
+- `submit --wait` 和 `wait_any` 默认合并 200 ms 内的事件。等待超时返回 3，仅表示客户端停止等待。检查 `active` 和 `batch_active`，再决定是否继续。
+- `active` 和 `drained` 的范围是选中的任务，`batch_active` 说明整批是否仍有在途任务。未确认的终态会重复返回，包括 `blocked`。
+- `submit --wait`、`wait_any` 和 `collect` 支持 `--brief`，按需用 `recover` 查看摘要与路径。单消费者可为前两者添加 `--collect`，在返回前一次确认所有选中事件。若回复丢失，须用 `recover` 核对。需要先处理后确认时保留独立 `collect`。
+- `submit --wait` 和 `wait_any` 接受 `--limit N`（1–256）。指定 `--brief` 或 `--collect` 时默认每次最多 16 项。简短事件的 JSON 正文上限为 4096 字节，较长的诊断会标记 `details_omitted`。即使 `active:false`，只要 `more:true` 就仍有当前页之外的终态待领取。简短模式返回的整页 ID 可用一条 `collect --brief` 确认，重试时也能容纳。合并多页可能超出预算，届时不会确认任何一项。
+- `ltr recover BATCH ID --results` 仅查询一个任务的已存报告及文件摘要，包括进程失败时保留下来的有效报告。默认 `recover` 省略这些字段。输出可能包含敏感数据。
 
 ## 编写任务计划
 
 计划采用 UTF-8 JSON 格式，也可用 `-` 从标准输入读取。任务可按任意顺序书写，LTR 会检查未知依赖和依赖环。
 
-[本机对照](../VALIDATION.md)中，256 个任务共用同一份 32 MiB 输入时，计划验证耗时由 10.30 秒降至 0.77 秒。四个短任务的整批耗时基本持平。
+[验证记录](../VALIDATION.md)分别列出了 v1.3.2 与 v1.3.1 的计划校验对照，以及 v1.3.4 的事件回复体积与耗时。部分短任务的耗时有所增加。
 
-v1.3.2 的执行与验收规则如下。
+v1.3.4 的执行与验收规则如下。
 
-- `execution: replayed` 表示读取终态记录，`rejoined` 表示接入仍在运行的批次。两者都不会启动新任务。改代码后重新执行要换 ID，接续旧批次可省略计划文件。
+- `execution: submitted` 表示刚登记新批次。请核对项目名和 `plan_id`（计划指纹前 12 位）。`cwd_changed:true` 表示当前目录与最初提交目录不同，相同时省略，历史记录无法判断时为 `null`。各任务可有自己的工作目录。
+
+跨目录接回、等待事件、确认或取消前，先用 `ltr summary BATCH --brief` 核对项目与计划，再给 `run`（不带计划文件）、`wait_any`、`collect` 或 `cancel` 加 `--expect-plan PLAN_ID`。老批次若没有提交目录记录，`cwd_changed` 为 `null`。计划指纹不代表源码或环境没有改变。只需确认多页已处理的 ID 时可用 `ltr collect BATCH ID ... --counts-only`。
+- `has_failure` 和 `needs_input` 可以同时出现。前者提示有失败或取消，后者提示有任务需要决策。`drained:true` 仅说明选中的任务已无待领取事件且不再运行。整批结论看 `batch_state`，缺少该字段时用 `summary BATCH --brief` 核对。
+- `execution: replayed` 表示读取终态记录，`rejoined` 表示接入仍在运行的批次。两者都不会启动新任务。重新验证要换 ID。指纹不包含未声明的源文件、继承变量的实际值或同一路径下工具的内容。接续旧批次可省略计划文件。
 - `cancel BATCH ID --grace 15 --wait --timeout 30` 仅等待指定任务结束，不确认结果。退出码 3 表示仍有任务未结束。
-- `audit BATCH --strict` 在证据完整时返回 0，缺失或不一致时返回 1，运行中或归属未确认时返回 3。业务是否成功需另行判断。单批次审计和导出的回复计入 `gain`，跨批次查询不分摊。
-- `validate-result FILE --plan PLAN --task ID` 只读取目标任务的报告约束。`validate-result --plan PLAN --all` 按任务目录逐一检查已声明的报告，遇到首个无效文件就停止。完整的启动预检用 `validate`。托管的 Python 结果报告即使检查失败也会保留指标，任务进入 `invalid_result` 并阻断下游。`verified` 统计通过必需业务检查的任务数，产物和报告的通过数单列。
+- `audit BATCH --strict` 在证据完整时返回 0，缺失或不一致时返回 1，运行中或归属未确认时返回 3。业务是否成功需另行判断。单批次审计和导出的回复计入 `gain`，跨批次查询不分摊。 未提交的批次注册单独计数，不影响其他项目。已登记回执必须存在且摘要一致。`pruned` 表示按保留策略清理过日志，严格审计仍视为证据不完整。已标记 `gain.incomplete` 的批次不会因待计量而阻止清理。其他未计数的分词日志会保留，先运行 `gain --encoding 编码 --cache-counts`。
+- `validate-result FILE --plan PLAN --task ID` 与 `--all` 都检查任务字段、依赖与输出路径冲突。前者只读取指定报告，后者检查全部声明的报告。两者均跳过启动环境和输入文件哈希检查。
 - 上游用 `fresh_artifacts: true` 声明生成文件，下游通过 `after` 建立依赖，并在 `inputs` 或可执行文件显式路径中引用。例如 JSON 中的 `.\\build\\sim.exe`。下游可使用为产物新建的目录，启动前复核上游的文件摘要。已有的共享输入在提交时只计算一次摘要，各任务启动前独立复核。
-- 指定 `cpu_slots` 时必须有对应的主机或资源组限额。搜索包含特殊字符的日志时，使用 `logs BATCH ID --match-file needle.txt` 从单行 UTF-8 文件读取原文，避免批处理展开参数。
+- 指定 `cpu_slots` 时必须有对应的主机或资源组限额。搜索包含特殊字符的日志时，使用 `logs BATCH ID --match-file needle.txt` 从单行 UTF-8 文件读取原文，避免调用方 Shell 展开参数。
 
 ```json
 {
@@ -313,12 +353,14 @@ v1.3.2 的执行与验收规则如下。
       "timeout": 3600,
       "env": {"OMP_NUM_THREADS": "2"},
       "memory_mb": 2048,
+      "fresh_artifacts": true,
       "artifacts": {"out/report.json": null}
     },
     {
       "id": "check",
       "argv": ["python", "verify.py"],
       "after": ["build"],
+      "inputs": ["out/report.json"],
       "decision_exit": 42
     }
   ]
@@ -339,7 +381,7 @@ v1.3.2 的执行与验收规则如下。
 |---|---:|---|
 | `parallel` | 2 | 每批 1–256 项，最多 32 项并行。 |
 | `memory_mb` | 批次 4096 MiB | 单项默认取 2048 MiB 与批次预算中的较小值。Windows Job Object 限制整个进程树的提交内存。 |
-| `reserve_mb` | 256 MiB | 约每秒检查状态盘和工作盘，剩余空间不足时停止受影响任务。 |
+| `reserve_mb` | 256 MiB | 每秒采样状态目录和任务目录，两次采样之间启动任务时再次核对，剩余空间不足时停止受影响任务。 |
 | `queue_timeout` | 无上限 | 从登记到启动，包含等待依赖、资源和预检的时间。 |
 | `timeout` | 86400 秒 | 限制任务运行时间。根进程退出、超时或被终止时，剩余子进程也会被回收。 |
 | `check_timeout` | 3600 秒 | 分别约束启动前检查及退出后的清理、产物校验，包含等待检查线程的时间。 |
@@ -347,13 +389,19 @@ v1.3.2 的执行与验收规则如下。
 
 计划中的三个时限均使用单调时钟，取值为 1–31536000 秒。任务的根进程需要自行等待必需的子进程结束。只有 Windows 上报内存超限事件时才会记录 `memory_limit_hit:true`，没有该标记仍可能发生内存不足。
 
-预检期间任务仍处于排队状态。若取消请求先于启动事务提交，进程不会启动。否则程序可能已产生外部影响，重试前应核对终态、PID 和产物。
+预检期间任务仍处于排队状态。若取消请求先于启动事务提交，进程不会启动。若在任务终态写入前提交取消，即使进程以 0 退出，下游也会被阻断，真实退出码仍会保留。已进入终态的任务不受后续取消影响。否则程序可能已产生外部影响，重试前应核对终态、PID 和产物。
 
 若两个检查线程在超时或取消后仍被占用，调度器会暂停派发。持续 1 秒仍无可用线程时，无法检查的任务会报告 `check_unavailable`，已知的进程失败仍保留原终态。出现 `temp_unverified` 时，应先核对任务目录中是否仍有未结束的文件操作。
 
 ### 产物与日志保留
 
+并行批次应使用独立输出目录。共享协调目录的监督器会在预检前预留已声明的报告、检查点和产物路径，直到任务终态写入。默认协调范围是同一个状态目录。路径冲突时，后来的任务等待释放，仍受排队时限约束，取得预留后再检查文件是否已存在。路径各段的末尾不能有点号或空格。共享租约中用摘要表示输出路径。请统一升级所有参与协调的监督器。
+
+生成输入可以是缓存文件的硬链接，启动和审计都核对路径与内容摘要。结构化报告和检查点仍须为单链接文件。审计能核对留存证据和文件内容，无法确认实际写入者。其他协调目录中的任务、未声明路径和外部进程都可能改写文件。
+
 `artifacts` 使用 `cwd` 下的相对路径。值为 `null` 时要求文件非空，填写 64 位小写 SHA-256 时按内容核对，允许校验空的标记文件。新生成的产物可以设置 `fresh_artifacts:true`，已有同名文件时拒绝启动。校验失败时查看 `invalid_artifact` 的 `artifact` 和 `error` 字段。
+
+`artifacts_fresh` 按任务统计产物校验通过且所有产物都要求新生成的任务，历史策略不明时为 `null`。`artifacts_pinned` 统计产物校验通过且所有产物都有预期摘要的任务，仅非零时显示。已有文件检查仍可单独使用，跨任务读写同一文件时必须声明生成依赖。文件与目录不能重名。`recover BATCH ID --results` 可查看缺失、空文件或摘要不符的逐文件记录。`audit` 可复核缺失的记录，文件随后出现也会报告。`has_failed_checks` 和 `needs_input` 可以同时成立。
 
 `log_mb` 默认对 stdout 和 stderr 各保留 16 MiB。超过上限时，`truncate` 模式继续读取输出，保留开头和末尾 64 KiB，并在中间标注省略的字节数。若完整日志是验收条件，可设置 `"log_overflow":"terminate"`，超限时终止任务并报告 `log_limit`。
 
@@ -374,9 +422,11 @@ ltr logs nightly build --stderr --match ERROR --tail 20 --max-tokens 1024
 | `scan_limited` | 指定方向的扫描范围限于保留日志的一端，最多 4 MiB。 |
 | `filtered`、`more_lines` | 当前使用了筛选条件，或符合条件的行数超过返回上限。 |
 | `clipped` | 回复预算不足，摘录可能只包含某一行的部分内容。 |
-| `replacement_character` | 解码结果含替换字符，可能由无效 UTF-8 或扫描边界引起。 |
+| `replacement_character` | 返回片段中含替换字符。默认按 UTF-8 解码，带小端 UTF-16 字节序标记的文件自动识别。 |
 
-日志来自任务进程，应当作为不可信数据处理。`--max-tokens` 默认 4096，范围为 512–65536。对于字节级 BPE，LTR 用每字节至多一个 token 的上界限制整条 ASCII JSON。文本模式显示相同片段并转义控制字符。`gain` 按实际生成的回复计量。
+日志来自任务进程，应当作为不可信数据处理。`--max-tokens` 默认 4096，范围为 512–65536。对于字节级 BPE，LTR 用每字节至多一个 token 的上界限制整条 UTF-8 JSON。文本模式显示相同片段并转义控制字符。`gain` 按实际生成的回复计量。
+
+默认识别 UTF-8 和带 BOM 的 UTF-16LE。`decode_loss:true` 表示扫描时解码有损，空匹配无法证明错误不存在。中文工具可用 `ltr logs BATCH ID --stderr --encoding gbk` 或 `gb18030` 重查。
 
 ### 按项目和日期查看趋势
 
@@ -417,9 +467,9 @@ ltr gain --project nightly --daily
 ]}
 ```
 
-- 同机共享配额目录的监督进程从预检到收尾检查一起占用所需配额。CPU 槽位（默认 1）和许可证均按声明数量调度，不绑定核心，也不代替厂商授权。只有都声明同一规范化工作目录互斥或同名互斥锁的任务才相互排斥。原有批内限制仍生效。等待计入排队时限，不保证先到先执行。
+- 同机共享配额目录的监督进程从预检到收尾检查一起占用所需配额。CPU 槽位（默认 1）和许可证均按声明数量调度，不绑定核心，也不代替厂商授权。除自动预留输出路径外，还可用 `exclusive_cwd` 或同名锁约束共享工作区。原有批内限制仍生效。等待计入排队时限，不保证先到先执行。
 - `requires_env` 要求继承或任务指定的环境变量非空。`inputs` 声明 `cwd` 内已存在的相对文件路径列表，也可指定路径到小写 SHA-256 的映射。`validate` 返回指纹，指纹参与批次去重，启动前再次校验。排队期间输入变化会得到 `input_changed`。用 `recover` 查看登记的指纹，改动后用新批次 ID。预检单独受 `check_timeout` 及排队期限限制。输入摘要用于核对文件变化。文件仍可被修改，LTR 也不会复用此前的输出。
-- `ltr cancel BATCH TASK --grace 15` 为运行中的任务创建 `LTR_CANCEL_FILE` 指向的文件。应用检测到后可向声明的全新 `LTR_CHECKPOINT` 路径保存进度并退出。等待任务进入终态（`ltr run` 或 `ltr wait_any`）后，再用 `recover` 查看 `graceful_exit`、`checkpoint` 的大小和 SHA-256 或 `checkpoint_error`。手动恢复前仍要验证应用格式。取消会阻止下游启动。宽限期与执行超时取较早者，后续取消可缩短宽限期。默认 0 立即取消，排队中和检查中的任务没有宽限期。
+- 用 `ltr cancel BATCH TASK --grace 15 --wait --timeout 30` 请求合作式取消并等待指定任务。确认 `active:false` 和目标终态，再核对退出码、进程树、检查点内容。`termination_reason` 记录强制终止请求的原因，例如取消期间日志超限。`exited_during_grace` 表示在宽限期间观察到根进程退出，且没有记录强制终止请求。`graceful_exit` 还要求退出码为 0。两者都不能证明检查点可用于恢复。应用需检测 `LTR_CANCEL_FILE` 并自行保存到 `LTR_CHECKPOINT`。
 
 ## 崩溃恢复与安全边界
 
@@ -430,7 +480,7 @@ ltr gain --project nightly --daily
 | 退出码 + 资源统计 | 根进程已退且进程树清理完成（未启动的任务无退出码）。 |
 | 终态 + `ended` | 完成记录已落盘提交（时间戳包含清理和产物校验）。 |
 | Win32 事件 | 只是一次非持久化的本地提醒。 |
-| `received` / `consumed` | 分别记录首次通过 `wait_any`、`run` 或 `collect` 登记取件和通过 `collect` 或 `run` 提交确认；不代表外部业务动作已完成。 |
+| `received` / `consumed` | 分别记录首次通过 `wait_any`、`run` 或 `collect` 登记取件和通过 `collect`、`--collect` 或 `run` 提交确认；不代表外部业务动作已完成。 |
 
 | 现场情况 | 处理方式 |
 |---|---|
@@ -452,7 +502,7 @@ python -I -S -B install.py install
 python -I -S -B install.py uninstall
 ```
 
-卸载会移除受管程序、命令入口、用户 `PATH` 项、全局指令块和技能联接，保留状态记录与安装标记。重启终端和 Codex 后，如未找到命令，可用 `Get-Command ltr -All` 检查入口，或直接调用 `bin\ltr.cmd`。若解释器路径含非 ASCII 字符且无法使用用户目录变量或 Windows 短路径，可改用全 ASCII 安装路径。
+卸载会移除受管程序、命令入口、用户 `PATH` 项、全局指令块和技能联接，保留状态记录与安装标记。重启终端和 Codex 后，如未找到命令，可用 `Get-Command ltr -All` 检查入口，或直接调用 `bin\ltr.exe`。
 
 在源代码目录中可运行以下 Windows 进程与安装测试。
 

@@ -8,7 +8,7 @@
 
 LTR بلڈ، ٹیسٹ، ڈیٹا پروسیسنگ اور سیمولیشن کا انتظام کرتا ہے۔ آزاد کام متوازی چلتے ہیں۔ اگلے مرحلے کا آغاز مطلوبہ جانچ کامیاب ہونے پر ہوتا ہے۔ CLI اور Codex اسکل ایک ہی مقامی ریکارڈ استعمال کرتے ہیں۔
 
-**[Windows کے لیے ڈاؤن لوڈ کریں · v1.3.2](https://github.com/CHOCH2R/ltr/releases/download/v1.3.2/ltr-1.3.2-windows.zip)** · [ریلیز نوٹس](https://github.com/CHOCH2R/ltr/releases/latest) · [ٹیسٹ اور توثیق](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT لائسنس](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[Windows کے لیے ڈاؤن لوڈ کریں · v1.3.4](https://github.com/CHOCH2R/ltr/releases/download/v1.3.4/ltr-1.3.4-windows.zip)** · [ریلیز نوٹس](https://github.com/CHOCH2R/ltr/releases/latest) · [ٹیسٹ اور توثیق](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT لائسنس](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
 ![دونوں کام ایک ساتھ شروع ہوتے ہیں۔ quick تقریباً 1 سیکنڈ میں اور slow 5 سیکنڈ میں مکمل ہوتا ہے۔](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
@@ -22,7 +22,7 @@ LTR بلڈ، ٹیسٹ، ڈیٹا پروسیسنگ اور سیمولیشن کا �
 
 تقاضے: **Windows 10/11 (x64)**، **64-بٹ CPython 3.11+** (`py -3` یا `python.exe`) اور ایک مقامی NTFS فولڈر۔
 
-1. ریلیز ZIP ڈاؤن لوڈ اور ان زپ کریں، پھر اپنے عام یوزر اکاؤنٹ سے **`install.cmd`** پر ڈبل کلک کریں۔
+1. ZIP کھولیں اور PowerShell میں `.\install.cmd` چلائیں۔
 2. ٹرمینل اور Codex کو مکمل طور پر ری اسٹارٹ کریں، پھر نئی PowerShell ونڈو میں تصدیق کریں:
    ```powershell
    ltr --version
@@ -33,10 +33,10 @@ LTR بلڈ، ٹیسٹ، ڈیٹا پروسیسنگ اور سیمولیشن کا �
 Git پسند ہے؟ PowerShell میں ایک ہی کمانڈ:
 
 ```powershell
-git clone --depth 1 --branch v1.3.2 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.3.4 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
-سورس سے پہلی تنصیب میں Codex منتخب ہوتا ہے۔ دوسرا میزبان منتخب کرنے کے لیے استعمال کریں [`install.cmd --host`](../README.md#global-codex-instructions)
+سورس سے پہلی تنصیب میں Codex منتخب ہوتا ہے۔ دوسرا میزبان منتخب کرنے کے لیے استعمال کریں [`.\install.cmd --host`](../README.md#global-codex-instructions)
 
 ڈیفالٹ طور پر یہ `%LOCALAPPDATA%\local-task-runner` میں انسٹال ہوتا ہے، یوزر `PATH` میں `bin` شامل کرتا ہے اور [Codex یوزر اسکل ڈائریکٹری](https://developers.openai.com/codex/skills/) میں NTFS جنکشن بناتا ہے۔ یہ سسٹم `PATH`، ریپوزٹری کی `AGENTS.md` یا `config.toml` کو نہیں چھیڑتا۔ کسی دوسری ڈرائیو (`D:` یا `E:`) کے لیے ان زپ فولڈر سے نیچے دی گئی کمانڈز چلائیں (پروجیکٹس سے باہر `;` یا `%` کے بغیر نیا پرائیویٹ فولڈر چنیں اور آگے وہی `--root` دیں):
 
@@ -47,7 +47,15 @@ python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 
 ## دو کام متوازی چلانا
 
-[مثال کے پلان](https://github.com/CHOCH2R/ltr/blob/main/example.json) میں `quick` (~1s) اور `slow` (~5s) ایک ساتھ چلتے ہیں۔ `quick` مکمل ہوتے ہی `submit --wait` واپس آ جاتا ہے جبکہ `slow` پس منظر میں جاری رہتا ہے۔ ٹرمینل بند ہو جائے تب بھی `ltr recover demo-1` محفوظ شدہ حالت دکھا دیتا ہے۔
+**مختصر رہنما** · [v1.3.4](../README.md#command-reference)
+
+درمیانی نتائج صرف مستقل سیشن میں حاصل کریں۔ اگر یقین نہ ہو تو `ltr run demo-1 example.json --brief` کو مکمل ہونے تک چلنے دیں۔
+
+[`ltr exec BATCH -- PROGRAM`](../README.md#run-without-a-plan-file) · `--stages "a,b c"` · `wait_any BATCH --brief --limit 16` · `more:true` → `collect BATCH ID...` → `wait_any BATCH --brief` · `recover BATCH ID --results`
+
+`ltr host` · `host_job` · `LTR_HOME` · `fresh_artifacts: true` · `--match-file` · `checks_required` · `checks_passed`
+
+`timed_out: true` → `3` · `active` / `batch_active` · `ltr cancel BATCH ID --wait --timeout 30`
 
 **Codex سے براہِ راست کہیں:**
 
@@ -56,10 +64,8 @@ python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 **یا PowerShell میں خود چلائیں** (`example.json` کی کاپی انسٹالیشن کے `app/` فولڈر میں بھی موجود ہے):
 
 ```powershell
-ltr submit demo-1 example.json --wait
-ltr collect demo-1 quick
-ltr wait_any demo-1
-ltr collect demo-1 slow
+ltr submit demo-1 example.json --wait --brief --collect
+ltr wait_any demo-1 --brief --collect
 ltr summary demo-1 --brief
 ```
 
@@ -69,7 +75,7 @@ ltr summary demo-1 --brief
 
 ٹرمینل میں قابلِ مطالعہ متن اور آؤٹ پٹ ری ڈائریکٹ کرنے پر JSON کی ایک سطر ملتی ہے۔ فارمیٹ `--format text` یا `--format json` سے منتخب کریں۔ خرابیاں `stderr` پر آتی ہیں۔ انسٹال کیے بغیر سورس سے چلانے کے لیے `ltr` کی جگہ `python -I -S -B -X utf8 runner.py` لکھیں (ڈیفالٹ اسٹیٹ فولڈر `.ltr`)۔
 
-[کمانڈز اور فیلڈز کی انگریزی رہنمائی · 1.3.2](../README.md#command-reference)
+[کمانڈز اور فیلڈز کی انگریزی رہنمائی · 1.3.4](../README.md#command-reference)
 
 ```powershell
 ltr run demo-3 example.json --brief
@@ -105,23 +111,23 @@ ltr run demo-3 --brief
 | `ltr handoff --project NAME --output FILE`, `ltr reconcile FILE` | منصوبہ منتقل کریں اور تبدیلیاں جانچیں |
 | `ltr cancel BATCH ID --grace 15 --wait` | منسوخی کی درخواست کریں اور اختتام کا انتظار کریں * |
 
-\* v1.3.2 · `install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
+\* v1.3.4 · `.\install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
 
 `limits.json` · مشترکہ وسائل کی حد طے کرتا ہے (`cpu_slots`, `memory_mb`, `resources`).
 
-- `run` کے علاوہ باقی کمانڈز میں ایگزٹ کوڈ `0` کا مطلب درخواست کا پراسیس ہونا ہے — ہر ٹاسک کا `state` لازمی دیکھیں۔
+- `run` اور `exec` کے علاوہ باقی کمانڈز میں ایگزٹ کوڈ `0` کا مطلب درخواست کا پراسیس ہونا ہے — ہر ٹاسک کا `state` لازمی دیکھیں۔
 - `submit --wait` اور `wait_any` میں `--merge-ms` (ڈیفالٹ `200`) قریبی نتائج کو اکٹھا کرتا ہے، اور تمام ویٹ کمانڈز `--timeout` (سیکنڈ) قبول کرتی ہیں۔
 - IDs: 1 سے 64 حروف (`a-z`، `0-9`، `_`، `-`)، ابتدا چھوٹے حرف یا عدد سے۔
 
 ### اختیاری اسٹرکچرڈ نتائج (`result`)
 
-اگر کوئی ٹاسک اپنی UTF-8 JSON رپورٹ لکھتا ہے تو `"result": "result.json"` شامل کریں:
+اگر کوئی ٹاسک اپنی UTF-8 JSON رپورٹ لکھتا ہے تو `"result": "result.json", "artifacts": {"out/report.json": null}` شامل کریں:
 
 ```json
 {"status":"success","metrics":{"rows":304},"checks":{"complete":true},"artifacts":["out/report.json"]}
 ```
 
-صرف `status` (`"success"`) لازمی ہے۔ پاتھ `cwd` کے اندر نیا، ریلیٹو اور لنکس کے بغیر ہونا چاہیے۔ حد 64 KiB، زیادہ سے زیادہ 128 محدود عددی `metrics` اور 128 بولین `checks` (سب `true`)۔ غلط رپورٹ پر `invalid_result` ملتا ہے اور منحصر ٹاسکس رک جاتے ہیں۔ محفوظ اسنیپ شاٹ صرف `run --results` یا `summary --results` پر ملتا ہے۔
+صرف `status` (`"success"`) لازمی ہے۔ پاتھ `cwd` کے اندر نیا، ریلیٹو اور لنکس کے بغیر ہونا چاہیے۔ حد 64 KiB، زیادہ سے زیادہ 128 محدود عددی `metrics` اور 128 بولین `checks` (سب `true`)۔ غلط رپورٹ پر `invalid_result` ملتا ہے اور منحصر ٹاسکس رک جاتے ہیں۔ `run --results` · `summary --results` · `recover BATCH ID --results`
 
 ## اپنا پلان خود لکھیں
 
@@ -141,12 +147,14 @@ JSON فائل UTF-8 میں محفوظ کریں یا stdin کے لیے `-` است
       "timeout": 3600,
       "env": {"OMP_NUM_THREADS": "2"},
       "memory_mb": 2048,
+      "fresh_artifacts": true,
       "artifacts": {"out/report.json": null}
     },
     {
       "id": "check",
       "argv": ["python", "verify.py"],
       "after": ["build"],
+      "inputs": ["out/report.json"],
       "decision_exit": 42
     }
   ]

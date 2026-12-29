@@ -9,21 +9,26 @@ import tempfile
 START = b"<!-- LTR_START -->"
 END = b"<!-- LTR_END -->"
 RULES = {
-    "codex": b"""- Use the local-task-runner skill for authorized long Windows workflows.
-  Prefer one blocking ltr run --brief when only the final decision matters.
-  Use native notifications when available. Avoid model polling and skip quick commands.""",
-    "antigravity": b"""- Prefer native background tasks and completion notifications for ordinary work.
-  Use local-task-runner only for process cleanup, limits, DAG gates, evidence or recovery.
-  Background ltr run --brief for a final decision. For earlier decisions background
-  ltr submit --wait, collect handled IDs and background ltr wait_any. Never poll.""",
-    "claude": b"""- Prefer native shell tasks for simple work. Use local-task-runner for durable
-  Windows workflows, shared limits, process cleanup, dependency gates or receipts.
-  Use background completion events if enabled, otherwise one blocking wait.
-  Verify task outcomes before retrying or closing the session.""",
+    "codex": b"""- Use the local-task-runner skill for recoverable Windows jobs or long waits.
+  Use ltr exec BATCH -- PROGRAM for one job or ltr run BATCH PLAN --brief for a DAG.
+  A shell session ID means continue the same call. Wait in the tool layer, avoid model polling.
+  LTR cannot resume an ended turn. Rejoin the same batch after a disconnect. Use a new ID for retests.""",
+    "antigravity": b"""- Prefer native background tasks with completion notifications for ordinary work.
+  Use local-task-runner for DAGs, quotas, process cleanup, evidence or recovery.
+  Run the entire ltr exec BATCH -- PROGRAM or ltr run BATCH PLAN --brief as one native background task.
+  Await its completion notification. If command exit reaps children, avoid submit and client --timeout.""",
+    "claude": b"""- Prefer native shell tasks for simple work. Use local-task-runner for Windows
+  dependencies, quotas, receipts or recovery. Use background completion events
+  when available, otherwise one blocking ltr run BATCH PLAN --brief. Confirm outcomes.""",
 }
 HOSTS = tuple(RULES)
 FILES = dict(codex="AGENTS.md", antigravity="GEMINI.md", claude="CLAUDE.md")
+CREATED = b"<!-- LTR_CREATED -->\n"
 SEPARATOR = b"<!-- LTR_JOIN -->"
+MANUAL = re.compile(
+    rb"(?<![/\\])\blocal-task-runner\b(?![/\\])|\bltr(?:\.cmd|\.exe)?[ \t]+(?:--[\w-]+|exec|run|submit|wait_any|collect|"
+    rb"cancel|summary|recover|validate(?:-result)?|logs|list|stats|gain|usage|prune|audit|export|"
+    rb"handoff|reconcile|schema|explain|normalize|host|init)\b", re.I)
 
 
 def mkdir(path, rollback):
@@ -95,6 +100,9 @@ def edit(path, raw, remove, host="codex"):
         first -= 1
         if last == len(lines) - 1:
             lines[first - 1] = lines[first - 1].removesuffix(newline)
+    if not remove and first == 0 and lines[last + 1:last + 2] and lines[last + 1].strip() == b"---":
+        # Repair a legacy block prepended before YAML front matter.
+        return edit(path, edit(path, raw, True, host), False, host)
     lines[first:last + 1] = [] if remove else [block]
     return bom + b"".join(lines)
 
@@ -106,32 +114,46 @@ def home_for(host):
     if not home.is_absolute():
         raise ValueError(f"use an absolute {env} directory")
     home = home.resolve()
-    if any(os.path.lexists(parent / ".git") for parent in (home, *home.parents)):
-        raise ValueError(f"{host} home must be outside Git working trees")
     return home
 
 
 def update(action, rollback, host):
     home = home_for(host)
     base = home / FILES[host]
-    paths = [base]
     changed, notes = [], []
+    shadowed = manual = False
+    paths = [base]
     if host == "codex":
-        paths.insert(0, home / "AGENTS.override.md")
+        override = home / "AGENTS.override.md"
+        contents = read(override) or b""
+        if action == "uninstall":
+            paths.append(override)
+        elif START in contents or END in contents:
+            # Refresh a legacy block where it is. Never create a new override.
+            base = override
+            paths = [base]
+        elif contents.decode("utf-8-sig").strip():
+            shadowed = True
+            notes.append(f"{override} takes precedence over {base}")
     for path in paths:
         before = read(path)
         raw = before or b""
-        remove = action == "uninstall" or path != base
-        original = edit(path, raw, True, host)
-        after = original
-        if action != "uninstall":
-            if path != base and original.decode("utf-8-sig").strip():
-                notes.append(f"{path} takes precedence over {base}")
-            if not remove:
-                if re.search(rb"\blocal-task-runner\b|\bltr (run|submit)\b", original, re.I):
-                    notes.append(f"Preserved existing user instructions in {path}")
-                else:
-                    after = edit(path, original, False, host)
+        # A profile may live inside a dotfiles tree. Never adopt an unrelated
+        # repository root as a new global profile, or prevent managed removal.
+        if (action == "install" and START not in raw and os.path.lexists(home / ".git")
+                and home.name.lower() not in (".codex", ".claude", ".gemini")):
+            raise ValueError(f"refusing a project root as {host} home")
+        if (action != "uninstall" and START not in raw and END not in raw and
+                any(MANUAL.search(line) and line.strip(b" #*-").lower() != b"local-task-runner"
+                    for line in raw.splitlines())):
+            notes.append(f"Manual rules preserved in {path}. Managed checks require moving those rules before running ltr init")
+            manual = True
+            continue
+        after = edit(path, raw, action == "uninstall", host)
+        if before is None and action == "install":
+            after = CREATED + after
+        if action == "uninstall" and raw.startswith(CREATED + START):
+            after = after.removeprefix(CREATED) or None
         if after == raw:
             continue
         if action == "check":
@@ -142,12 +164,17 @@ def update(action, rollback, host):
         replace(path, after)
         rollback.callback(replace, path, before)
         changed.append(str(path))
-    return dict(path=str(base), changed=changed, notes=notes)
+    state = ("removed" if action == "uninstall" else "shadowed" if shadowed
+             else "manual" if manual else "managed")
+    return dict(path=str(base), changed=changed, notes=notes, state=state)
 
 
 def init(action, host="codex"):
     with ExitStack() as rollback:
-        items = [update(action, rollback, h) for h in (HOSTS if host == "all" else [host])]
+        selected = HOSTS if host == "all" else [host]
+        items = [update(action, rollback, h) for h in selected]
         rollback.pop_all()
-        return dict(host=host, path=", ".join(i["path"] for i in items), installed=action != "uninstall",
+        return dict(host=host, path=", ".join(i["path"] for i in items),
+                    installed=all(i["state"] == "managed" for i in items),
+                    instructions={h: i["state"] for h, i in zip(selected, items)},
                     changed=[p for i in items for p in i["changed"]], notes=[n for i in items for n in i["notes"]])

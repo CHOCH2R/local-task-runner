@@ -287,6 +287,16 @@ def live(root, case, arm, tasks, row):
         evaluate(root, case, arm, tasks, row, report, code)
 
 
+def record_usage(row, turns):
+    fields = ("input_tokens", "cached_input_tokens", "output_tokens")
+    if len(turns) == 1 and isinstance(turns[0], dict):
+        for key in fields:
+            row[key] = turns[0].get(key)
+    row["usage_complete"] = (all(type(row.get(k)) is int and row[k] >= 0 for k in fields)
+                             and row["input_tokens"] >= row["cached_input_tokens"]
+                             and row["input_tokens"] + row["output_tokens"] > 0)
+
+
 def score(root, case, tasks, row):
     client = root / "client"
     events = root / "events.jsonl"
@@ -340,12 +350,7 @@ def score(root, case, tasks, row):
     row.update(start_calls=calls["start"], status_calls=calls["status"], log_calls=calls["log"],
                shell_calls=len(commands), event_errors=errors, protocol_ok=valid,
                answer_ok=bool(answers and answers[-1] == expected))
-    fields = ("input_tokens", "cached_input_tokens", "output_tokens")
-    if len(turns) == 1:
-        for key in fields:
-            row[key] = turns[0].get(key)
-    row["usage_complete"] = (all(type(row.get(k)) is int and row[k] >= 0 for k in fields)
-                             and row["input_tokens"] >= row["cached_input_tokens"])
+    record_usage(row, turns)
     row["ok"] = (row["work_ok"] and row["answer_ok"] and valid and row["usage_complete"]
                  and row.get("codex_exit") == 0 and "error" not in row)
 

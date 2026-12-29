@@ -50,6 +50,7 @@ def execute(directory, argv, interval):
 def sample(root, profile, mode, interval):
     root.mkdir()
     os.environ["LTR_HOME"] = str(root / "state")
+    os.environ.pop("LTR_RESOURCE_HOME", None)
     payload = root / "work.py"
     lines = 1000000 if profile == "noisy" else 1
     payload.write_text(f"import sys,time\ntime.sleep({PROFILES[profile]})\n"

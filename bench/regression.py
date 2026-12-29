@@ -53,6 +53,7 @@ def main():
     base = Path(tempfile.mkdtemp(dir=args.work_dir.resolve(strict=True), prefix="pytest-"))
     print("Private evidence", base, flush=True)
     env = dict(os.environ, LTR_HOME=str(base / "state"))
+    env.pop("LTR_RESOURCE_HOME", None)
     python = str(args.python.absolute())
     prefix = [python, "-B", "-m", "pytest", "-p", "no:cacheprovider", "-v"]
     reference = base / "reference.xml"

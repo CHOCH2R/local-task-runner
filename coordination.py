@@ -67,20 +67,22 @@ def policy(root, unique_fields):
 def demand(task, group, limits):
     amounts = {"parallel": 1, "memory_mb": task["memory_mb"],
                "cpu_slots": units(task.get("cpu_slots", 1))}
+    configured = limits is not None
+    limits = limits or {}
     needs = {k: v for k, v in amounts.items() if k in limits}
     if group is not None:
         prefix = "group/" + label(group) + "/"
         scoped = {prefix + k: v for k, v in amounts.items() if prefix + k in limits}
-        if not scoped:
+        if configured and not scoped:
             raise ValueError("resource_group missing from limits.json")
         needs.update(scoped)
-    if "cpu_slots" in task and not any(k.split("/")[-1] == "cpu_slots" for k in needs):
+    if configured and "cpu_slots" in task and not any(k.split("/")[-1] == "cpu_slots" for k in needs):
         raise ValueError(f"{task['id']}: cpu_slots requires a host or group cpu_slots limit in limits.json")
     if not isinstance(task.get("resources", {}), dict):
         raise ValueError("resources must map names to quantities")
     for resource, amount in task.get("resources", {}).items():
         needs["resource/" + label(resource)] = units(amount)
-    if any(v > limits.get(k, 0) for k, v in needs.items()):
+    if configured and any(v > limits.get(k, 0) for k, v in needs.items()):
         raise ValueError(f"{task['id']}: resource request exceeds limits.json")
     exclusive = task.get("exclusive", [])
     if not isinstance(exclusive, list) or type(task.get("exclusive_cwd", False)) is not bool:
@@ -88,9 +90,32 @@ def demand(task, group, limits):
     for key in exclusive:
         needs["lock/" + label(key)] = 1
     if task.get("exclusive_cwd"):
-        key = hashlib.sha256(os.path.normcase(task["cwd"]).encode()).hexdigest()
+        key = hashlib.sha256(os.path.normcase(output_identity(Path(task["cwd"]))).encode()).hexdigest()
         needs["cwd/" + key] = 1
     return needs
+
+
+def output_identity(path):
+    """Compare ordinary and extended Windows names without changing launch paths."""
+    text = str(path)
+    if text.startswith(("\\\\?\\", "\\\\.\\")):
+        if text[4:8].upper() == "UNC\\":
+            return Path("\\\\" + text[8:])
+        if text[5:7] == ":\\":
+            return Path(text[4:])
+    return path
+
+
+def output_locks(task):
+    """Cooperating writers share an opaque path key across private state roots."""
+    paths = set(task["artifacts"])
+    paths.update(task[k] for k in ("result", "checkpoint") if k in task)
+    locks = {}
+    for path in paths:
+        full = (Path(task["cwd"]) / path).resolve()
+        key = hashlib.sha256(os.path.normcase(output_identity(full)).encode()).hexdigest()
+        locks["output/" + key] = 1
+    return locks
 
 
 def resource_root(home):
@@ -116,11 +141,26 @@ class Pool:
         self.held = set()
         self.retired = set()
         self.contended = False
+        self.capacity_wait = None
+        self.changed = None
+
+    def listen(self):
+        # A hint local to the Windows session. A missed wake or dead owner
+        # is reconciled by the scheduler's bounded fallback.
+        key = hashlib.sha256(os.path.normcase(output_identity(self.path)).encode()).hexdigest()
+        self.changed = winjob.create_event(None, False, False, "Local\\ltr-pool-" + key)
+
+    def begin_round(self):
+        """Reuse capacity denials only within this dispatch pass."""
+        self.contended = False
+        self.capacity_wait = {}
 
     def acquire(self, key, needs):
         if not needs:
             return True
         if self.contended:
+            return False
+        if self.capacity_wait and any(n > self.capacity_wait.get(k, n) for k, n in needs.items()):
             return False
         try:
             return self._reserve(key, needs)
@@ -156,6 +196,12 @@ class Pool:
             return False
 
     def close(self):
+        if self.changed:
+            winjob.close(self.changed)
+            self.changed = None
+        self._unlock()
+
+    def _unlock(self):
         if self.lock is not None:
             self.lock.close()
             self.lock = None
@@ -177,10 +223,22 @@ class Pool:
                         db.execute("DELETE FROM lease WHERE batch=? AND pid=? AND born=?", owner)
                 if alive[owner]:
                     used.update(json.loads(request))
-            if any(used[k] + n > self.limits.get(k, 1) for k, n in needs.items()):
-                return False
+            for k, n in needs.items():
+                available = self.limits.get(k, 1) - used[k]
+                if n > available:
+                    # Other tasks may need the same scarce slot but different outputs.
+                    if self.capacity_wait is not None:
+                        self.capacity_wait[k] = available
+                    return False
             if self.lock is None:
-                self.lock = self._owner_lock(self.batch)
+                for attempt in range(4):
+                    try:
+                        self.lock = self._owner_lock(self.batch)
+                        break
+                    except PermissionError:
+                        if attempt == 3:
+                            raise
+                        self.batch = "v2-" + os.urandom(16).hex()
             db.execute("INSERT INTO lease VALUES (?,?,?,?,?)",
                        (self.batch, self._task(key), self.pid, self.born, json.dumps(needs)))
         self.held.add(key)
@@ -191,6 +249,8 @@ class Pool:
 
     def release(self, key):
         if key in self.held:
+            if self.capacity_wait:
+                self.capacity_wait.clear()
             self.retired.add(key)
             self.retry_releases()
 
@@ -199,7 +259,7 @@ class Pool:
             return
         try:
             local_file(self.path)
-            with closing(sqlite3.connect(self.path, timeout=0)) as db, db:
+            with closing(sqlite3.connect(self.path, timeout=0.05)) as db, db:
                 db.executemany("DELETE FROM lease WHERE batch=? AND task=? AND pid=? AND born=?",
                                [(self.batch, self._task(k), self.pid, self.born) for k in self.retired])
         except sqlite3.OperationalError as exc:
@@ -208,8 +268,10 @@ class Pool:
             return  # Still reserved. On supervisor exit, the next claimant reaps it.
         self.held.difference_update(self.retired)
         self.retired.clear()
+        if self.changed:
+            winjob.signal(self.changed)
         if not self.held:
-            self.close()
+            self._unlock()
 
 
 def contention(exc):

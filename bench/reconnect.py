@@ -23,6 +23,7 @@ def main():
     print("Private evidence", root, flush=True)
     tasks = prepare(root, "publish", shard_rows=args.shard_rows)
     env = dict(os.environ, LTR_HOME=str(root / "state"))
+    env.pop("LTR_RESOURCE_HOME", None)
     cli = [sys._base_executable, "-B", REPO / "runner.py"]
     options = dict(cwd=root, env=env, stdin=subprocess.DEVNULL)
     run = [*cli, "run", "trial", "--brief"]

@@ -1,6 +1,7 @@
 """Per-user Windows installation. Run with python -I -S -B install.py."""
 import argparse
 import ctypes
+from functools import cache
 import hashlib
 import json
 import os
@@ -9,6 +10,7 @@ import re
 import stat
 import subprocess
 import sys
+import tempfile
 from contextlib import ExitStack
 
 if sys.platform != "win32" or sys.version_info < (3, 11) or sys.maxsize <= 2**32:
@@ -37,7 +39,9 @@ METER_FILES = V13_FILES | {"app/token_meter.py"}
 V130_FILES = METER_FILES | {"app/reporting.py", "app/coordination.py"}
 R2_FILES = V130_FILES | {"app/guidance.py"}
 DISPLAY_FILES = R2_FILES | {"app/display.py"}
-CURRENT_FILES = DISPLAY_FILES | {"app/evidence.py", "app/ltr.py"}
+V132_FILES = DISPLAY_FILES | {"app/evidence.py", "app/ltr.py"}
+CMD_FILES = V132_FILES | {"app/plans.py"}
+CURRENT_FILES = (CMD_FILES - {"bin/ltr.cmd"}) | {"bin/ltr.exe"}
 
 
 def require(ok, error):
@@ -62,28 +66,48 @@ def private_directory(path, rollback):
                    check=True, stdout=subprocess.DEVNULL)
 
 
-def launcher_path(interpreter):
-    # Keep batch source ASCII; cmd expands profile variables as Unicode.
-    path = Path(interpreter)
-    if str(path).isascii():
-        return str(path).replace("%", "%%")
-    for key in ("LOCALAPPDATA", "USERPROFILE", "ProgramFiles"):
-        if key in os.environ and path.is_relative_to(os.environ[key]):
-            suffix = str(path.relative_to(os.environ[key]))
-            if suffix.isascii():
-                return f"%{key}%\\" + suffix.replace("%", "%%")
-    buffer = ctypes.create_unicode_buffer(32768)
-    size = ctypes.WinDLL("kernel32").GetShortPathNameW(str(path), buffer, len(buffer))
-    require(0 < size < len(buffer) and buffer.value.isascii(),
-            "use a Python installation under your profile or an ASCII path")
-    return buffer.value.replace("%", "%%")
+@cache
+def launcher(interpreter):
+    """Build a console entry point using the Windows .NET Framework compiler."""
+    compiler = SYSTEM.parent / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    require(compiler.is_file(), "Windows .NET Framework compiler missing. Run runner.py directly.")
+    # Preserve the original argument tail. Parsing and joining argv here would
+    # apply an extra set of quoting rules to Python's command line.
+    source = r"""
+using System;
+using System.Diagnostics;
+using System.IO;
+
+class Launcher {
+    static int Main() {
+        string line = Environment.CommandLine;
+        bool quoted = false;
+        int i = 0;
+        for (; i < line.Length; i++) {
+            if (line[i] == '"') quoted = !quoted;
+            if (!quoted && (line[i] == ' ' || line[i] == '\t')) break;
+        }
+        string app = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"..\app"));
+        var info = new ProcessStartInfo(PYTHON, "-X utf8 -I -S -B \"" + app + "\"" + line.Substring(i));
+        info.UseShellExecute = false;
+        using (var child = Process.Start(info)) {
+            child.WaitForExit();
+            return child.ExitCode;
+        }
+    }
+}
+"""
+    with tempfile.TemporaryDirectory() as temp:
+        path = Path(temp)
+        (path / "launcher.cs").write_text(source.replace("PYTHON", json.dumps(interpreter)), encoding="ascii")
+        subprocess.run([compiler, "/nologo", "/noconfig", "/r:System.dll", "/optimize+",
+                        "/out:ltr.exe", "launcher.cs"], check=True, cwd=path)
+        return (path / "ltr.exe").read_bytes()
 
 
 def files(root):
     interpreter = sys._base_executable
     require(Path(interpreter).is_file(), "base CPython executable is missing")
-    launcher = ('@setlocal DisableDelayedExpansion\r\n'
-                f'@"{launcher_path(interpreter)}" -X utf8 -I -S -B "%~dp0..\\app" %*\r\n')
     skill = (SOURCE / ".agents/skills/local-task-runner/SKILL.md").read_text(encoding="utf-8")
 
     def quote(value):
@@ -92,17 +116,14 @@ def files(root):
     entry = f"& {quote(interpreter)} -X utf8 -I -S -B {quote(root / 'app')}"
     start = skill.index("<!-- ltr-entry -->")
     end = skill.index("<!-- /ltr-entry -->", start) + len("<!-- /ltr-entry -->")
-    skill = (skill[:start] + "Use ltr on PATH (ltr.cmd in Git Bash). If PATH is stale, "
-             "use the following absolute invocation in PowerShell only. In other shells "
-             "use the equivalent quoted executable and arguments without the PowerShell call operator."
-             f"\n\n```powershell\n{entry}\n```\n\n"
-             f"Use the same state directory across calls. See `{root / 'app/README.md'}` for limits.\n\n"
-             + skill[end:])
+    skill = (skill[:start] + "Use `ltr` on PATH. If unavailable, replace `ltr` in PowerShell with "
+             f"`{entry}`.\n" + skill[end:])
     return {
         "app/__main__.py": (SOURCE / "runner.py").read_bytes(),
         "app/guidance.py": (SOURCE / "guidance.py").read_bytes(),
         "app/display.py": (SOURCE / "display.py").read_bytes(),
         "app/evidence.py": (SOURCE / "evidence.py").read_bytes(),
+        "app/plans.py": (SOURCE / "plans.py").read_bytes(),
         "app/ltr.py": (SOURCE / "ltr.py").read_bytes(),
         "app/history.py": (SOURCE / "history.py").read_bytes(),
         "app/reporting.py": (SOURCE / "reporting.py").read_bytes(),
@@ -112,7 +133,7 @@ def files(root):
         "app/README.md": (SOURCE / "README.md").read_bytes(),
         "app/LICENSE": (SOURCE / "LICENSE").read_bytes(),
         "app/example.json": (SOURCE / "example.json").read_bytes(),
-        "bin/ltr.cmd": launcher.encode("utf-8"),
+        "bin/ltr.exe": launcher(interpreter),
         "skill/SKILL.md": skill.encode("utf-8"),
     }
 
@@ -162,7 +183,31 @@ def notify():
     send(0xffff, 0x001a, 0, ctypes.c_wchar_p("Environment"), 2, 1000, None)
 
 
-def run(action, root, key, host=None):
+def check_launchers(bin_dir, path, kind, managed):
+    """A stale shell may not include the last installer’s user PATH update."""
+    registry = winreg.ExpandEnvironmentStrings(path) if kind == winreg.REG_EXPAND_SZ else path
+    seen = set()
+    for directory in (*os.get_exec_path(), *registry.split(";")):
+        entry = directory.strip().strip('"')
+        if not entry:
+            continue
+        candidate = Path(entry)
+        try:
+            candidate = candidate.resolve()
+        except OSError:
+            pass
+        if candidate in seen:
+            continue
+        seen.add(candidate)
+        for ext in (".exe", ".com", ".cmd", ".bat", ".ps1"):
+            launcher = candidate / ("ltr" + ext)
+            if not launcher.is_file():
+                continue
+            if "bin/" + launcher.name not in managed or not os.path.samefile(candidate, bin_dir):
+                raise ValueError(f"another ltr command exists at {launcher}")
+
+
+def run(action, root, key, host=None, state_dir=None):
     target = root / "skill"
     marker = root / MARKER
     content = files(root) if action == "install" else {}
@@ -172,13 +217,19 @@ def run(action, root, key, host=None):
     path, kind = current
     bin_dir = str(root / "bin")
     parts = path.split(";") if path else []
-    matches = [i for i, p in enumerate(parts)
-               if os.path.normcase(os.path.expandvars(p.strip('"')).rstrip("\\/"))
-               == os.path.normcase(bin_dir)]
+
+    def matches_bin(entry):
+        entry = entry.strip('"')
+        if Path(entry) == Path(bin_dir):
+            return True
+        return (kind == winreg.REG_EXPAND_SZ and "%" in entry
+                and Path(winreg.ExpandEnvironmentStrings(entry)) == Path(bin_dir))
+
+    matches = [i for i, p in enumerate(parts) if matches_bin(p)]
     require(root.is_absolute() and root == root.resolve() and not any(c in str(root) for c in ";%"),
             "use a dedicated absolute directory without links, ';' or '%'")
     exists = os.path.lexists(root)
-    for item in [marker, target, root / "app", root / "bin", *(root / f for f in CURRENT_FILES)]:
+    for item in [marker, target, root / "app", root / "bin", *(root / f for f in CURRENT_FILES | CMD_FILES)]:
         if os.path.lexists(item):
             require(not item.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT,
                     f"refusing linked install file: {item}")
@@ -192,7 +243,7 @@ def run(action, root, key, host=None):
             "unexpected install manifest")
     managed = metadata["files"]
     require(set(managed) in (
-        set(), V1_FILES, V12_FILES, V13_FILES, METER_FILES, V130_FILES, R2_FILES, DISPLAY_FILES, CURRENT_FILES),
+        set(), V1_FILES, V12_FILES, V13_FILES, METER_FILES, V130_FILES, R2_FILES, DISPLAY_FILES, V132_FILES, CMD_FILES, CURRENT_FILES),
             "unexpected install manifest")
     # Install imported modules before publishing an entry point that needs them.
     names = sorted(managed.keys() | content.keys(), key=lambda k: (k == "app/__main__.py", k))
@@ -235,31 +286,23 @@ def run(action, root, key, host=None):
                     f"use original profile and skill directory for {h}")
     linked = {h: check_link(paths[h], target) for h in selected}
     require(len(set(paths.values())) == len(paths), "choose separate host skill directories")
+    if not removing:
+        check_launchers(bin_dir, path, kind, managed)
+    if state_dir is not None:
+        require(action == "install" and state_dir.is_absolute(), "install --state-dir requires an absolute path")
+        metadata["state_dir"] = str(state_dir.resolve())
     if action == "check":
+        require("bin/ltr.exe" in managed, "legacy launcher. Run install to upgrade")
         require(all(linked.values()) and matches and managed, "missing installation, skill or user PATH")
         for h in hosts:
             result = guidance.init("check", h)
             for note in result["notes"]:
                 say(note)
-            say(f"Verified {h} profile: {result['path']}")
-        subprocess.run([root / "bin/ltr.cmd", "--help"], check=True, cwd=root, stdout=subprocess.DEVNULL)
-        say("Verified user PATH, app files and selected skills.")
+            require(result["installed"], f"{h} instructions are {result['instructions'][h]}. Check the selected profile.")
+            say(f"{h} profile ({result['instructions'][h]}): {result['path']}")
+        subprocess.run([root / "bin/ltr.exe", "--help"], check=True, cwd=root, stdout=subprocess.DEVNULL)
+        say(f"Verified launcher {root / 'bin/ltr.exe'}, user PATH, app files and selected skills.")
         return
-    if not removing:
-        target_bin = root / "bin"
-        for directory in os.get_exec_path():
-            entry = os.path.expandvars(directory.strip().strip('"')).strip()
-            if not entry:
-                continue
-            candidate = Path(entry)
-            try:
-                resolved = candidate.resolve()
-            except OSError:
-                resolved = candidate
-            if resolved != target_bin and any(
-                    (candidate / ("ltr" + ext)).is_file()
-                    for ext in (".exe", ".com", ".cmd", ".bat", ".ps1")):
-                raise ValueError(f"another ltr command exists in {directory}")
     added = metadata["path_added"]
     if removing and added and matches:
         require(len(matches) == 1 and parts[matches[0]].casefold() == bin_dir.casefold(),
@@ -273,7 +316,7 @@ def run(action, root, key, host=None):
     hashes = {} if removing else {k: hashlib.sha256(v).hexdigest() for k, v in content.items()}
     profiles = {h: [str(homes[h]), str(paths[h])] for h in hosts}
     new = json.dumps(dict(files=hashes, path_added=added and not removing,
-                          hosts=hosts, profiles=profiles)).encode()
+                          hosts=hosts, profiles=profiles, state_dir=metadata.get("state_dir"))).encode()
     with ExitStack() as rollback:
         if not exists:
             require(not any(linked.values()) and not matches, "install path already referenced")
@@ -293,7 +336,7 @@ def run(action, root, key, host=None):
                 replace(root / name, desired)
                 rollback.callback(replace, root / name, previous[name])
         if not removing:
-            subprocess.run([root / "bin/ltr.cmd", "--help"], check=True, cwd=root, stdout=subprocess.DEVNULL)
+            subprocess.run([root / "bin/ltr.exe", "--help"], check=True, cwd=root, stdout=subprocess.DEVNULL)
             for h in hosts:
                 if not linked[h]:
                     guidance.mkdir(paths[h].parent, rollback)
@@ -318,19 +361,21 @@ def run(action, root, key, host=None):
         for note in item["notes"]:
             say(note)
     say("Uninstalled. Retained state and install marker." if removing else
-        f"Installed {root / 'bin/ltr.cmd'} ({', '.join(hosts) or 'CLI only'}). Restart selected hosts.")
+        f"Installed {root / 'bin/ltr.exe'} ({', '.join(hosts) or 'CLI only'}). Restart selected hosts.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["install", "check", "uninstall"], nargs="?", default="install")
+    parser.add_argument("--state-dir", type=Path, help="persistent default state directory (does not move batches)")
     parser.add_argument("--root", type=Path, default=DEFAULT)
     parser.add_argument("--host", choices=(*guidance.HOSTS, "all", "cli"),
                         help="set the installed host selection (default: existing selection, otherwise codex)")
     args = parser.parse_args()
     try:
+        say(f"Python {sys.version.split()[0]} x64 at {sys.executable}")
         rights = winreg.KEY_READ | (winreg.KEY_SET_VALUE if args.action != "check" else 0)
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, rights) as registry:
-            run(args.action, args.root, registry, args.host)
+            run(args.action, args.root, registry, args.host, args.state_dir)
     except (ValueError, TypeError, OSError, KeyError, subprocess.CalledProcessError) as exc:
         sys.exit(f"ltr setup: {exc}")

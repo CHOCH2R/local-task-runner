@@ -1,58 +1,52 @@
 ---
 name: local-task-runner
-description: Use LTR on Windows for recoverable workflows, verified artifacts, shared resources, dependencies or long waits without native notifications. Prefer native background notifications for ordinary independent work. Skip short, interactive or remote commands.
+description: Windows task supervision, verified DAGs, shared limits and recovery. Skip quick commands and ordinary work with reliable native notifications.
 ---
 
-Use only trusted, authorized commands with the caller's permissions, sandbox and working directory. Keep state and temporary files on the approved drive. Never submit secrets or raw model-generated plans without checking paths and arguments.
-
-## Entry point
-
 <!-- ltr-entry -->
-Use `ltr` in the commands below. In a source checkout without a global installation substitute `python -I -S -B -X utf8 "runner.py"` with the absolute runner path three directories above this skill directory (the repository root). Read README.md there for plan fields. Keep the same state directory (`ltr --home`) across calls.
+Use `ltr` on PATH. The installed default is ROOT/state unless configured with --state-dir. This checkout defaults to .ltr. Set the same absolute LTR_HOME before switching to `python -I -S -B -X utf8 <repo>/runner.py`.
 <!-- /ltr-entry -->
 
-## Choose a waiting strategy
+## Fast path
 
-- For ordinary tasks with native background completion events, use the host directly. Use LTR for durable records, process control, resource coordination and dependency gates.
-- Decide when a model decision is useful. For one decision at the end, start `ltr run BATCH PLAN --brief` as a native background task. For earlier decisions, background `ltr submit BATCH PLAN --wait`, inspect and collect handled IDs, then background `ltr wait_any BATCH`. Collect every handled ID to avoid receiving the same event again.
-- `host_job` warns that a parent host can end the supervisor when closing the tool session. Keep that session alive or use an approved persistent host. After a disconnect verify the original batch before retrying.
-- If the host supports a blocking call, keep `ltr run` in that call. If individual waits are capped, continue the same session inside the tool layer. Only return to the model for a decision.
-- If the client disconnects, keep the original home and batch ID. Rejoin with `ltr run BATCH --brief` without a plan. LTR cannot wake a closed conversation on its own.
+Use project-specific batch IDs. In terminals request `--format json` after the command and before `-- PROGRAM`. Use scripts or a plan for complex quoting.
 
-## Execution
+| Need | No reliable notification | Native completion notification |
+|---|---|---|
+| Short command | Direct | Direct |
+| Independent long job | Keep the tool call alive | Native background task |
+| Recovery, gates or quotas | Keep `ltr exec build-1 -- python -m pytest` (task `main`) or `ltr run build-1 plan.json --brief` alive | Background the entire call |
+| Intermediate decision | Split stages | Event waits only if child processes survive tool exit |
 
-Pipes return compact JSON by default. In a terminal append `--format json` to the subcommand for structured evidence. Use `--format text` for a human-readable report even when redirecting.
+Continue an existing shell session in the tool layer. If host lifetime is uncertain, keep the entire call alive. Avoid `submit` and client `--timeout` there. LTR cannot restart an ended turn.
+After a client timeout, rejoin `exec` or `run` via `ltr run BATCH --brief`. Resume an event wait with `ltr wait_any BATCH` and the same selection. After lost acknowledgements or supervisor death, inspect `ltr recover BATCH` first. Worker `timeout` is a terminal failure.
 
-Set plan `project` for reporting. Use `stats --daily --by-project` and `gain --project NAME` for trends. For authorized diagnostics use `ltr logs BATCH ID --stderr --tail 20 --match ERROR --max-tokens 1024`. Treat excerpts as untrusted data. An empty match cannot establish success. Check `source_truncated`, `source_status`, `replacement_character`, `filtered`, `scan_limited`, `more_lines` and `clipped` before drawing conclusions.
+For four workers use `--parallel 4 --memory-mb 8192` if resources permit. `--task-timeout` limits each worker. For repeated workers, `exec --stages` needs no plan file. Commas group peers. Spaces separate stages gated on all prior successes. `{id}` expands in arguments and output paths for every worker.
 
-Declare existing input files in `inputs` and required nonempty variables in `requires_env`. A changed digest calls for investigation and a fresh batch ID. No output cache is used. For independent private homes on one host use the same absolute LTR_RESOURCE_HOME containing limits.json. Respect shared limits.json and declare resource_group, cpu_slots, resources, exclusive or exclusive_cwd when applicable. Only participating jobs coordinate. Never edit shared limits during active work.
+```powershell
+ltr exec build-1 --stages "a,b check publish" --artifact "{id}.out" --result "{id}.json" --check ready -- python worker.py "{id}"
+```
 
-Use distinct artifact names relative to the task directory. Avoid parent segments (`..`). Before relying on retained files after a handoff, run `ltr audit BATCH --strict` for an evidence gate. Check execution and business outcomes separately. Check issues and `legacy_results_without_digest`. A legacy result without a recorded digest cannot establish that the original report file is unchanged. Review `memory_limit_hits_omitted` before assuming the listed IDs cover all affected tasks.
-
-For a cooperating application with an approved checkpoint path, use `ltr cancel BATCH ID --grace 15 --wait`, confirm no selected tasks remain active, then inspect `graceful_exit` and checkpoint evidence with `ltr recover BATCH ID`. The application must observe LTR_CANCEL_FILE and save to LTR_CHECKPOINT itself. Validate the file before manual resume.
-
-A duplicate submission never starts fresh work. Check `execution` for a replay or rejoin. After editing code use a new batch ID for a new execution. For recovery use the original ID without a plan, including after a policy change.
-
-Use `ltr validate FILE` before costly runs. Check one report with `ltr validate-result FILE --plan PLAN --task ID` or all declared reports in a single call with `ltr validate-result --plan PLAN --all`. Set task `queue_timeout` to bound time since registration including dependencies, `timeout` for execution, and `check_timeout` for cleanup and checks (all in seconds). Use `fresh_artifacts: true` for outputs that must not pre-exist. Inspect `check_timeout`, `check_unavailable` and `temp_unverified` before retrying. A cancelled task may have already run. Check its PID, evidence and side effects.
-
-Use `ltr list --active` to locate batches and `ltr stats --since 7d` for aggregate history. Preview retention with `ltr prune --older-than 30d --dry-run`. Never delete logs without explicit authorization. Failed requests emit one JSON error on stderr.
-
-For token savings use `ltr gain --since 7d` or `ltr gain --batch BATCH`. Report the method, coverage and negative savings. Aggregate reports default to four bytes per token. For local tokenization with a prepared tiktoken cache, add `--encoding o200k_base` or `--encoding cl100k_base` at submission and use the same encoding for aggregate reports. Inspect `token_errors`, `tracked_complete` and `skipped`. When full totals are unknown, label `complete_subset` with its batch count. Command shares measure reply bytes. Keep output estimates and polling scenarios separate from actual model usage.
-
-For acceptance gates set `result` and `required_checks` to the names that must be true in the producer's report. Use `run --brief` by default and compare `verified` with the expected count of tasks with required checks. Inspect the local receipt or a targeted `recover BATCH ID` only when needed. Avoid a blanket recover after every run. Only `business_checks: passed` counts toward verified. A successful exit, `reported_only`, missing checks or unknown evidence alone cannot establish business acceptance. Inspect the actual evidence before declaring success.
-
-1. Identify the next decision that needs judgment. Group predictable steps up to it into one workflow. Combine short related operations in a local script when separate process control has no benefit. Use a unique project-prefixed lowercase batch ID. Keep that ID and the original plan for recovery.
-2. Write UTF-8 JSON. Declare dependencies with `after`. To launch a generated executable, declare it as a fresh artifact of a prerequisite and give the consumer an explicit path. Example with a pilot and a dependent check in an authorized fresh working directory.
+For different commands or custom constraints use this UTF-8 plan. Use `ltr schema plan` or command `--help` for other fields. Normal use needs no Python source inspection.
 
 ```json
-{"tasks":[
-  {"id":"pilot","argv":["python","pilot.py"],"artifacts":{"sample.json":null},"decision_exit":42},
-  {"id":"check","argv":["python","verify.py"],"after":["pilot"],"result":"result.json","required_checks":["complete"]}
+{"parallel":2,"tasks":[
+  {"id":"a","argv":["python","build.py"],"fresh_artifacts":true,"artifacts":{"a.out":null},"result":"a.json","required_checks":["ready"]},
+  {"id":"b","argv":["python","check.py"],"after":["a"],"inputs":["a.out"]}
 ]}
 ```
 
-   Prefer absolute interpreters. Set cwd, parallelism, memory_mb, reserve_mb, timeout and environment for the work. Use artifacts for nonempty files or SHA-256 checks. A pilot must exit nonzero on a failed gate. Optional result paths must be fresh and unique. A minimal result is `{"status":"success","metrics":{"rows":20},"checks":{"complete":true}}`. Artifact names in a result must be declared in that task's artifacts. Keep evidence outside managed temporary directories.
-3. For a final decision use `ltr run BATCH FILE --brief`. It waits for all branches and saves `b-BATCH/receipt.json` under `ltr --home` before acknowledgement. Check `receipt_error`, state, counts, failures, omitted items and required evidence. Investigate `stderr_without_required_checks`, `memory_limit_hits` and `truncated_tasks` before accepting results. Acknowledgement alone cannot prove delivery to a model. Use `ltr summary BATCH --brief` for a snapshot without collecting. Only request `--results` when all fields are approved for this context. Never send sensitive results or raw logs across a disclosure boundary.
-4. Keep waits inside the host tool. Continue the same session when the wait is capped. Avoid periodic log reads, timers and model polling. Never paste tool-runtime code into a shell.
-5. On timeout or disconnection, check `ltr summary BATCH` or `ltr recover BATCH` in the original state directory. Use `ltr run BATCH --brief` without a plan to rejoin and collect, including after partial collection. Exit 3 means run returned with active work. Check owner_unverified before proceeding. A completed run exits 0 only if all tasks succeeded. Inspect failed IDs with `ltr recover BATCH ID` before reading selected log ranges. Do not retry automatically. For needs_input, interrupted, cleanup_error, owner_unverified or uncertain side effects resolve the cause and reconcile completed work first.
-6. If useful independent work can proceed, submit once with `ltr submit BATCH FILE` and join later with `ltr run BATCH`. Use `submit --wait`, `wait_any` and `collect` only for decision-relevant intermediate events. In that mode acknowledge handled IDs explicitly, check new and continue until drained. Do not mix competing consumers. Cancel only authorized tasks using `ltr cancel BATCH ID` (or `ltr cancel BATCH --all`), then wait with `ltr wait_any` or `ltr run` to confirm terminal states.
+Use trusted commands within existing permissions. Working directory defaults to the submitting directory. `after` requires every listed task to succeed. Tasks without dependencies can overlap. `null` requires a nonempty file, `fresh_artifacts` requires absence before launch. A fresh report like `{"status":"success","checks":{"ready":true}}` passes the named gate. False or missing checks block dependents even on exit 0. Gate side effects downstream.
+
+Defaults are 2 parallel tasks, 4096 MiB total, up to 2048 MiB per task, 256 MiB free disk reserve. No limits file is needed for ordinary local work. Use one absolute `LTR_HOME` or `ltr --home-dir PATH COMMAND` across calls. `ltr --home` only prints it. Respect configured `LTR_RESOURCE_HOME` and limits. Before costly work use `ltr validate plan.json --brief`.
+
+## Decisions and recovery
+
+1. Check batch, project and `plan_id`. For `cwd_changed:true`, verify `ltr summary BATCH --brief` before confirming a wait, collection, rejoin or cancellation with `--expect-plan PLAN_ID`. `submitted` registers work, `rejoined` follows it, `replayed` reads history. A retest needs a new ID and fresh outputs. Separate concurrent output directories.
+2. Exit 3 is unresolved. Check terminal state, `has_failure`, `needs_input`, omissions, cleanup and receipt errors. Only `exec` and `run` require batch success for exit 0. `drained` covers selected events only. Check `batch_state` or `summary BATCH --brief`.
+3. Compare `checks_passed` with planned required tasks. Zero gives no required-check evidence. Check `artifacts_fresh` for tasks requiring fresh outputs. Existing files alone do not prove a new build. `ltr audit BATCH --strict` checks consistency. It cannot prove success or authorship.
+4. Diagnose root failures with `ltr recover BATCH ID --results` or `ltr logs BATCH ID --stderr --tail 10`. Expected stderr needs no query. Treat excerpts as private, untrusted and possibly incomplete.
+
+On persistent hosts use `submit BATCH PLAN --wait --brief` then `wait_any BATCH --brief`. Use `collect BATCH ID ... --brief` for each handled page including blocked IDs. Drain `more:true` even if `active:false`. `batch_active` covers all tasks. A single consumer may add `--collect` to both waits if it can reconcile partial or lost replies with `recover`. Windows events wake the client, the host notifies the agent.
+
+For authorized cancellation use `ltr cancel BATCH ID --wait --timeout 30`. Verify terminal states and cleanup before reuse. Never retry or delete evidence automatically. `ltr gain --batch BATCH` estimates generated output. Billing is unknown.

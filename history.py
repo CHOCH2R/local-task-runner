@@ -12,7 +12,29 @@ import stat
 import sys
 import time
 
-from token_meter import measure
+from token_meter import MAX_BYTES, measure
+
+
+def receipt_status(folder, binding):
+    path = folder / "receipt.json"
+    try:
+        info = path.lstat()
+        if (not binding or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            return "unverified"
+        with path.open("rb") as stream:
+            opened = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1
+                    or not os.path.samestat(info, opened)):
+                return "unverified"
+            digest, size = binding
+            if opened.st_size != size or hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                return "changed"
+        return "verified"
+    except FileNotFoundError:
+        return "missing" if binding else "not_requested"
+    except OSError:
+        return "unverified"
 
 
 def age(value):
@@ -25,16 +47,28 @@ def linked(path):
     return bool(path.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
+class RegistrationPending(ValueError):
+    """The submitter has not committed an owner or any tasks."""
+
+
 def inventory(root, read_batch, skipped, batch=None, cutoff=None, unknown=None):
     if not root.exists():
         return
-    for folder in ([root / ("b-" + batch)] if batch else root.glob("b-*")):
+    folders = [root / ("b-" + batch)] if batch else root.glob("b-*")
+    yield from scan(folders, read_batch, skipped, cutoff, unknown, explicit=bool(batch))
+
+
+def scan(folders, read_batch, skipped, cutoff=None, unknown=None, *, explicit=False, pending=None):
+    for folder in folders:
         try:
             if not re.fullmatch(r"b-[a-z0-9][a-z0-9_-]{0,63}", folder.name):
                 skipped["unmanaged"] += 1
                 continue
             db = folder / "state.db"
-            info = db.lstat() if os.path.lexists(db) else None
+            try:
+                info = db.lstat()
+            except FileNotFoundError:
+                info = None
             if (linked(folder) or info is None or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
                     or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
                 if unknown is not None:
@@ -46,6 +80,13 @@ def inventory(root, read_batch, skipped, batch=None, cutoff=None, unknown=None):
                 skipped["outside_window"] += 1
                 continue
             summary, tasks = item
+        except RegistrationPending:
+            if explicit:
+                raise
+            skipped["registration_pending"] += 1
+            if pending is not None:
+                pending.append(folder.name[2:])
+            continue
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, sqlite3.Error):
             if unknown is not None:
                 unknown.append(folder.name[2:])
@@ -66,7 +107,7 @@ def valid_times(started, task, now):
     ended, received, consumed = task["ended"], task["received"], task["consumed"]
     stamps = (started, ended, consumed) if received is None else (started, ended, received, consumed)
     return (all(type(t) in (int, float) and math.isfinite(t) and 0 < t <= now for t in stamps)
-            and list(stamps) == sorted(stamps))
+            and all(earlier <= later + 1 for earlier, later in zip(stamps, stamps[1:])))
 
 
 def prune_logs(folder, batch, tasks, cutoff, dry_run, skipped):
@@ -81,9 +122,25 @@ def prune_logs(folder, batch, tasks, cutoff, dry_run, skipped):
     if not all(valid_times(batch["started"], t, now) for t in tasks):
         skipped["invalid_timestamps"] += 1
         return 0, 0
-    if batch["ended"] >= cutoff:
+    # Tolerate subsecond wall-clock corrections, but always age from the
+    # newest observation so clock skew can never shorten the retention period.
+    if max(batch["started"], batch["ended"], *(t[k] or 0 for t in tasks for k in ("received", "consumed"))) >= cutoff:
         skipped["recent"] += 1
         return 0, 0
+    meter = folder / "gain.db"
+    if os.path.lexists(meter):
+        try:
+            if linked(meter) or meter.lstat().st_nlink != 1:
+                raise ValueError("invalid meter")
+            with closing(sqlite3.connect(meter.as_uri() + "?mode=ro", uri=True, timeout=3)) as db:
+                if meter_encoding(db) and not os.path.lexists(folder / "gain.incomplete"):
+                    pending = {r[0] for r in db.execute("SELECT id FROM output WHERE tokens IS NULL AND reason IS NULL")}
+                    if any(t["id"] in pending and "stdout_bytes" in t for t in tasks):
+                        skipped["uncounted_logs"] += 1
+                        return 0, 0
+        except (OSError, sqlite3.Error, ValueError):
+            skipped["unreadable_meter"] += 1
+            return 0, 0
     files = size = 0
     for task in tasks:
         if "pid" not in task:
@@ -102,10 +159,17 @@ def prune_logs(folder, batch, tasks, cutoff, dry_run, skipped):
                     skipped["unmanaged_file"] += 1
                     continue
                 if not dry_run:
-                    path.unlink()
+                    with closing(sqlite3.connect((folder / "state.db").as_uri() + "?mode=rw",
+                                                 uri=True, timeout=3)) as db, db:
+                        db.execute("BEGIN IMMEDIATE")
+                        db.execute("CREATE TABLE IF NOT EXISTS pruned (task TEXT, stream TEXT, stamp REAL,"
+                                   "PRIMARY KEY(task,stream))")
+                        db.execute("INSERT INTO pruned VALUES (?,?,?)",
+                                   (task["id"], stream[:-4], time.time()))
+                        path.unlink()
                 files += 1
                 size += info.st_size
-        except OSError:
+        except (OSError, sqlite3.Error):
             skipped["io_error"] += 1
     return files, size
 
@@ -137,7 +201,7 @@ def check_encoding(folder, encoding):
         info = path.lstat()
         if (stat.S_ISREG(info.st_mode) and info.st_nlink == 1
                 and not info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
-            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=3)) as db:
                 if meter_encoding(db) == encoding:
                     return
     raise ValueError("batch already registered with a different or unavailable token meter")
@@ -152,7 +216,7 @@ def start_meter(folder, tasks, encoding=None):
             # A lost submitter may have committed the meter but not the owner.
             # Reuse only an empty matching meter. Never rewrite another file.
             if not linked(path) and path.lstat().st_nlink == 1:
-                with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+                with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=3)) as db:
                     if (meter_encoding(db) == encoding
                             and not db.execute("SELECT 1 FROM call LIMIT 1").fetchone()
                             and dict(db.execute("SELECT id,program FROM output")) == programs):
@@ -190,15 +254,32 @@ def record_usage(folder, command, line, wait_ms):
             return
         pending = [r[0] for r in db.execute(
             "SELECT id FROM output WHERE tokens IS NULL AND reason IS NULL")]
-        # No SQLite transaction is held during tokenization.
-        tokens, counts, reason = measure(folder, encoding, line, pending)
-        db.execute("INSERT INTO call VALUES (?,?,?,?,?)",
-                   (command, size, wait_ms, tokens, reason))
+        # A reply cannot be reconstructed. Commit it before counting logs.
+        request = {folder.name: pending} if pending else {}
+        recorded = False
+        counts = []
+        error = None
+        for batch, key, value, issue in measure(folder.parent, encoding, line, request):
+            if batch == "reply":
+                db.execute("INSERT INTO call VALUES (?,?,?,?,?)", (command, size, wait_ms, value, issue))
+                db.commit()
+                recorded = True
+                error = issue
+            elif key is None:
+                error = issue
+            elif cacheable(value, issue):
+                counts.append((value, issue, key))
+        if not recorded:
+            error = error or "reply_not_counted"
+            db.execute("INSERT INTO call VALUES (?,?,?,?,?)", (command, size, wait_ms, None, error))
         db.executemany("""UPDATE output SET tokens=?,reason=?
-                          WHERE id=? AND tokens IS NULL AND reason IS NULL""",
-                       [(value, issue, key) for key, (value, issue) in counts.items()])
-        if reason:
-            print(f'{{"warning":"{reason}"}}', file=sys.stderr)
+                          WHERE id=? AND tokens IS NULL AND reason IS NULL""", counts)
+        if error:
+            print(f'{{"warning":"{error}"}}', file=sys.stderr)
+
+
+def cacheable(value, issue):
+    return value is not None or issue in ("binary", "truncated", "too_large", "invalid_utf8")
 
 
 def estimate(raw, returned, raw_tokens, returned_tokens):
@@ -216,28 +297,57 @@ def group_key(batch, args):
     return project
 
 
-def count_pending(group, encoding, persist, skipped):
-    """Share one bounded tokenizer startup across nearby completed batches."""
-    request = {folder.name: keys for folder, _, _, _, _, keys in group if keys}
+def packets(group):
+    """Pack across batches and within one batch without splitting a stream."""
+    request = defaultdict(list)
+    size = 0
+    for folder, _, rows, _, _, keys in group:
+        pending = set(keys)
+        for row in rows:
+            if row["id"] not in pending:
+                continue
+            amount = row["stdout_bytes"] + row["stderr_bytes"]
+            if request and size + amount > MAX_BYTES:
+                yield request
+                request = defaultdict(list)
+                size = 0
+            request[folder.name].append(row["id"])
+            size += amount
     if request:
-        _, results, error = measure(group[0][0].parent, encoding, "", request)
-    for folder, batch, rows, outputs, calls, keys in group:
-        if keys:
-            counts, reason = results.get(folder.name, ({}, error))
+        yield request
+
+
+def count_pending(group, encoding, persist, skipped):
+    """Preserve completed counts even if a later task exceeds its budget."""
+    root = group[0][0].parent
+    meters = {folder.name: outputs for folder, _, _, outputs, _, _ in group}
+    for request in packets(group):
+        results = defaultdict(dict)
+        errors = {}
+        for batch, key, value, issue in measure(root, encoding, None, request):
+            if key is None:
+                errors[batch] = issue
+            else:
+                results[batch][key] = value, issue
+        for batch, keys in request.items():
+            outputs = meters[batch]
+            counts = results[batch]
+            reason = errors.get(batch, errors.get(None, "not_counted"))
             for key in keys:
                 outputs[key] = (outputs[key][0], *counts.get(key, (None, reason)))
             if persist and counts:
-                path = folder / "gain.db"
+                path = root / batch / "gain.db"
                 try:
                     if linked(path) or path.lstat().st_nlink != 1:
                         raise OSError("invalid meter")
-                    with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=1)) as db, db:
-                        db.executemany("""UPDATE output SET tokens=? WHERE id=? AND encoding=?
+                    with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=3)) as db, db:
+                        db.executemany("""UPDATE output SET tokens=?,reason=? WHERE id=? AND encoding=?
                                           AND tokens IS NULL AND reason IS NULL""",
-                                       [(value, key, encoding) for key, (value, issue) in counts.items()
-                                        if value is not None and not issue])
+                                       [(value, issue, key, encoding) for key, (value, issue) in counts.items()
+                                        if cacheable(value, issue)])
                 except (OSError, sqlite3.Error):
                     skipped["cache_write_failed"] += 1
+    for folder, batch, rows, outputs, calls, _ in group:
         yield folder, batch, rows, outputs, calls
 
 
@@ -265,7 +375,7 @@ def gain(batches, args, skipped):
                     unmetered_bytes += sum(r.get("stdout_bytes", 0) + r.get("stderr_bytes", 0)
                                            for r in rows)
                     continue
-                with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+                with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=3)) as db:
                     db.execute("BEGIN")
                     recorded = meter_encoding(db)
                     if args.batch and encoding is None:
@@ -295,7 +405,7 @@ def gain(batches, args, skipped):
                     and outputs[r["id"]][1:] == (None, None)]
             pending = set(keys)
             size = sum(r["stdout_bytes"] + r["stderr_bytes"] for r in rows if r["id"] in pending)
-            if group_rows and pending_bytes + size > 4 * 1024 * 1024:
+            if group_rows and pending_bytes + size > MAX_BYTES:
                 yield from count_pending(group_rows, encoding, args.cache_counts, skipped)
                 group_rows.clear()
                 pending_bytes = 0
@@ -310,24 +420,12 @@ def gain(batches, args, skipped):
 
     for folder, batch, rows, outputs, calls in metered():
         tracked += 1
-        receipt = folder / "receipt.json"
-        try:
-            if "receipt_digest" in batch or os.path.lexists(receipt):
-                info = receipt.lstat()
-                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
-                        or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
-                        or info.st_size != batch.get("receipt_size")):
-                    raise ValueError("unverified receipt")
-                with receipt.open("rb") as stream:
-                    finfo = os.fstat(stream.fileno())
-                    if (not stat.S_ISREG(finfo.st_mode) or finfo.st_nlink != 1
-                            or not os.path.samestat(info, finfo)
-                            or finfo.st_size != batch.get("receipt_size")
-                            or hashlib.file_digest(stream, "sha256").hexdigest() != batch["receipt_digest"]):
-                        raise ValueError("receipt changed")
-                receipt_bytes += info.st_size
-                receipts += 1
-        except (OSError, ValueError):
+        binding = (batch["receipt_digest"], batch["receipt_size"]) if "receipt_digest" in batch else None
+        status = receipt_status(folder, binding)
+        if status == "verified":
+            receipt_bytes += binding[1]
+            receipts += 1
+        elif status != "not_requested":
             skipped["unverified_receipt"] += 1
         bucket = Counter()
         bucket["batches"] += 1
@@ -440,10 +538,40 @@ def gain(batches, args, skipped):
     return result
 
 
+def list_batches(root, args, read_batch):
+    # Each reader owns its SQLite connections and counters. Only summaries
+    # cross threads. Keep writes, pruning and evidence audits sequential.
+    def partition(folders):
+        skipped = Counter()
+        pending = []
+        rows = [b for _, b, _ in scan(folders, read_batch, skipped, pending=pending)
+                if (not args.project or b["project"] == args.project) and (not args.active or b["active"])]
+        return rows, skipped, pending
+
+    folders = list(root.glob("b-*"))
+    if len(folders) < 32:
+        items, skipped, pending = partition(folders)
+    else:
+        from concurrent.futures import ThreadPoolExecutor
+        items, skipped, pending = [], Counter(), []
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for rows, excluded, registering in pool.map(partition, (folders[i::4] for i in range(4))):
+                items.extend(rows)
+                skipped.update(excluded)
+                pending.extend(registering)
+    items.sort(key=lambda b: (b["started"] or 0, b["batch"]), reverse=True)
+    result = dict(batches=items[:args.limit], total=len(items), skipped=skipped)
+    if pending:
+        result["pending_registration"] = sorted(pending)[:args.limit]
+    return result
+
+
 def history(root, args, read_batch):
     skipped = Counter()
     if args.command == "gain":
         read_batch = partial(read_batch, metering=True)
+    elif args.command == "list":
+        return list_batches(root, args, partial(read_batch, listing=True))
     since = getattr(args, "since", None)
     cutoff = time.time() - since if since is not None else None
     batches = inventory(root, read_batch, skipped, getattr(args, "batch", None), cutoff)
@@ -451,10 +579,6 @@ def history(root, args, read_batch):
         batches = (item for item in batches if item[1]["project"] == args.project)
     if args.command == "gain":
         return gain(batches, args, skipped)
-    if args.command == "list":
-        items = [b for _, b, _ in batches if not args.active or b["active"]]
-        items.sort(key=lambda b: (b["started"] or 0, b["batch"]), reverse=True)
-        return dict(batches=items[:args.limit], total=len(items), skipped=skipped)
     if args.command == "prune":
         cutoff = time.time() - args.older_than
         dry_run = args.dry_run or not args.logs_only

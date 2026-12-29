@@ -6,7 +6,7 @@
 
 LTR은 빌드, 테스트, 데이터 처리 및 시뮬레이션을 관리합니다. 독립적인 작업은 병렬로 실행하고 선행 검사를 통과한 뒤에만 후속 작업을 시작합니다. CLI와 Codex 스킬은 같은 로컬 기록을 사용합니다.
 
-**[Windows용 다운로드 · v1.3.2](https://github.com/CHOCH2R/ltr/releases/download/v1.3.2/ltr-1.3.2-windows.zip)** · [릴리스 노트](https://github.com/CHOCH2R/ltr/releases/latest) · [검증 및 비교 기록](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT 라이선스](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[Windows용 다운로드 · v1.3.4](https://github.com/CHOCH2R/ltr/releases/download/v1.3.4/ltr-1.3.4-windows.zip)** · [릴리스 노트](https://github.com/CHOCH2R/ltr/releases/latest) · [검증 및 비교 기록](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT 라이선스](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
 ![동시에 시작한 quick과 slow가 각각 약 1초와 5초 후에 끝납니다.](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
@@ -20,7 +20,7 @@ LTR은 빌드, 테스트, 데이터 처리 및 시뮬레이션을 관리합니�
 
 필수 환경: **Windows 10/11 (x64)**, **64비트 CPython 3.11+**(`py -3` 또는 `python.exe`), 로컬 NTFS 폴더.
 
-1. ZIP을 풀고 일반 사용자 계정에서 **`install.cmd`**를 더블클릭합니다.
+1. ZIP 압축을 풀고 PowerShell에서 `.\install.cmd`를 실행하세요.
 2. 터미널과 Codex를 완전히 재시작한 뒤 새 PowerShell에서 확인하세요.
    ```powershell
    ltr --version
@@ -31,10 +31,10 @@ LTR은 빌드, 테스트, 데이터 처리 및 시뮬레이션을 관리합니�
 Git이 편하다면 PowerShell 한 줄로 끝:
 
 ```powershell
-git clone --depth 1 --branch v1.3.2 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.3.4 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
-소스에서 처음 설치할 때 기본값은 Codex입니다. 호스트 선택 옵션 [`install.cmd --host`](../README.md#global-codex-instructions)
+소스에서 처음 설치할 때 기본값은 Codex입니다. 호스트 선택 옵션 [`.\install.cmd --host`](../README.md#global-codex-instructions)
 
 기본 경로는 `%LOCALAPPDATA%\local-task-runner`이며 **사용자 PATH**에만 `bin`을 추가하고 [Codex 사용자 스킬 폴더](https://developers.openai.com/codex/skills/)에 NTFS 정션을 만듭니다(시스템 PATH, 저장소의 `AGENTS.md`, `config.toml`은 건드리지 않습니다). 다른 드라이브(`D:`/`E:`)에 설치하려면 압축을 푼 폴더에서 아래 명령을 대신 실행하세요(프로젝트 밖의 `;`·`%` 없는 새 개인 폴더를 지정하고 이후에도 같은 `--root` 사용):
 
@@ -45,7 +45,15 @@ python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 
 ## 두 작업의 병렬 실행
 
-[동봉된 예제](https://github.com/CHOCH2R/ltr/blob/main/example.json)에서는 `quick`(약 1초)과 `slow`(약 5초)가 동시에 출발합니다. `quick`이 끝나자마자 `submit --wait`가 결과를 돌려주고, 그사이 `slow`는 뒤에서 계속 돕니다. 창을 닫아도 `ltr recover demo-1`로 그대로 복구됩니다.
+**빠른 안내** · [v1.3.4](../README.md#command-reference)
+
+중간 결과는 세션이 유지될 때만 받으세요. 확실하지 않으면 `ltr run demo-1 example.json --brief`를 끝까지 실행하세요.
+
+[`ltr exec BATCH -- PROGRAM`](../README.md#run-without-a-plan-file) · `--stages "a,b c"` · `wait_any BATCH --brief --limit 16` · `more:true` → `collect BATCH ID...` → `wait_any BATCH --brief` · `recover BATCH ID --results`
+
+`ltr host` · `host_job` · `LTR_HOME` · `fresh_artifacts: true` · `--match-file` · `checks_required` · `checks_passed`
+
+`timed_out: true` → `3` · `active` / `batch_active` · `ltr cancel BATCH ID --wait --timeout 30`
 
 **Codex에게 바로 시키기:**
 
@@ -54,10 +62,8 @@ python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 **PowerShell에서 직접 실행하기**(`example.json` 사본은 설치 폴더의 `app/`에도 있습니다):
 
 ```powershell
-ltr submit demo-1 example.json --wait
-ltr collect demo-1 quick
-ltr wait_any demo-1
-ltr collect demo-1 slow
+ltr submit demo-1 example.json --wait --brief --collect
+ltr wait_any demo-1 --brief --collect
 ltr summary demo-1 --brief
 ```
 
@@ -67,7 +73,7 @@ ltr summary demo-1 --brief
 
 터미널에는 읽기 쉬운 텍스트가, 출력을 리디렉션하면 한 줄의 JSON이 표시됩니다. `--format text` 또는 `--format json`으로 형식을 지정하세요. 오류는 `stderr`로 출력됩니다. 설치 없이 소스에서 바로 돌릴 때는 `ltr` 대신 `python -I -S -B -X utf8 runner.py`를 사용하세요(기본 상태 폴더는 `.ltr`).
 
-[명령 및 필드 참조 문서(영문) · 1.3.2](../README.md#command-reference)
+[명령 및 필드 참조 문서(영문) · 1.3.4](../README.md#command-reference)
 
 ```powershell
 ltr run demo-3 example.json --brief
@@ -103,23 +109,23 @@ ltr run demo-3 --brief
 | `ltr handoff --project NAME --output FILE`, `ltr reconcile FILE` | 프로젝트 인계 및 변경 사항 확인 |
 | `ltr cancel BATCH ID --grace 15 --wait` | 취소 요청 후 종료 대기 * |
 
-\* v1.3.2 · `install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
+\* v1.3.4 · `.\install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
 
 `limits.json` · 공유 리소스 한도 설정 (`cpu_slots`, `memory_mb`, `resources`).
 
-- `run`을 제외한 종료 코드 `0`은 요청 처리 완료만 의미하므로 각 작업의 `state`를 꼭 확인하세요.
+- `run`과 `exec`을 제외한 종료 코드 `0`은 요청 처리 완료만 의미하므로 각 작업의 `state`를 꼭 확인하세요.
 - `submit --wait`과 `wait_any`는 `--merge-ms`(기본 `200`)로 근접 완료를 묶어 줍니다. 모든 대기는 `--timeout`(초)을 지원합니다(`timed_out:true`는 클라이언트 대기만 종료).
 - ID: `a-z`, `0-9`, `_`, `-` 조합 1~64자(영문 소문자 또는 숫자 시작).
 
 ### 선택적 구조화 결과 (`result`)
 
-작업이 UTF-8 JSON 리포트를 직접 남긴다면 `"result": "result.json"`을 선언하세요.
+작업이 UTF-8 JSON 리포트를 직접 남긴다면 `"result": "result.json", "artifacts": {"out/report.json": null}`을 선언하세요.
 
 ```json
 {"status":"success","metrics":{"rows":304},"checks":{"complete":true},"artifacts":["out/report.json"]}
 ```
 
-필수는 `status`(`"success"`)뿐입니다. `cwd` 내부의 새 상대 경로(링크 불가)여야 하며 최대 64 KiB, 유한 수치 `metrics` 128개, 불리언 `checks`(전부 `true`) 128개까지 허용됩니다. 검증 실패 시 `invalid_result`가 되어 후속 작업을 막습니다. 저장된 스냅샷은 `run --results` / `summary --results`를 명시할 때만 포함됩니다.
+필수는 `status`(`"success"`)뿐입니다. `cwd` 내부의 새 상대 경로(링크 불가)여야 하며 최대 64 KiB, 유한 수치 `metrics` 128개, 불리언 `checks`(전부 `true`) 128개까지 허용됩니다. 검증 실패 시 `invalid_result`가 되어 후속 작업을 막습니다. `run --results` · `summary --results` · `recover BATCH ID --results`
 
 ## 나만의 계획 작성하기
 
@@ -139,12 +145,14 @@ UTF-8 JSON 파일을 저장하거나 `-`로 표준 입력을 사용하세요. �
       "timeout": 3600,
       "env": {"OMP_NUM_THREADS": "2"},
       "memory_mb": 2048,
+      "fresh_artifacts": true,
       "artifacts": {"out/report.json": null}
     },
     {
       "id": "check",
       "argv": ["python", "verify.py"],
       "after": ["build"],
+      "inputs": ["out/report.json"],
       "decision_exit": 42
     }
   ]

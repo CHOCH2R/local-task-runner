@@ -184,10 +184,14 @@ class Job:
         self.grace_until = None
         self.stopping = False
         self.cooperative_exit = False
+        self.termination_reason = None
         env.update(TEMP=str(self.tmp), TMP=str(self.tmp), TMPDIR=str(self.tmp),
                    LTR_CANCEL_FILE=str(self.cancel_file))
         env.pop("LTR_RESULT_FILE", None)
+        env.pop("LTR_REQUIRED_CHECKS", None)
         if "result" in task:
+            # Check names cannot contain commas.
+            env["LTR_REQUIRED_CHECKS"] = ",".join(task.get("required_checks", ()))
             env["LTR_RESULT_FILE"] = os.path.normpath(os.path.join(task["cwd"], task["result"]))
         env.pop("LTR_CHECKPOINT", None)
         if "checkpoint" in task:
@@ -264,6 +268,7 @@ class Job:
 
     def drain(self, fd, path, limit):
         total = 0
+        header = b""
         tail = b""
         digest = hashlib.sha256()
         # Only this suffix can be overwritten by the marker and 64 KiB tail.
@@ -273,6 +278,8 @@ class Job:
             with os.fdopen(fd, "rb", buffering=0) as source, path.open("xb") as out:
                 while chunk := source.read(65536):
                     self.logs[path.stem + "_last_output"] = time.time()
+                    if total < 2:
+                        header += chunk[:2 - total]
                     if total < limit:
                         retained = chunk[:limit - total]
                         out.write(retained)
@@ -281,24 +288,36 @@ class Job:
                         suffix.extend(retained[prefix:])
                     total += len(chunk)
                     if total > limit and self.overflow == "terminate":
-                        self.problem = "log_limit"
+                        self.termination_reason = self.problem = "log_limit"
                         check(terminate(self.job, 1))  # Terminate before closing the pipe.
                         break
                     if total > limit - 65536:
-                        tail = (tail + chunk)[-65536:]
+                        tail = chunk if len(chunk) == 65536 else tail[len(chunk) - 65536:] + chunk
                 if total > limit and self.overflow != "terminate":
-                    tail_len = len(tail)
+                    wide = header == b"\xff\xfe"
+                    if wide:
+                        # Keep complete code units and never start with a low surrogate.
+                        tail = tail[total % 2:]
+                        if 0xdc <= tail[1] <= 0xdf:
+                            tail = tail[2:]
                     marker = b""
                     while True:
-                        omitted = total - (limit - len(marker))
-                        next_marker = f"\n--- [ltr: truncated {omitted} bytes] ---\n".encode("ascii")
-                        if next_marker == marker:
+                        head = limit - len(marker) - len(tail)
+                        if wide:
+                            head -= head % 2
+                            if 0xd8 <= suffix[head - stable - 1] <= 0xdb:
+                                head -= 2
+                        omitted = total - head - len(tail)
+                        next_marker = f"\n--- [ltr: truncated {omitted} bytes] ---\n".encode(
+                            "utf-16-le" if wide else "ascii")
+                        if len(next_marker) == len(marker):
+                            marker = next_marker
                             break
                         marker = next_marker
-                    splice = marker + tail if limit > len(marker) + tail_len else tail
-                    out.seek(limit - len(splice))
-                    out.write(splice)
-                    suffix[-len(splice):] = splice
+                    out.seek(head)
+                    out.write(marker + tail)
+                    out.truncate()
+                    suffix[head - stable:] = marker + tail
             digest.update(suffix)
             self.logs[path.stem + "_sha256"] = digest.hexdigest()
         except OSError as exc:
@@ -334,13 +353,16 @@ class Job:
                 signalled = wait([self.process, self.stop], min(INFINITE - 1, math.ceil(remaining * 1000)))
                 if signalled:
                     if wait([self.process], 0):
-                        self.cooperative_exit = self.grace_until is not None
+                        grace = self.grace_until
+                        self.cooperative_exit = grace is not None and time.monotonic() <= min(deadline, grace)
                         break
                     if self.stopping:
+                        self.termination_reason = self.termination_reason or self.reason
                         break
                     continue  # New grace deadline. The normal timeout still applies.
                 if time.monotonic() >= end:
                     self.reason = "timeout" if end == deadline else "cancelled"
+                    self.termination_reason = self.termination_reason or self.reason
                     break
             self.elapsed = time.monotonic() - self.started
             check(terminate(self.job, 1))
@@ -358,10 +380,11 @@ class Job:
             self.stop = None
 
     def begin_finish(self, reason):
+        self.reason = self.reason or reason
         self.stop_guard()
         if self.guard_error:
             raise self.guard_error
-        self.reason = self.reason or reason or ("cancelled" if self.grace_until is not None else None)
+        self.reason = self.reason or ("cancelled" if self.grace_until is not None else None)
         self.deadline = time.monotonic() + 10
 
     def finish(self):
@@ -378,8 +401,12 @@ class Job:
                       launched=time.time() - (time.monotonic() - self.started),
                       cpu_ms=round((stats.user + stats.system) / 10000, 2),
                       peak_bytes=self.query(9, Limits).peak_job, **self.logs)
+        if self.termination_reason:
+            result["termination_reason"] = self.termination_reason
         if self.grace_until is not None:
-            result["graceful_exit"] = self.cooperative_exit
+            voluntary = self.cooperative_exit and self.termination_reason is None
+            result["exited_during_grace"] = voluntary
+            result["graceful_exit"] = voluntary and code.value == 0
         message, key, payload = DWORD(), SIZE(), LPVOID()
         while dequeue(self.port, c.byref(message), c.byref(key), c.byref(payload), 0):
             if message.value == 10:  # JOB_OBJECT_MSG_JOB_MEMORY_LIMIT

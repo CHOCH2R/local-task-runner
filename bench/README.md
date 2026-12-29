@@ -1,5 +1,31 @@
 # Local workflow comparison
 
+## v1.3.4 comparisons
+
+Use a clean v1.3.2 source export at `E:\bench\old` and a private writable directory on NTFS. Run from the current checkout with 64-bit Windows Python 3.11 or newer. Do not enable Python optimization. The scorers use assertions.
+
+```powershell
+python -S -B bench/events.py --baseline E:\bench\old --work-dir E:\bench
+python -S -B bench/capacity.py --baseline E:\bench\old --work-dir E:\bench
+```
+
+The events driver measures complete replies and verifies preserved digests. The capacity driver times a single dispatch pass under a held slot, with a different request and a release check outside the timed region. Side 0 is the older source. See [results and limits](../VALIDATION.md).
+
+The following opt-in trial consumes **three paid Codex sessions** by default, one per condition. Use `--arm choice`, `--arm shell` or `--arm ltr` for one. `--case publish` selects the clean pipeline. The extra `--arm stages` condition explicitly requests the staged command. Use `--source PATH` only with a trusted checkout. The driver executes its installer payload builder locally without editing registry or profiles. The agent can write a driver or plan in an isolated workspace. Only run on a machine authorized for the workload, with sufficient local disk space. Keep the workspace and event transcripts private.
+
+```powershell
+python -S -B bench/choice.py --live --case reject --work-dir E:\bench
+```
+
+For a matched planning comparison, use the same driver for both checkouts. Each command below consumes one session. Repeat three times per condition. Use a trusted source export of `bccdcbe` for the original payload.
+
+```powershell
+python -S -B bench/choice.py --live --arm ltr --source E:\bench\bccdcbe --work-dir E:\bench
+python -S -B bench/choice.py --live --arm ltr --work-dir E:\bench
+```
+
+The planning trial supplies the Windows installation payload with a project copy of its rendered Skill. The prompt explicitly points to this copy. It does not install global host rules or test automatic discovery. All arms invoke the same wrapper, which records each worker process exit code in an exclusive file and returns it unchanged. Scoring also checks independent row and sum oracles, overlap, order, launch counts, report checks, final answers and the LTR task ledger when applicable. The ledger must bind the intended stage edges, report paths, artifact and ready gates. A six-task run counts as staged only if the first metered call was `exec`. `source_queries` counts completed shell commands whose command text references runtime Python filenames. This heuristic cannot detect all file access. `tool_chars` counts characters in recorded command output, including shell profile diagnostics. Neither metric is a token count.
+
 ## Paired local timings
 
 Use a separate source export of [4183d3e](https://github.com/CHOCH2R/ltr/commit/4183d3e1509e0ab1c8c75b096d0d176422921a73) as the baseline. Create a private work directory first. From the candidate checkout on Windows, run

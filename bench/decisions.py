@@ -34,21 +34,26 @@ def sample(mode, folder, duration):
         return json.loads(p.stdout)
 
     if mode.startswith("ltr"):
+        seen = set()
         if mode == "ltr-events":
             result = command("submit", "sample", "plan.json", "--wait", "--merge-ms", "0")
             while True:
                 events += 1
                 for task in result["tasks"]:
+                    assert task["id"] not in seen
+                    seen.add(task["id"])
                     if task["id"] == "early":
                         assert task["exit_code"] == 7
                         observed = time.perf_counter()
-                command("collect", "sample", *(t["id"] for t in result["tasks"]))
+                ids = [t["id"] for t in result["tasks"]]
+                ack = command("collect", "sample", *ids)
+                assert [t["id"] for t in ack["tasks"] if t["new"]] == ids
                 if not result["active"]:
                     break
                 result = command("wait_any", "sample", "--merge-ms", "0")
         else:
             result = command("run", "sample", "plan.json", "--brief", expected=1)
-            assert result["failures"][0]["exit_code"] == 7
+            assert result["failures"][0]["exit_code"] == 7 and result["collected_now"] == 2
             events = 1
             observed = time.perf_counter()
     else:
@@ -74,6 +79,13 @@ def sample(mode, folder, duration):
                 events = 1
                 observed = time.perf_counter()
     end = time.perf_counter()
+    if mode.startswith("ltr"):
+        rows = command("recover", "sample")["tasks"]
+        assert len(rows) == 2 and all(t["consumed"] for t in rows)
+        assert {t["id"]: (t["state"], t["exit_code"]) for t in rows} == {
+            "early": ("failed", 7), "other": ("succeeded", 0)}
+        if mode == "ltr-events":
+            assert seen == {"early", "other"}
     failure = float((folder / "early").read_text())
     assert (folder / "other").is_file() and observed >= failure
     return dict(mode=mode, seconds=round(end - start, 3), first_error_delay=round(observed - failure, 3),

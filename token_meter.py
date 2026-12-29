@@ -19,58 +19,56 @@ ENCODINGS = {
 MAX_BYTES = 4 * 1024 * 1024
 
 
-def measure(folder, encoding, line, pending):
-    """Bound optional work and keep the response out of command lines and files."""
+def measure(root, encoding, line, pending):
+    """Stream the reply first, then complete task counts. Never persist text."""
     if encoding not in ENCODINGS:
-        return None, {}, "unknown_encoding"
+        yield None, None, None, "unknown_encoding"
+        return
     if line is not None and len(line.encode("utf-8")) > MAX_BYTES:
+        yield "reply", None, None, "reply_too_large"
         line = None
     payload = json.dumps([line, pending]).encode()
+    # Launch the real interpreter. Killing a Windows venv redirector would
+    # leave its Python child holding both pipes beyond the timer.
+    packages = os.getenv("LTR_TOKENIZER_SITE")
+    if packages and (not Path(packages).is_absolute() or not Path(packages).is_dir()):
+        yield None, None, None, "invalid_tokenizer_site"
+        return
+    timed_out = threading.Event()
     try:
         with subprocess.Popen(
-            [sys._base_executable, "-I", "-B", str(Path(__file__).resolve()), encoding, str(folder)],
+            [sys._base_executable, "-E", "-P", "-B", str(Path(__file__).resolve()), encoding, str(root)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             creationflags=subprocess.CREATE_NO_WINDOW,
         ) as child:
-            # On Windows communicate(timeout=...) can block writing stdin before
-            # it starts its timed wait. Cover both the write and the computation.
-            timed_out = threading.Event()
+            # Bound stdin writes as well as counting. A timeout keeps all
+            # complete JSON lines already delivered by this worker.
             def abort():
                 timed_out.set()
                 try:
                     child.kill()
                 except OSError:
                     pass
+
             guard = threading.Timer(10, abort)
             try:
                 guard.start()
-                output, _ = child.communicate(payload)
+                with child.stdin:
+                    child.stdin.write(payload)
+                for row in child.stdout:
+                    if row.endswith(b"\n"):
+                        yield json.loads(row)
+                if child.wait() == 0:
+                    return
             finally:
                 guard.cancel()
                 if child.poll() is None:
-                    try:
-                        child.kill()
-                    except OSError:
-                        pass
+                    abort()
                 if guard.ident is not None:
                     guard.join()
-            if isinstance(pending, dict):
-                completed = {}
-                for row in output.splitlines(keepends=True):
-                    if not row.endswith(b"\n"):
-                        break  # Incomplete line from a timed-out worker.
-                    key, value = json.loads(row)
-                    if key is None:
-                        return None, completed, value
-                    completed[key] = value
-                return None, completed, "tokenizer_timeout" if timed_out.is_set() else "tokenizer_error"
-            if timed_out.is_set() and child.returncode != 0:
-                return None, {}, "tokenizer_timeout"
-            if child.returncode == 0:
-                return json.loads(output)
     except (OSError, RuntimeError, ValueError):
-        return None, {}, "tokenizer_error"
-    return None, {}, "tokenizer_unavailable"
+        pass
+    yield None, None, None, "tokenizer_timeout" if timed_out.is_set() else "tokenizer_error"
 
 
 def cached(encoding):
@@ -121,59 +119,60 @@ def count_streams(folder, key, info, encoder):
     return total, None
 
 
-def worker(encoding, folder):
+def worker(encoding, root):
     line, pending = json.load(sys.stdin)
     if not cached(encoding):
-        if isinstance(pending, dict):
-            return None, "cache_missing_or_invalid"
-        return None, {}, "cache_missing_or_invalid"
+        yield None, None, None, "cache_missing_or_invalid"
+        return
+    if packages := os.getenv("LTR_TOKENIZER_SITE"):
+        sys.path.insert(0, packages)
     import tiktoken
 
     encoder = tiktoken.get_encoding(encoding)
-    reply = len(encoder.encode_ordinary(line)) if line is not None else None
-    if isinstance(pending, dict):
-        for batch, keys in pending.items():
-            if not re.fullmatch(r"b-[a-z0-9][a-z0-9_-]{0,63}", batch):
-                raise ValueError("invalid batch")
-            print(json.dumps([batch, count_finished(folder / batch, keys, encoder)]), flush=True)
-        return None, None
-    counts, error = count_finished(folder, pending, encoder)
-    return reply, counts, ("reply_too_large" if reply is None else error)
+    if line is not None:
+        yield "reply", None, len(encoder.encode_ordinary(line)), None
+    for batch, keys in pending.items():
+        if not re.fullmatch(r"b-[a-z0-9][a-z0-9_-]{0,63}", batch):
+            raise ValueError("invalid batch")
+        for key, value, issue in count_finished(root / batch, set(keys), encoder):
+            yield batch, key, value, issue
 
 
 def count_finished(folder, pending, encoder):
-    counts = {}
-    if pending:
-        db_path = folder / "state.db"
-        state_error = None
+    db_path = folder / "state.db"
+    try:
+        finfo, dinfo = folder.lstat(), db_path.lstat()
+        if (not stat.S_ISREG(dinfo.st_mode) or dinfo.st_nlink != 1 or
+                (finfo.st_file_attributes | dinfo.st_file_attributes)
+                & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise OSError("linked state database")
+        uri = db_path.as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=3)) as db:
+            marks = ",".join("?" for _ in pending)
+            rows = list(db.execute(f"SELECT id,detail FROM task WHERE ended IS NOT NULL AND id IN ({marks})",
+                                   tuple(pending)))
+    except (OSError, sqlite3.Error):
+        yield None, None, "state_unavailable"
+        return
+    used = 0
+    for key, detail in rows:
+        info = json.loads(detail)
+        if "stdout_bytes" not in info or "stderr_bytes" not in info:
+            continue
+        size = info["stdout_bytes"] + info["stderr_bytes"]
+        # Inline metering only takes the first packet. Keep each task intact.
+        if used and used + size > MAX_BYTES:
+            break
+        used += size
         try:
-            finfo, dinfo = folder.lstat(), db_path.lstat()
-            if (not stat.S_ISREG(dinfo.st_mode) or dinfo.st_nlink != 1 or
-                    (finfo.st_file_attributes | dinfo.st_file_attributes)
-                    & stat.FILE_ATTRIBUTE_REPARSE_POINT):
-                raise OSError("linked state database")
-            uri = db_path.as_uri() + "?mode=ro"
-            with closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
-                rows = list(db.execute("SELECT id,detail FROM task WHERE ended IS NOT NULL"))
-        except (OSError, sqlite3.Error):
-            state_error = "state_unavailable"
-            rows = []
-        for key, detail in rows:
-            if key not in pending:
-                continue
-            info = json.loads(detail)
-            if "stdout_bytes" not in info or "stderr_bytes" not in info:
-                continue
-            try:
-                counts[key] = count_streams(folder, key, info, encoder)
-            except UnicodeDecodeError:
-                counts[key] = None, "invalid_utf8"
-            except OSError:
-                counts[key] = None, "log_unavailable"
-    else:
-        state_error = None
-    return counts, state_error
+            value, issue = count_streams(folder, key, info, encoder)
+        except UnicodeDecodeError:
+            value, issue = None, "invalid_utf8"
+        except OSError:
+            value, issue = None, "log_unavailable"
+        yield key, value, issue
 
 
 if __name__ == "__main__":
-    print(json.dumps(worker(sys.argv[1], Path(sys.argv[2]))))
+    for result in worker(sys.argv[1], Path(sys.argv[2])):
+        print(json.dumps(result), flush=True)

@@ -6,7 +6,7 @@
 
 LTR はビルド、テスト、データ処理、シミュレーションを管理します。独立したタスクは並列に実行し、前提条件の検証が済んだ段階で後続の処理を開始します。CLI と Codex スキルは同じローカル記録を参照します。
 
-**[Windows 版をダウンロード · v1.3.2](https://github.com/CHOCH2R/ltr/releases/download/v1.3.2/ltr-1.3.2-windows.zip)** · [リリースノート](https://github.com/CHOCH2R/ltr/releases/latest) · [検証とベンチマーク](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT ライセンス](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[Windows 版をダウンロード · v1.3.4](https://github.com/CHOCH2R/ltr/releases/download/v1.3.4/ltr-1.3.4-windows.zip)** · [リリースノート](https://github.com/CHOCH2R/ltr/releases/latest) · [検証とベンチマーク](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT ライセンス](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
 ![2 件のタスクが同時に始まり、quick は約 1 秒後、slow は約 5 秒後に終了します。](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
@@ -20,7 +20,7 @@ LTR はビルド、テスト、データ処理、シミュレーションを管�
 
 必要環境：**Windows 10/11 (x64)**、**64 ビット版 CPython 3.11+**（`py -3` または `python.exe`）、ローカル NTFS フォルダー。
 
-1. ZIP を展開し、通常ユーザー権限で **`install.cmd`** をダブルクリック。
+1. ZIP を展開し、PowerShell で `.\install.cmd` を実行します。
 2. ターミナルと Codex を完全に再起動し、新しい PowerShell で確認：
    ```powershell
    ltr --version
@@ -31,10 +31,10 @@ LTR はビルド、テスト、データ処理、シミュレーションを管�
 Git 派なら PowerShell 1 行で完了：
 
 ```powershell
-git clone --depth 1 --branch v1.3.2 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.3.4 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
-ソースから初めてインストールする場合の既定は Codex です。ホストを選択するには [`install.cmd --host`](../README.md#global-codex-instructions)
+ソースから初めてインストールする場合の既定は Codex です。ホストを選択するには [`.\install.cmd --host`](../README.md#global-codex-instructions)
 
 既定のインストール先は `%LOCALAPPDATA%\local-task-runner`。**ユーザー PATH** に `bin` を追加し、[Codex ユーザースキルディレクトリ](https://developers.openai.com/codex/skills/)に NTFS ジャンクションを張ります（システム PATH、リポジトリの `AGENTS.md`、`config.toml` は一切変更しません）。別ドライブ（`D:` や `E:`）に置く場合は代わりに以下を実行してください（リポジトリ外の `;`・`%` を含まない新規フォルダーを指定し、今後も同じ `--root` を渡します）：
 
@@ -45,7 +45,15 @@ python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 
 ## 二つのタスクの並列実行
 
-[同梱サンプル](https://github.com/CHOCH2R/ltr/blob/main/example.json)では `quick`（約 1 秒）と `slow`（約 5 秒）が同時スタート。`quick` が終わった瞬間に `submit --wait` が返り、裏で `slow` が走り続けます。シェルを閉じても `ltr recover demo-1` でそのまま復旧できます。
+**クイックガイド** · [v1.3.4](../README.md#command-reference)
+
+途中経過の受け取りは、プロセスが維持される環境でのみ使います。不明な場合は `ltr run demo-1 example.json --brief` を終了まで実行してください。
+
+[`ltr exec BATCH -- PROGRAM`](../README.md#run-without-a-plan-file) · `--stages "a,b c"` · `wait_any BATCH --brief --limit 16` · `more:true` → `collect BATCH ID...` → `wait_any BATCH --brief` · `recover BATCH ID --results`
+
+`ltr host` · `host_job` · `LTR_HOME` · `fresh_artifacts: true` · `--match-file` · `checks_required` · `checks_passed`
+
+`timed_out: true` → `3` · `active` / `batch_active` · `ltr cancel BATCH ID --wait --timeout 30`
 
 **Codex にそのまま頼む：**
 
@@ -54,10 +62,8 @@ python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 **PowerShell で手動実行する**（インストール先の `app/` にも `example.json` があります）：
 
 ```powershell
-ltr submit demo-1 example.json --wait
-ltr collect demo-1 quick
-ltr wait_any demo-1
-ltr collect demo-1 slow
+ltr submit demo-1 example.json --wait --brief --collect
+ltr wait_any demo-1 --brief --collect
 ltr summary demo-1 --brief
 ```
 
@@ -67,7 +73,7 @@ ltr summary demo-1 --brief
 
 端末には読みやすいテキストを、リダイレクト時には 1 行の JSON を出力します。`--format text` または `--format json` で形式を指定できます。エラーは `stderr` に出力されます。ソースから直接動かす場合は `ltr` を `python -I -S -B -X utf8 runner.py` に置き換えてください（既定の状態先は `.ltr`）。
 
-[コマンドとフィールドのリファレンス（英語） · 1.3.2](../README.md#command-reference)
+[コマンドとフィールドのリファレンス（英語） · 1.3.4](../README.md#command-reference)
 
 ```powershell
 ltr run demo-3 example.json --brief
@@ -103,23 +109,23 @@ ltr run demo-3 --brief
 | `ltr handoff --project NAME --output FILE`, `ltr reconcile FILE` | プロジェクトの引き継ぎと差分確認 |
 | `ltr cancel BATCH ID --grace 15 --wait` | キャンセルを要求し終了まで待機 * |
 
-\* v1.3.2 · `install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
+\* v1.3.4 · `.\install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
 
 `limits.json` · 共有リソースの上限を設定 (`cpu_slots`, `memory_mb`, `resources`).
 
-- `run` 以外の終了コード `0` はリクエスト受理のみを意味します。必ず各タスクの `state` を確認してください。
+- `run` と `exec` 以外の終了コード `0` はリクエスト受理のみを意味します。必ず各タスクの `state` を確認してください。
 - `submit --wait` と `wait_any` は `--merge-ms`（既定 `200`）で近接完了をまとめられます。全待機コマンドで `--timeout`（秒）を指定可能（`timed_out:true` はクライアントの待機終了のみ）。
 - ID は `a-z`、`0-9`、`_`、`-` の 1〜64 文字（先頭は英小文字か数字）。
 
 ### オプションの構造化結果（`result`）
 
-タスクが UTF-8 JSON レポートを出力する場合、`"result": "result.json"` を指定すると完了時に厳格検証してスナップショットを保存します。
+タスクが UTF-8 JSON レポートを出力する場合、`"result": "result.json", "artifacts": {"out/report.json": null}` を指定すると完了時に厳格検証してスナップショットを保存します。
 
 ```json
 {"status":"success","metrics":{"rows":304},"checks":{"complete":true},"artifacts":["out/report.json"]}
 ```
 
-必須は `status`（`"success"`）のみ。`cwd` 内の新規・相対・リンクなしパスに限ります。上限 64 KiB、有限数値の `metrics` 最大 128 件、真偽値 `checks`（すべて `true`）最大 128 件。不正時は `invalid_result` となり後続をブロックします。スナップショットは `run --results` / `summary --results` 指定時のみ返却されます。
+必須は `status`（`"success"`）のみ。`cwd` 内の新規・相対・リンクなしパスに限ります。上限 64 KiB、有限数値の `metrics` 最大 128 件、真偽値 `checks`（すべて `true`）最大 128 件。不正時は `invalid_result` となり後続をブロックします。 `run --results` · `summary --results` · `recover BATCH ID --results`
 
 ## 実行計画を書く
 
@@ -139,12 +145,14 @@ UTF-8 JSON で保存するか、`-` で標準入力から渡します。実行�
       "timeout": 3600,
       "env": {"OMP_NUM_THREADS": "2"},
       "memory_mb": 2048,
+      "fresh_artifacts": true,
       "artifacts": {"out/report.json": null}
     },
     {
       "id": "check",
       "argv": ["python", "verify.py"],
       "after": ["build"],
+      "inputs": ["out/report.json"],
       "decision_exit": 42
     }
   ]

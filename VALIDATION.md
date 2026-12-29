@@ -2,6 +2,55 @@
 
 [English guide](README.md) · [中文指南](docs/README.zh-CN.md) · [v1.1.0](https://github.com/CHOCH2R/ltr/releases/tag/v1.1.0)
 
+## v1.3.4 rebuild · agent planning cost
+
+Can an agent set up a gated batch without reading LTR source? We ran the same rejection workload with the [original v1.3.4 payload](https://github.com/CHOCH2R/ltr/commit/bccdcbe44e1e840691f4722f7be54b9ba5371140) and the revised candidate. Both used a local copy of the real installer payload, a matching project Skill, and a prompt explicitly naming the tool and Skill location. The agent chose its own invocation. Each session used gpt-6.1-terra high to process two 12-million-row shards, find the invalid row in a validator with exit code zero, and prevent publication.
+
+| Median of three sessions per version | Original | Revised |
+|---|---:|---:|
+| Input plus output tokens | 190,662 | 133,552 |
+| Tokens excluding cached input | 20,278 | 11,171 |
+| Recorded shell output in characters | 53,655 | 10,692 |
+| Shell calls | 7 | 6 |
+| Session elapsed seconds | 66.51 | 55.27 |
+
+All six reported the correct row, ran each eligible worker once and blocked both downstream tasks. Two of three revised sessions used `exec --stages` without generating a plan file. One still chose JSON. None of the six shell transcripts showed a direct LTR implementation query. All three original sessions consulted the README, compared with zero revised sessions. The older trial below had exposed the source tree in a different layout and omitted the README. Its source-reading behavior cannot be attributed to the CLI alone.
+
+These are small, exploratory samples. Pair numbers group comparable sessions, not randomized simultaneous trials. Some runs overlapped local verification. Cache effects, shell startup diagnostics and model decisions vary. The revised median used about 30% fewer total tokens and 45% fewer excluding cached input. This comparison does not establish an advantage over a good shell driver. One direct Python/PowerShell observation used 111,412 total tokens. In the free-choice observation, the agent chose Python and wrote `--B` instead of `-B`. It failed before worker startup. The failure remains in the dataset.
+
+[All eleven observations](bench/results/planning.jsonl) include the six above, two earlier Skill iterations (`short_skill` and `first_stages`), one explicitly requested shortcut (`explicit_stages`), one shell trial and one free choice. The explicit shortcut used five shell calls. The first two iterations preceded the final advice to use stages for repeated workers. All trials were checked against the final ledger rules and original worker witnesses. Source queries are inferred from command text. The trial did not test automatic Skill discovery or third-party agent hosts. See [reproduction details](bench/README.md).
+
+A separate 256-task failure fan-out test delivered one failure and 255 blocked tasks over 17 compact JSON pages with a 32-task limit and long IDs. The largest body was 3,636 bytes. The ledger's acknowledgement set matched the cumulative returned IDs after every page. Oversized explicit collection rolled back.
+
+## Original v1.3.4 · event delivery, capacity and planning
+
+On Windows x64 with CPython 3.11.9 we compared [81d0a86](https://github.com/CHOCH2R/ltr/commit/81d0a8644f5b6ee162b2dbf98b3a30461a456a02) with a v1.3.4 candidate. Three trials per side alternated starting order. Values are medians. [Reproduction commands](bench/README.md) and raw [events](bench/results/events.jsonl), [capacity](bench/results/capacity.jsonl) and [offline checks](bench/results/offline134.jsonl) are available.
+
+| Workload | Baseline | Candidate | Ratio |
+|---|---:|---:|---:|
+| Successful event, 1 input | 1,756 B | 283 B | 6.20× |
+| Successful event, 128 inputs | 23,094 B | 283 B | 81.60× |
+| Rejected event, 128 inputs | 23,168 B | 318 B | 72.86× |
+| 32 identical requests for a busy slot | 40.72 ms | 1.15 ms | 35.5× |
+| 128 requests | 127.42 ms | 1.38 ms | 92.6× |
+| 256 requests | 272.27 ms | 1.32 ms | 206.1× |
+
+Events compare the JSON bodies of `submit --wait` plus `collect` with one `submit --wait --brief --collect`. Both paths require a matching report, input hashes and one acknowledgement. The candidate acknowledges before delivery. Use explicit collection if acknowledgement must follow processing. Capacity measures one dispatch pass with two pool objects in one process and real SQLite leases. It measures repeated denials while a license is held. Other demands and the next dispatch pass must still be admitted when eligible.
+
+**End-to-end time varied.** For the three event rows above, median seconds changed from 1.93 to 4.15, 2.43 to 3.75 and 2.36 to 2.08. These short runs include Windows process startup. There is no general 15× runtime or token claim. All 36 offline checks passed. Measurements preceded final declaration, SDK status and display refinements. The event fixture writes reports directly. These reply sizes predate the addition of the paging flag.
+
+### Original agent planning trial
+
+This original fixture used a relocated source Skill and lacked independent exit-code files for the shell arms. In [three individual Codex sessions](bench/results/choice.jsonl) using gpt-6.1-terra high, the model received the goal and a worker script without a prepared plan. Each processed two 12-million-row gzip shards, ran concurrent validators, identified the incorrect row despite exit zero, and withheld consolidation and publication. The scorer rereads every row and verifies launch counts, order, overlap, reports and the final answer. The directed LTR run was also checked against its committed task ledger and report digests.
+
+| Condition | Used LTR | Shell calls | Input + output tokens | Excluding cached input |
+|---|---|---:|---:|---:|
+| Free choice | No | 3 | 111,199 | 9,529 |
+| Shell or Python | No | 2 | 111,192 | 17,233 |
+| LTR required | Yes | 8 | 246,300 | 27,805 |
+
+The free-choice agent wrote a Python driver. The directed run read implementation files and one search command failed before the agent completed its plan. These are whole-session counters with different cache hits, one observation each. They include planning and diagnosis. The directed session cost more under both measures. Do not infer host-wide behavior, billing or a stable ranking. This trial preceded the compact plan schema example and subsequent guidance changes.
+
 ## v1.3.2 · paired performance checks
 
 We timed Windows x64 with Python 3.11.9 against [4183d3e](https://github.com/CHOCH2R/ltr/commit/4183d3e1509e0ab1c8c75b096d0d176422921a73). Both checkouts used the same interpreter and flags. Each row shows median elapsed seconds across three runs after one warmup, alternating baseline and candidate order. The measurements preceded the final case-spelling correction for generated paths. These fixtures have no generated paths.

@@ -132,30 +132,92 @@ def publish(db, folder, report):
     return info["bytes"]
 
 
+def event_task(task):
+    """Drop bulk provenance only. Retain the outcome and diagnostic flags."""
+    keys = ("id", "state", "exit_code", "verification", "new", "error", "result_error", "result_evidence", "check_error",
+            "checkpoint_error", "checkpoint", "artifact", "input", "graceful_exit",
+            "termination_reason", "exited_during_grace", "stdout_log_error", "stderr_log_error")
+    result = {k: task[k] for k in keys if k in task}
+    for k in ("cancelled", "memory_limit_hit", "temp_retained", "temp_unverified",
+              "stdout_truncated", "stderr_truncated", "owner_unverified"):
+        if task.get(k):
+            result[k] = task[k]
+    if task.get("stderr_bytes") and task["verification"]["business_checks"] != "passed":
+        result["stderr_without_required_checks"] = True
+    # Huge paths and diagnostic strings remain available through recover.
+    if len(json.dumps(result, separators=(",", ":"))) > 3072:
+        fields = ("artifact", "input", "checkpoint", "error", "check_error", "result_error")
+        for field in sorted(fields, key=lambda k: len(json.dumps(result.get(k))), reverse=True):
+            result.pop(field, None)
+            result["details_omitted"] = True
+            if len(json.dumps(result, separators=(",", ":"))) <= 3072:
+                break
+    return result
+
+
 def brief(data):
     checks = data["verification"]["business_checks"]
-    result = dict(state=data["state"], active=data["active"], tasks=data["total"], verified=checks.get("passed", 0),
+    result = dict(state=data["state"], active=data["active"], tasks=data["total"],
                   seconds=data["resources"]["wall_seconds"])
     for name in ("artifacts", "result"):
         counts = data["verification"][name]
         if counts.get("passed"):
             result[name + "_passed"] = counts["passed"]
-    if checks.get("passed"):
-        result["checks_passed"] = checks["passed"]
-    for field in ("collected_now", "duplicate", "execution", "host_job"):
+    for field in ("checks_required", "checks_passed", "verified", "succeeded",
+                  "collected_now", "execution", "host_job", "client_job",
+                  "plan_id", "project", "cwd_changed", "has_failure", "needs_input",
+                  "has_failed_checks", "artifacts_fresh", "artifacts_pinned", "background_survival", "host_warning"):
         if field in data:
             result[field] = data[field]
-    for field in ("timed_out", "truncated", "truncated_tasks", "temp_retained", "temp_unverified",
+    for field in ("duplicate", "timed_out", "truncated", "truncated_tasks", "truncated_omitted", "temp_retained", "temp_unverified",
                   "stderr_without_required_checks", "stderr_omitted",
                   "uncollected", "pending", "pending_omitted", "failures_omitted", "memory_limit_hits",
                   "memory_limit_hits_omitted", "receipt", "receipt_error"):
         if data.get(field):
             result[field] = data[field]
     if data["state"] != "succeeded":
-        result.update(counts=data["counts"], failures=data["failures"])
+        result.update(counts=data["counts"], failures=[])
+        for item in data["failures"]:
+            failure = {k: v for k, v in item.items() if k not in ("stdout_log", "stderr_log")}
+            for key in ("stdout_truncated", "stderr_truncated"):
+                if not failure.get(key):
+                    failure.pop(key, None)
+            result["failures"].append(failure)
     if any(k not in ("passed", "not_declared") for k in checks):
         result["business_checks"] = checks
+    bound_summary(result)
     return result
+
+
+def bound_summary(result):
+    """Reserve space for the batch ID. Retain outcomes and counts under pressure."""
+    def fits():
+        return len(json.dumps(result, separators=(",", ":"))) <= 4096 - 80
+
+    if fits():
+        return
+    result["details_omitted"] = True
+    # Keep at least one representative per warning and the first root cause.
+    for field, omitted in (("pending", "pending_omitted"), ("stderr_without_required_checks", "stderr_omitted"),
+                           ("truncated_tasks", "truncated_omitted"), ("memory_limit_hits", "memory_limit_hits_omitted")):
+        items = result.get(field, [])
+        if len(items) > 1:
+            result[omitted] = result.get(omitted, 0) + len(items) - 1
+            result[field] = items[:1]
+            if fits():
+                return
+    failures = result.get("failures", [])
+    while len(failures) > 1:
+        failures.pop()
+        result["failures_omitted"] = result.get("failures_omitted", 0) + 1
+        if fits():
+            return
+    if failures:
+        for field in ("artifact", "input", "result_error", "error", "check_error"):
+            if field in failures[0]:
+                del failures[0][field]
+                if fits():
+                    return
 
 
 def identity(record):
@@ -169,7 +231,7 @@ def identity(record):
         return "unknown"
 
 
-def audit(receipt, version, owner):
+def audit(receipt, version, owner, receipt_state, pruned):
     """Report observed differences separately from execution and acceptance."""
     issues = []
     checked = 0
@@ -180,7 +242,11 @@ def audit(receipt, version, owner):
         issues.append(dict(reason="legacy_plan_unavailable"))
     specs = {t["id"]: t for t in plan["tasks"]} if plan else {}
 
+
     def check(kind, path, expected, root, *, strict=False):
+        # Generated inputs may be hard-linked cache entries. The launch
+        # contract binds their resolved path and bytes, not link count.
+        single = kind != "generated_input"
         nonlocal checked
         reason = None
         try:
@@ -190,13 +256,13 @@ def audit(receipt, version, owner):
                 info = path.lstat()
                 if (not path.is_relative_to(root) or path.resolve() != path
                         or linked(path.parent)
-                        or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                        or not stat.S_ISREG(info.st_mode) or (single and info.st_nlink != 1)
                         or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
                     reason = "missing_or_moved"
                 else:
                     with path.open("rb") as stream:
                         finfo = os.fstat(stream.fileno())
-                        if (not stat.S_ISREG(finfo.st_mode) or finfo.st_nlink != 1
+                        if (not stat.S_ISREG(finfo.st_mode) or (single and finfo.st_nlink != 1)
                                 or not os.path.samestat(info, finfo)):
                             reason = "missing_or_moved"
                         elif hashlib.file_digest(stream, "sha256").hexdigest() != expected:
@@ -232,7 +298,12 @@ def audit(receipt, version, owner):
         for side in ("stdout", "stderr"):
             if side + "_log" in t:
                 log = Path(t[side + "_log"])
-                check(side, log, t.get(side + "_sha256"), log.parent.parent, strict=True)
+                stamp = pruned.get((t["id"], side))
+                if stamp is not None:
+                    issues.append(dict(task=t["id"], kind=side, path=str(log), pruned_at=stamp,
+                                       reason="reappeared_after_prune" if os.path.lexists(log) else "pruned"))
+                else:
+                    check(side, log, t.get(side + "_sha256"), log.parent.parent, strict=True)
         spec = specs.get(t["id"])
         if spec:
             cwd = Path(spec["cwd"])
@@ -242,14 +313,26 @@ def audit(receipt, version, owner):
                 for path in spec.get("_generated", {}):
                     digest = t.get("generated_inputs", {}).get(path)
                     check("generated_input", Path(path), digest, Path(path).parent, strict=True)
-            if t["state"] == "succeeded" or "result" in t or "result_sha256" in t:
-                if "result" in spec:
+            if "result" in spec and "pid" in t:
+                path = cwd / spec["result"]
+                if t["state"] == "succeeded" or "result" in t or "result_sha256" in t:
                     if version < 2 and "result_sha256" not in t:
                         legacy_results.append(t["id"])
                     else:
-                        check("result", cwd / spec["result"], t.get("result_sha256"), cwd, strict=True)
+                        check("result", path, t.get("result_sha256"), cwd, strict=True)
+                elif t.get("result_evidence") == "unrecorded" or os.path.lexists(path):
+                    issues.append(dict(task=t["id"], kind="result", path=str(path), reason="unrecorded"))
+            if t["state"] in ("succeeded", "invalid_artifact") or t.get("artifact_sha256"):
                 for key in spec["artifacts"]:
-                    check("artifact", cwd / key, t.get("artifact_sha256", {}).get(key), cwd)
+                    path = cwd / key
+                    if t.get("artifact_errors", {}).get(key) == "missing_file":
+                        try:
+                            path.lstat()
+                        except FileNotFoundError:
+                            continue  # A recorded absence is reproducible failure evidence.
+                        except OSError:
+                            pass
+                    check("artifact", path, t.get("artifact_sha256", {}).get(key), cwd)
             if t["state"] == "cancelled" and "pid" in t and "checkpoint" in spec and "checkpoint" not in t:
                 issues.append(dict(task=t["id"], kind="checkpoint", reason=t.get("checkpoint_error", "unverified")))
             elif "checkpoint" in t:
@@ -257,7 +340,10 @@ def audit(receipt, version, owner):
     state = receipt["summary"]["state"]
     if owner == "unknown" or (receipt["summary"]["active"] and owner != "running"):
         issues.append(dict(reason="supervisor_" + owner))
+    if receipt_state not in ("verified", "not_requested"):
+        issues.append(dict(kind="receipt", reason=receipt_state))
     return dict(batch=receipt["batch"], state=state, supervisor=owner, workers=processes,
+                receipt=receipt_state,
                 legacy_results_without_digest=legacy_results,
                 files_checked=checked, issues=issues, complete=not issues and not receipt["summary"]["active"])
 

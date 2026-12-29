@@ -6,7 +6,7 @@
 
 LTR mengatur kompilasi, pengujian, pemrosesan data, dan simulasi. Tugas independen berjalan paralel. Tahap berikutnya dimulai setelah semua prasyaratnya lulus pemeriksaan. CLI dan keterampilan Codex menggunakan catatan lokal yang sama.
 
-**[Unduh untuk Windows · v1.3.2](https://github.com/CHOCH2R/ltr/releases/download/v1.3.2/ltr-1.3.2-windows.zip)** · [Catatan rilis](https://github.com/CHOCH2R/ltr/releases/latest) · [Hasil pengujian & validasi](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [Lisensi MIT](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[Unduh untuk Windows · v1.3.4](https://github.com/CHOCH2R/ltr/releases/download/v1.3.4/ltr-1.3.4-windows.zip)** · [Catatan rilis](https://github.com/CHOCH2R/ltr/releases/latest) · [Hasil pengujian & validasi](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [Lisensi MIT](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
 ![Kedua tugas mulai bersamaan. quick selesai sekitar 1 detik, slow berlanjut hingga 5 detik.](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
@@ -20,7 +20,7 @@ Proses pengawas menyimpan status di SQLite lalu memberi tahu klien yang menunggu
 
 Membutuhkan **Windows 10/11 (x64)**, **CPython 3.11+ 64-bit** (`py -3` atau `python.exe`), dan folder NTFS lokal.
 
-1. Unduh dan ekstrak ZIP rilis, lalu klik ganda **`install.cmd`** dengan akun pengguna biasa.
+1. Ekstrak ZIP dan jalankan `.\install.cmd` di PowerShell.
 2. Tutup dan buka ulang terminal serta Codex sepenuhnya, lalu cek di PowerShell baru:
    ```powershell
    ltr --version
@@ -31,10 +31,10 @@ Membutuhkan **Windows 10/11 (x64)**, **CPython 3.11+ 64-bit** (`py -3` atau `pyt
 Lebih suka Git? Satu baris di PowerShell:
 
 ```powershell
-git clone --depth 1 --branch v1.3.2 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.3.4 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
-Instalasi pertama dari kode sumber memilih Codex secara bawaan. Untuk memilih host lain, gunakan [`install.cmd --host`](../README.md#global-codex-instructions)
+Instalasi pertama dari kode sumber memilih Codex secara bawaan. Untuk memilih host lain, gunakan [`.\install.cmd --host`](../README.md#global-codex-instructions)
 
 Secara default terpasang di `%LOCALAPPDATA%\local-task-runner`, menambahkan `bin` ke `PATH` **pengguna**, dan membuat NTFS junction di [direktori skill pengguna Codex](https://developers.openai.com/codex/skills/). Tidak menyentuh `PATH` sistem, `AGENTS.md` repositori, maupun `config.toml`.
 
@@ -47,7 +47,15 @@ python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 
 ## Dua tugas paralel
 
-Di [contoh bawaan](https://github.com/CHOCH2R/ltr/blob/main/example.json), `quick` (~1 dtk) dan `slow` (~5 dtk) berjalan bersamaan. `submit --wait` langsung kembali begitu `quick` beres sementara `slow` tetap jalan. Terminal ditutup pun, `ltr recover demo-1` tetap bisa membaca hasilnya.
+**Panduan singkat** · [v1.3.4](../README.md#command-reference)
+
+Gunakan hasil sementara hanya dalam sesi yang tetap aktif. Jika ragu, biarkan `ltr run demo-1 example.json --brief` berjalan hingga selesai.
+
+[`ltr exec BATCH -- PROGRAM`](../README.md#run-without-a-plan-file) · `--stages "a,b c"` · `wait_any BATCH --brief --limit 16` · `more:true` → `collect BATCH ID...` → `wait_any BATCH --brief` · `recover BATCH ID --results`
+
+`ltr host` · `host_job` · `LTR_HOME` · `fresh_artifacts: true` · `--match-file` · `checks_required` · `checks_passed`
+
+`timed_out: true` → `3` · `active` / `batch_active` · `ltr cancel BATCH ID --wait --timeout 30`
 
 **Suruh Codex langsung:**
 
@@ -56,10 +64,8 @@ Di [contoh bawaan](https://github.com/CHOCH2R/ltr/blob/main/example.json), `quic
 **Atau jalankan manual di PowerShell** (salinan `example.json` juga ada di folder `app/` hasil instalasi):
 
 ```powershell
-ltr submit demo-1 example.json --wait
-ltr collect demo-1 quick
-ltr wait_any demo-1
-ltr collect demo-1 slow
+ltr submit demo-1 example.json --wait --brief --collect
+ltr wait_any demo-1 --brief --collect
 ltr summary demo-1 --brief
 ```
 
@@ -69,7 +75,7 @@ Kalau keduanya sudah selesai lebih dulu, tunggu pertama langsung mengembalikan k
 
 Terminal menampilkan teks, sedangkan keluaran yang dialihkan berupa satu baris JSON. Pilih format dengan `--format text` atau `--format json`. Kesalahan dikirim ke `stderr`. Menjalankan langsung dari source checkout? Ganti `ltr` dengan `python -I -S -B -X utf8 runner.py` (folder state default berubah ke `.ltr`).
 
-[Referensi perintah dan kolom dalam bahasa Inggris · 1.3.2](../README.md#command-reference)
+[Referensi perintah dan kolom dalam bahasa Inggris · 1.3.4](../README.md#command-reference)
 
 ```powershell
 ltr run demo-3 example.json --brief
@@ -105,23 +111,23 @@ Jika `source_truncated:true` muncul, sebagian log asli telah dibuang. Hasil penc
 | `ltr handoff --project NAME --output FILE`, `ltr reconcile FILE` | Serahkan proyek dan bandingkan perubahan |
 | `ltr cancel BATCH ID --grace 15 --wait` | Minta pembatalan dan tunggu hingga selesai * |
 
-\* v1.3.2 · `install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
+\* v1.3.4 · `.\install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
 
 `limits.json` · Membatasi sumber daya bersama (`cpu_slots`, `memory_mb`, `resources`).
 
-- Selain `run`, kode keluar `0` berarti permintaan diproses—selalu cek field `state` tiap tugas.
+- Selain `run` dan `exec`, kode keluar `0` berarti permintaan diproses—selalu cek field `state` tiap tugas.
 - `submit --wait` dan `wait_any` mendukung `--merge-ms` (default `200`) untuk menggabungkan hasil yang datang berdekatan; semua perintah tunggu mendukung `--timeout` dalam detik (`timed_out:true` hanya menghentikan penungguan klien).
 - ID: 1–64 karakter (`a-z`, `0-9`, `_`, `-`), diawali huruf kecil atau angka.
 
 ### Hasil terstruktur opsional (`result`)
 
-Jika tugas menulis laporan JSON UTF-8 sendiri, deklarasikan `"result": "result.json"`:
+Jika tugas menulis laporan JSON UTF-8 sendiri, deklarasikan `"result": "result.json", "artifacts": {"out/report.json": null}`:
 
 ```json
 {"status":"success","metrics":{"rows":304},"checks":{"complete":true},"artifacts":["out/report.json"]}
 ```
 
-Hanya `status` (`"success"`) yang wajib. Path harus relatif, unik, bebas symlink di dalam `cwd`, dan belum ada sebelum mulai. Batas 64 KiB, maks 128 `metrics` numerik berhingga dan 128 `checks` boolean (semua `true`). Laporan tak valid menghasilkan `invalid_result` dan memblokir tugas turunan. Snapshot hanya disertakan saat memakai `--results` pada `run` atau `summary`.
+Hanya `status` (`"success"`) yang wajib. Path harus relatif, unik, bebas symlink di dalam `cwd`, dan belum ada sebelum mulai. Batas 64 KiB, maks 128 `metrics` numerik berhingga dan 128 `checks` boolean (semua `true`). Laporan tak valid menghasilkan `invalid_result` dan memblokir tugas turunan. `run --results` · `summary --results` · `recover BATCH ID --results`
 
 ## Menulis rencana sendiri
 
@@ -141,12 +147,14 @@ Simpan JSON UTF-8 atau gunakan `-` untuk stdin. `after` menentukan urutan ekseku
       "timeout": 3600,
       "env": {"OMP_NUM_THREADS": "2"},
       "memory_mb": 2048,
+      "fresh_artifacts": true,
       "artifacts": {"out/report.json": null}
     },
     {
       "id": "check",
       "argv": ["python", "verify.py"],
       "after": ["build"],
+      "inputs": ["out/report.json"],
       "decision_exit": 42
     }
   ]
