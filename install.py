@@ -21,7 +21,7 @@ SOURCE = Path(__file__).resolve().parent
 if sys.flags.isolated:
     sys.path.insert(0, str(SOURCE))
 import guidance
-from guidance import replace
+from guidance import remove_empty, replace
 
 SKILL = Path.home() / ".agents" / "skills" / "local-task-runner"
 SYSTEM = Path(os.environ["SystemRoot"]) / "System32"
@@ -36,7 +36,8 @@ V13_FILES = V12_FILES | {"app/history.py"}
 METER_FILES = V13_FILES | {"app/token_meter.py"}
 V130_FILES = METER_FILES | {"app/reporting.py", "app/coordination.py"}
 R2_FILES = V130_FILES | {"app/guidance.py"}
-CURRENT_FILES = R2_FILES | {"app/display.py"}
+DISPLAY_FILES = R2_FILES | {"app/display.py"}
+CURRENT_FILES = DISPLAY_FILES | {"app/evidence.py", "app/ltr.py"}
 
 
 def require(ok, error):
@@ -49,14 +50,6 @@ def say(message):
         print(message)
     except UnicodeEncodeError:
         print(message.encode("ascii", "backslashreplace").decode("ascii"))
-
-
-def remove_empty(path):
-    try:
-        path.rmdir()
-    except OSError as exc:
-        if exc.winerror != 145:  # Rollback must leave unexpected files alone.
-            raise
 
 
 def private_directory(path, rollback):
@@ -110,6 +103,8 @@ def files(root):
         "app/__main__.py": (SOURCE / "runner.py").read_bytes(),
         "app/guidance.py": (SOURCE / "guidance.py").read_bytes(),
         "app/display.py": (SOURCE / "display.py").read_bytes(),
+        "app/evidence.py": (SOURCE / "evidence.py").read_bytes(),
+        "app/ltr.py": (SOURCE / "ltr.py").read_bytes(),
         "app/history.py": (SOURCE / "history.py").read_bytes(),
         "app/reporting.py": (SOURCE / "reporting.py").read_bytes(),
         "app/coordination.py": (SOURCE / "coordination.py").read_bytes(),
@@ -171,10 +166,10 @@ def run(action, root, key):
     matches = [i for i, p in enumerate(parts)
                if os.path.normcase(os.path.expandvars(p.strip('"')).rstrip("\\/"))
                == os.path.normcase(bin_dir)]
-    linked = check_link(target)
-    exists = os.path.lexists(root)
     require(root.is_absolute() and root == root.resolve() and not any(c in str(root) for c in ";%"),
             "use a dedicated absolute directory without links, ';' or '%'")
+    linked = check_link(target)
+    exists = os.path.lexists(root)
     for item in [marker, target, root / "app", root / "bin", *(root / f for f in CURRENT_FILES)]:
         if os.path.lexists(item):
             require(not item.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT,
@@ -183,11 +178,16 @@ def run(action, root, key):
     if exists:
         require(old, f"unmanaged directory: {root}. Choose a new --root.")
     metadata = json.loads(old) if old else {"files": {}, "path_added": False}
-    managed = metadata["files"]
-    require(isinstance(managed, dict) and set(managed) in (
-        set(), V1_FILES, V12_FILES, V13_FILES, METER_FILES, V130_FILES, R2_FILES, CURRENT_FILES),
+    require(isinstance(metadata, dict) and isinstance(metadata.get("files"), dict)
+            and isinstance(metadata.get("path_added"), bool)
+            and (metadata.get("codex_home") is None or isinstance(metadata.get("codex_home"), str)),
             "unexpected install manifest")
-    names = sorted(managed.keys() | content.keys())
+    managed = metadata["files"]
+    require(set(managed) in (
+        set(), V1_FILES, V12_FILES, V13_FILES, METER_FILES, V130_FILES, R2_FILES, DISPLAY_FILES, CURRENT_FILES),
+            "unexpected install manifest")
+    # Install imported modules before publishing an entry point that needs them.
+    names = sorted(managed.keys() | content.keys(), key=lambda k: (k == "app/__main__.py", k))
     previous = {}
     for name in names:
         file = root / name
@@ -214,9 +214,18 @@ def run(action, root, key):
         say(f"Verified user PATH, app files and skill: {SKILL} -> {target}")
         return
     if not removing:
+        target_bin = root / "bin"
         for directory in os.get_exec_path():
-            if Path(directory.strip('"')) != root / "bin" and any(
-                    (Path(directory.strip('"')) / ("ltr" + ext)).is_file()
+            entry = os.path.expandvars(directory.strip().strip('"')).strip()
+            if not entry:
+                continue
+            candidate = Path(entry)
+            try:
+                resolved = candidate.resolve()
+            except OSError:
+                resolved = candidate
+            if resolved != target_bin and any(
+                    (candidate / ("ltr" + ext)).is_file()
                     for ext in (".exe", ".com", ".cmd", ".bat", ".ps1")):
                 raise ValueError(f"another ltr command exists in {directory}")
     added = metadata["path_added"]
@@ -282,5 +291,5 @@ if __name__ == "__main__":
         rights = winreg.KEY_READ | (winreg.KEY_SET_VALUE if args.action != "check" else 0)
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, rights) as registry:
             run(args.action, args.root, registry)
-    except (ValueError, OSError, KeyError, subprocess.CalledProcessError) as exc:
+    except (ValueError, TypeError, OSError, KeyError, subprocess.CalledProcessError) as exc:
         sys.exit(f"ltr setup: {exc}")

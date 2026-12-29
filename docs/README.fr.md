@@ -1,26 +1,22 @@
 # Local Task Runner (`ltr`)
 
-[English](https://github.com/CHOCH2R/local-task-runner/blob/main/README.md) · [简体中文](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.zh-CN.md) · [हिन्दी](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.hi.md) · [Español](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.es.md) · [العربية](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ar.md) · **Français** · [বাংলা](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.bn.md) · [Português (Brasil)](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.pt-BR.md) · [Bahasa Indonesia](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.id.md) · [اردو](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ur.md) · [Русский](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ru.md) · [Deutsch](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.de.md) · [日本語](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ja.md) · [한국어](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ko.md)
+[English](https://github.com/CHOCH2R/ltr/blob/main/README.md) · [简体中文](https://github.com/CHOCH2R/ltr/blob/main/docs/README.zh-CN.md) · [हिन्दी](https://github.com/CHOCH2R/ltr/blob/main/docs/README.hi.md) · [Español](https://github.com/CHOCH2R/ltr/blob/main/docs/README.es.md) · [العربية](https://github.com/CHOCH2R/ltr/blob/main/docs/README.ar.md) · **Français** · [বাংলা](https://github.com/CHOCH2R/ltr/blob/main/docs/README.bn.md) · [Português (Brasil)](https://github.com/CHOCH2R/ltr/blob/main/docs/README.pt-BR.md) · [Bahasa Indonesia](https://github.com/CHOCH2R/ltr/blob/main/docs/README.id.md) · [اردو](https://github.com/CHOCH2R/ltr/blob/main/docs/README.ur.md) · [Русский](https://github.com/CHOCH2R/ltr/blob/main/docs/README.ru.md) · [Deutsch](https://github.com/CHOCH2R/ltr/blob/main/docs/README.de.md) · [日本語](https://github.com/CHOCH2R/ltr/blob/main/docs/README.ja.md) · [한국어](https://github.com/CHOCH2R/ltr/blob/main/docs/README.ko.md)
 
-**Arrêtez de laisser vos agents IA brûler des tokens en interrogeant en boucle des commandes Windows longues.**  
-Lancez d’un coup un lot de compilations, tests ou simulations, réagissez dès que la première tâche se termine et fermez le terminal sans rien perdre. Utilisable seul en CLI (`ltr`) ou directement comme compétence pour OpenAI Codex.
+**Exécution locale de tâches sous Windows et reprise après interruption**
 
-**[Télécharger pour Windows · v1.3.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.3.0/local-task-runner-1.3.0-windows.zip)** · [Notes de version](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Tests et validation](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [Licence MIT](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+LTR coordonne les compilations, les tests, les traitements de données et les simulations. Les tâches indépendantes avancent en parallèle. Chaque étape attend la validation de ses prérequis. La ligne de commande et la compétence Codex partagent le même journal local.
 
-![Les deux tâches démarrent ensemble. quick se termine vers 1 s et slow vers 5 s.](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
+**[Télécharger pour Windows · v1.3.1](https://github.com/CHOCH2R/ltr/releases/download/v1.3.1/ltr-1.3.1-windows.zip)** · [Notes de version](https://github.com/CHOCH2R/ltr/releases/latest) · [Tests et validation](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [Licence MIT](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
-## Pourquoi cet outil existe
+![Les deux tâches démarrent ensemble. quick se termine vers 1 s et slow vers 5 s.](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
-Si vous lancez des tâches locales lentes sous Windows — compilations, synthèse FPGA, batteries de tests, simulations — via un agent de code IA, deux irritants apparaissent vite :
+## Exécution et reprise
 
-1. **La taxe du polling.** Les délais courts renvoient la main au modèle toutes les quelques secondes, réexpédiant tout le contexte juste pour demander *« c’est fini ? »*.
-2. **Un état fragile.** Fermez le terminal ou perdez la session en cours de route, et impossible de savoir ce qui a abouti, quels processus orphelins tournent encore ou si un nouvel essai est sûr.
+Le superviseur enregistre l’état dans SQLite puis avertit le client en attente. Tant que l’appel reste ouvert, le modèle peut éviter les demandes d’état périodiques. LTR ne peut pas réactiver une conversation Codex terminée.
 
-`ltr` règle ça avec des briques sobres et robustes : **un superviseur Python léger par lot (qui se ferme dès que tout est fini), les Windows Job Objects pour verrouiller toute l’arborescence de processus, et SQLite pour un état durable.** Aucun démon permanent, aucun port ouvert, aucune dépendance tierce, aucun droit administrateur ni clé API.
+[Windows · Codex · CSV · 2 × 12,000,000](../VALIDATION.md) · [pytest · 626](../bench/README.md)
 
-> **Soyons francs :** Pour attendre un seul processus, PowerShell sait déjà le faire — dans notre [comparaison locale](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md), les deux ont exécuté les mêmes 14 tests avec zéro réponse facturée du modèle pendant l’attente. Là où `ltr` brille vraiment, c’est sur **les graphes de dépendances, `wait_any`, la reprise depuis un autre terminal, l’idempotence contre les doublons et le nettoyage garanti de l’arbre de processus**. La compétence garde l’attente dans un seul appel d’outil lorsque le client le permet, mais ne peut pas réveiller une conversation Codex inactive une fois le tour terminé.
-
-## Installation en 30 secondes
+## Installation
 
 Nécessite **Windows 10/11 (x64)**, **CPython 3.11+ 64 bits** (`py -3` ou `python.exe`) et un dossier NTFS local.
 
@@ -35,7 +31,7 @@ Nécessite **Windows 10/11 (x64)**, **CPython 3.11+ 64 bits** (`py -3` ou `pytho
 Vous préférez Git ? Une seule ligne dans PowerShell :
 
 ```powershell
-git clone --depth 1 --branch v1.3.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.3.1 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
 Le programme d’installation du code source actuel met à jour automatiquement les instructions globales de Codex pour votre compte. [LTR](../README.md#global-codex-instructions)
@@ -47,9 +43,9 @@ python -I -S -B install.py install --root "D:\MyTools\local-task-runner-user"
 python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 ```
 
-## Essai en 5 secondes
+## Deux tâches en parallèle
 
-Dans [l’exemple fourni](https://github.com/CHOCH2R/local-task-runner/blob/main/example.json), `quick` (~1 s) et `slow` (~5 s) partent ensemble. `submit --wait` rend la main dès que `quick` finit pendant que `slow` continue. Même si vous fermez le shell, `ltr recover demo-1` retrouve tout.
+Dans [l’exemple fourni](https://github.com/CHOCH2R/ltr/blob/main/example.json), `quick` (~1 s) et `slow` (~5 s) partent ensemble. `submit --wait` rend la main dès que `quick` finit pendant que `slow` continue. Même si vous fermez le shell, `ltr recover demo-1` retrouve tout.
 
 **Demandez directement à Codex :**
 
@@ -62,7 +58,7 @@ ltr submit demo-1 example.json --wait
 ltr collect demo-1 quick
 ltr wait_any demo-1
 ltr collect demo-1 slow
-ltr recover demo-1
+ltr summary demo-1 --brief
 ```
 
 Si les deux tâches ont déjà fini, le premier appel renvoie les deux résultats. Soumettre le même ID et le même plan renvoie `duplicate:true` (mêmes PID) ; choisissez un nouvel ID préfixé par votre projet pour une nouvelle exécution.
@@ -71,14 +67,28 @@ Si les deux tâches ont déjà fini, le premier appel renvoie les deux résultat
 
 Le terminal affiche du texte. Une sortie redirigée produit une ligne JSON. Choisissez le format avec `--format text` ou `--format json`. Les erreurs sont envoyées sur `stderr`. Depuis les sources sans installation, remplacez `ltr` par `python -B runner.py` (dossier d’état par défaut : `.ltr`).
 
-[Référence des commandes et des champs en anglais · 1.3](../README.md#command-reference)
+[Référence des commandes et des champs en anglais · 1.3.1](../README.md#command-reference)
 
-Pour le parcours le plus direct, `ltr run demo-3 example.json` soumet le lot, attend toutes les branches, confirme atomiquement les résultats et affiche un seul résumé. Terminal perdu ? Consultez `ltr summary demo-3` puis rejoignez avec `ltr run demo-3` sans fichier de plan (ne relance jamais rien). Un seul consommateur par lot.
+```powershell
+ltr run demo-3 example.json --brief
+ltr summary demo-3 --brief
+ltr run demo-3 --brief
+```
+
+La première commande lance le lot. Après une interruption, la deuxième affiche son état et la troisième reprend l’attente sans relancer les tâches.
+
+`--brief` enregistre `receipt.json` avant de confirmer la réception. `verified` compte les tâches ayant satisfait aux contrôles obligatoires. Cet exemple n’en exige aucun. En cas d’échec, examinez la tâche avec `ltr recover demo-3 ID`.
+
+`ltr gain` estime l’écart entre la sortie et les réponses. En cas de données manquantes, `complete_subset` se limite aux lots entièrement mesurés. Les barres des tableaux indiquent la part des octets. `ltr usage` compare les compteurs exportés du modèle.
+
+Si `source_truncated:true` apparaît, il manque une partie du journal d’origine. Une recherche sans résultat ne permet pas d’exclure une erreur.
+
+[`ltr audit` · `export` · `handoff` · `reconcile`](../README.md#verify-and-transfer-evidence) · [`gain`](../README.md#estimated-token-savings) · [`logs`](../README.md#read-a-log-excerpt) · [`usage`](../README.md#compare-observed-model-usage) · [Benchmark](../bench/README.md)
 
 | Commande | Ce qu’elle fait |
 |---|---|
-| `ltr run BATCH [FILE] [--timeout SEC] [--results]` | Soumet ou rejoint, attend tout et collecte. Code `0` si tout réussit, `1` en cas d’échec terminal ou d’erreur, `3` si le lot reste actif après `--timeout` ou si le superviseur est invérifiable. |
-| `ltr summary BATCH [--results]` | Résumé compact sans consommer les résultats (inclut la détection d’arrêt du superviseur). |
+| `ltr run BATCH [FILE] [--timeout SEC] [--brief \| --results]` | Soumet ou rejoint, attend tout et collecte. Code `0` si tout réussit, `1` en cas d’échec terminal ou d’erreur, `3` si le lot reste actif après `--timeout` ou si le superviseur est invérifiable. |
+| `ltr summary BATCH [--brief \| --results]` | Résumé compact sans consommer les résultats (inclut la détection d’arrêt du superviseur). |
 | `ltr submit BATCH FILE [--wait]` | Démarre un lot. `--wait` bloque jusqu’au premier groupe de résultats. Un ID est lié à un seul plan. |
 | `ltr wait_any BATCH [ID ...]` | Attend la fin de n’importe quelle tâche sélectionnée (ou de n’importe laquelle du lot). |
 | `ltr collect BATCH ID [ID ...]` | Confirme atomiquement les résultats terminés (`new:true` uniquement la première fois). |
@@ -159,4 +169,4 @@ La désinstallation retire les fichiers gérés, l’entrée `PATH` et la joncti
 python -B -m unittest -v test_runner test_install
 ```
 
-[Signaler un problème ou partager un cas d’usage](https://github.com/CHOCH2R/local-task-runner/issues/new) · [SKILL.md](https://github.com/CHOCH2R/local-task-runner/blob/main/.agents/skills/local-task-runner/SKILL.md) · [example.json](https://github.com/CHOCH2R/local-task-runner/blob/main/example.json)
+[Signaler un problème ou partager un cas d’usage](https://github.com/CHOCH2R/ltr/issues/new) · [SKILL.md](https://github.com/CHOCH2R/ltr/blob/main/.agents/skills/local-task-runner/SKILL.md) · [example.json](https://github.com/CHOCH2R/ltr/blob/main/example.json)

@@ -1,81 +1,146 @@
 # Local Task Runner (`ltr`)
 
-[English](https://github.com/CHOCH2R/local-task-runner/blob/main/README.md) · **简体中文** · [हिन्दी](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.hi.md) · [Español](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.es.md) · [العربية](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ar.md) · [Français](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.fr.md) · [বাংলা](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.bn.md) · [Português (Brasil)](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.pt-BR.md) · [Bahasa Indonesia](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.id.md) · [اردو](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ur.md) · [Русский](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ru.md) · [Deutsch](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.de.md) · [日本語](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ja.md) · [한국어](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ko.md)
+[English](https://github.com/CHOCH2R/ltr/blob/main/README.md) · **简体中文** · [हिन्दी](https://github.com/CHOCH2R/ltr/blob/main/docs/README.hi.md) · [Español](https://github.com/CHOCH2R/ltr/blob/main/docs/README.es.md) · [العربية](https://github.com/CHOCH2R/ltr/blob/main/docs/README.ar.md) · [Français](https://github.com/CHOCH2R/ltr/blob/main/docs/README.fr.md) · [বাংলা](https://github.com/CHOCH2R/ltr/blob/main/docs/README.bn.md) · [Português (Brasil)](https://github.com/CHOCH2R/ltr/blob/main/docs/README.pt-BR.md) · [Bahasa Indonesia](https://github.com/CHOCH2R/ltr/blob/main/docs/README.id.md) · [اردو](https://github.com/CHOCH2R/ltr/blob/main/docs/README.ur.md) · [Русский](https://github.com/CHOCH2R/ltr/blob/main/docs/README.ru.md) · [Deutsch](https://github.com/CHOCH2R/ltr/blob/main/docs/README.de.md) · [日本語](https://github.com/CHOCH2R/ltr/blob/main/docs/README.ja.md) · [한국어](https://github.com/CHOCH2R/ltr/blob/main/docs/README.ko.md)
 
-**别再让 AI Agent 隔几秒轮询一次长命令、白白烧光上下文 Token 了。**  
-在 Windows 上一次性甩出一批构建、测试或仿真任务——谁先跑完就先处理谁，关掉终端也不丢状态、不漏进程。既能当独立的 `ltr` CLI 用，也能作为 Skill 交给 OpenAI Codex 自动调度。
+**LTR 在 Windows 上调度本地任务，记录执行过程，并在任务结束后返回结果。**
 
-**[下载 Windows 安装包 · v1.3.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.3.0/local-task-runner-1.3.0-windows.zip)** · [![CI](https://github.com/CHOCH2R/local-task-runner/actions/workflows/ci.yml/badge.svg)](https://github.com/CHOCH2R/local-task-runner/actions/workflows/ci.yml) · [发行说明](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [实测与对照记录](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT 许可](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+构建、回归测试、数据处理和仿真通常要等几分钟甚至几小时。执行顺序和验收条件确定后，LTR 可以在本地完成调度和等待，Agent 只需在结果影响下一步决策时介入。运行器可单独使用，也可通过 Codex Skill 调用，无需常驻服务、管理员权限、第三方依赖或 API 密钥。
 
-![两项任务同时启动，quick 约一秒后完成，slow 继续运行到第五秒](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
+**[下载 Windows 安装包 · v1.3.1](https://github.com/CHOCH2R/ltr/releases/download/v1.3.1/ltr-1.3.1-windows.zip)** · [![CI](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml/badge.svg)](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml) · [发行说明](https://github.com/CHOCH2R/ltr/releases/latest) · [实测与对照记录](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT 许可](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
-## 为什么要造这个轮子？
+![两项任务同时启动，quick 约一秒后完成，slow 继续运行到第五秒](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
-只要你在 Windows 上用 AI 编程助手跑过耗时的编译、FPGA 综合布线、大规模单测或仿真实验，大概率都踩过这两个坑：
+## 哪些工作适合交给 LTR
 
-1. **轮询税太重。** 终端超时时间一到就把控制权交还模型，模型为了问一句“跑完没？”反复重发整段上下文，Token 蹭蹭掉。
-2. **终端一断全变黑盒。** 会话断连或者误关窗口后，根本不知道哪个子任务跑完了、后台还有没有僵尸进程、重跑会不会把产物搞乱。
+以构建和回归测试为例。两组测试可以并行执行，发布前还要确认构建产物存在、测试结果有效。如果每条命令都单独提交，客户端等待超时后，Agent 往往需要再次查询状态。LTR 将这些依赖和检查写入同一份计划，由本地监督进程推进各阶段。
 
-`ltr` 用的是最朴素但最稳的方案：**每个批次起一个跑完即退的轻量 Python 监督进程，靠 Windows Job Object 锁死整棵进程树，靠 SQLite 持久化状态。** 无常驻服务、无网络端口、零第三方依赖、不需要管理员权限，也不用任何额外 API Key。
+| 何时需要判断 | 操作 |
+|---|---|
+| 整批结束后再分析 | `ltr run nightly plan.json --brief` 等待所有分支结束。前置任务失败时，只阻断依赖该任务的分支。 |
+| 先根据部分结果决定下一步 | `ltr submit nightly plan.json --wait` 返回首组完成的任务。核对并确认后，用 `ltr wait_any nightly` 等待下一组。 |
+| 终端或会话中断 | 在原状态目录下执行 `ltr summary nightly --brief`，再用 `ltr run nightly --brief` 继续等待并确认结果。省略计划文件时不会启动新任务。 |
 
-> **说句实在话：** 如果你只想死等单个进程，原生 PowerShell 也能做到——在我们的[本机对照实验](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md)里，两者跑同一套 14 项测试，等待期间都录得 0 次模型计量响应。`ltr` 真正值回票价的地方在于**多任务依赖编排、`wait_any` 先到先得、换个终端直接续命、防重复提交，以及干干净净的进程树回收**。另外也要明确边界：Skill 能在宿主允许时把等待收敛进一次长工具调用，但一轮对话结束后，它无法隔空唤醒闲置的 Codex 线程。
+Windows 监督进程先将结果写入 SQLite，再通知正在等待的客户端。宿主需保持工具调用有效，LTR 无法主动唤醒已经结束的 Codex 对话。对于一条可以直接等待的命令，PowerShell 也能避免反复查询。
 
-## 30 秒安装（仅当前用户）
+| 工作场景 | 需要 Agent 判断的事情 |
+|---|---|
+| 软件构建和测试矩阵 | 哪组失败值得排查？ |
+| 数据处理和报表生成 | 每个分片都满足验收条件了吗？ |
+| 媒体转换和批量导出 | 哪些文件缺失或异常？ |
+| FPGA 和数字设计 | 哪条仿真失败了？在共享许可证限制下能否启动综合？ |
 
-需要 **64 位 Windows 10/11**、**64 位 CPython 3.11+**（`py -3` 或 `python.exe`）以及本地 NTFS 目录。推荐用常驻的 Python 安装，具体任务仍然可以跑各自的虚拟环境。
+当命令几乎没有输出时，回执本身可能增加 token 用量。[实测记录](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) 分开说明命令输出和模型用量。
 
-1. 下载并解压 [v1.3.0 Windows ZIP](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.3.0/local-task-runner-1.3.0-windows.zip)，在普通用户账户下双击 **`install.cmd`**。
-2. 彻底重启终端和 Codex，新开一个 PowerShell 验一下：
+## 实测结果
+
+**客户端断开后，原任务能否继续执行？** 在一次处理 1.2 亿行 CSV 的任务中，我们分别在压缩和校验阶段强制结束等待客户端。两次重新接入后，四个在途进程的身份均与最终回执一致。从首个任务启动到最后一个任务结束共 232 秒，六项必需检查全部通过。在另一个项目的回归测试中，直接执行 pytest 与通过 LTR 续接的 12 个模块均通过了相同的 626 项测试。
+
+**减少状态查询，能节省多少 token？** [18 次 Codex 会话](../VALIDATION.md)分别使用三种接口，每组执行三次正常发布和三次异常拦截。每次处理 2,400 万行。异常组替换了其中一条记录，文件行数不变，校验进程也以 0 退出。三种接口都识别了未通过的业务检查，阻断后续发布，Agent 也都指出了出错的行号。
+
+| 接口 | 正确完成 | 状态查询 | Shell 命令 | 总 token | 扣除缓存输入后 |
+|---|---:|---:|---:|---:|---:|
+| 提交后立即返回 | 6/6 | 12 | 24 | 651,455 | 51,582 |
+| 阻塞 PowerShell | 6/6 | 0 | 12 | 480,678 | 46,448 |
+| **阻塞 LTR** | **6/6** | **0** | **12** | **494,349** | **46,021** |
+
+与提交后立即返回的接口相比，LTR 总 token 减少 **24.1%**。与专门编写的阻塞 PowerShell 脚本相比，LTR 总量增加 **2.8%**，扣除缓存输入后减少 **0.9%**。两种阻塞方式都避免了显式轮询。对于已有完善脚本的项目，选择 LTR 更值得考虑的因素是中断后能否接续、依赖条件能否复核，以及是否需要统一保存进程与产物记录。
+
+模型为 `gpt-6.1-terra`，推理强度 high。总量为输入（含缓存命中）与输出之和。测试使用预先编写的计划，两个场景各重复三次，尚不足以推算其他项目的费用或耗时。[测试方案](../bench/README.md) · [逐次测量](../bench/results/pipeline.jsonl) · [恢复记录](../bench/results/recovery.jsonl)
+
+## 安装到当前用户
+
+需要 **64 位 Windows 10/11**、**64 位 CPython 3.11+**（`py -3` 或 `python.exe`）以及本地 NTFS 目录。建议使用长期保留的 Python 解释器安装。各任务可继续使用独立的虚拟环境。
+
+1. 下载并解压 [v1.3.1 Windows ZIP](https://github.com/CHOCH2R/ltr/releases/download/v1.3.1/ltr-1.3.1-windows.zip)，在普通用户账户下双击 **`install.cmd`**。
+2. 重启终端和 Codex，在新的 PowerShell 窗口中检查版本与状态目录。
    ```powershell
    ltr --version
    ltr --home
    ```
-3. 打开任意受信任的项目，在 Codex 里敲 `$local-task-runner`（或者让 Codex 按场景自动触发 [Skill](https://github.com/CHOCH2R/local-task-runner/blob/main/.agents/skills/local-task-runner/SKILL.md)）。
+3. 打开任意受信任的项目，在 Codex 中输入 `$local-task-runner`（或者让 Codex 按场景自动触发 [Skill](https://github.com/CHOCH2R/ltr/blob/main/.agents/skills/local-task-runner/SKILL.md)）。
 
-习惯用 Git？一条 PowerShell 命令搞定：
+也可以通过 Git 获取指定版本，下载成功后再执行安装程序。
 
 ```powershell
-git clone --depth 1 --branch v1.3.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.3.1 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
-默认装在 `%LOCALAPPDATA%\local-task-runner`，只往当前用户的 `PATH` 追加专用 `bin` 目录，并在 [Codex 用户 Skill 目录](https://developers.openai.com/codex/skills/) 创建一个 NTFS 目录联接。绝不碰系统 `PATH`、仓库里的 `AGENTS.md` 或 `config.toml`；遇到同名 Skill、已有 `ltr` 命令或非本工具托管目录也会主动停下，绝不硬覆盖。
+默认安装目录为 `%LOCALAPPDATA%\local-task-runner`。安装器将专用的 `bin` 目录追加到当前用户的 `PATH`，并在 [Codex 技能目录](https://developers.openai.com/codex/skills/) 创建 NTFS 目录联接。系统 `PATH`、项目内的 `AGENTS.md` 和 `config.toml` 保持不变。若已有同名命令、技能或非托管目录，安装器会报告冲突。
 
 ### Codex 全局指令
 
-v1.3.0 安装或升级时会自动维护一个 `LTR_START` / `LTR_END` 标记块，引导长任务使用 Skill 并优先整批阻塞等待。新会话读取 `%CODEX_HOME%\AGENTS.md`（默认 `~/.codex/AGENTS.md`），若同目录的 `AGENTS.override.md` 非空则优先使用它。请将 Codex 主目录放在 Git 工作树之外，升级和卸载时沿用原来的主目录。
+v1.3.1 安装或升级时会自动维护一个 `LTR_START` / `LTR_END` 标记块，引导长任务使用 Skill 并优先整批阻塞等待。新会话读取 `%CODEX_HOME%\AGENTS.md`（默认 `~/.codex/AGENTS.md`），若同目录的 `AGENTS.override.md` 非空则优先使用它。请将 Codex 主目录放在 Git 工作树之外，升级和卸载时沿用原来的主目录。
 
 `ltr init --check` 只检查，`ltr init` 刷新，`ltr init --remove` 移除。省略 `--global` 仍然只操作用户全局指令。安装器的 `check` 也会验证该块，卸载时移除。自定义说明请放在标记之外。标记重复、缺失或嵌套时需先手动修正。
 
-想装到别的盘（比如 `D:` 或 `E:`）？**首次安装时**在解压目录改跑下面这两条——挑一个项目之外的私有空目录（路径里别带 `;` 或 `%`），之后检查、升级、卸载都传同一个 `--root` 就行：
+如需安装到其他磁盘，首次安装时可在解压目录中执行以下命令。请选择项目目录之外的私有空目录，路径中不能包含 `;` 或 `%`。检查、升级与卸载时沿用相同的 `--root`。
 
 ```powershell
 python -I -S -B install.py install --root "D:\MyTools\local-task-runner-user"
 python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 ```
 
-## 5 秒上手体验
+## 示例：并行执行两个任务
 
-仓库自带的 [example.json](https://github.com/CHOCH2R/local-task-runner/blob/main/example.json) 里，`quick`（约 1 秒）和 `slow`（约 5 秒）同时起跑。`quick` 一结束 `submit --wait` 立刻返回给你处理，此时 `slow` 还在后台稳稳跑着；就算你把终端关了，换个窗口敲 `ltr recover demo-1` 一样能把账本找回来。
-
-**直接对 Codex 说：**
-
-> 用 `$local-task-runner` 跑 `example.json`，批次 `demo-2`。谁先完成就先检查并确认谁，把等待留在工具内部，别反复查进度。
-
-**或者自己在 PowerShell 里手动试一遍**（安装目录的 `app/` 下也放了一份 `example.json`）：
+[example.json](https://github.com/CHOCH2R/ltr/blob/main/example.json) 也随安装包保存在 `app` 目录下。两个任务并行启动，`quick` 约需 1 秒，`slow` 约需 5 秒。若只关心最终结果，可以在计划文件所在目录执行以下命令。
 
 ```powershell
-ltr submit demo-1 example.json --wait
-ltr collect demo-1 quick
-ltr wait_any demo-1
-ltr collect demo-1 slow
-ltr recover demo-1
+ltr run demo-1 example.json --brief
 ```
 
-如果两项都跑完了，第一次等待会把两个结果一块儿交给你。用相同 ID 重提同一份计划完全幂等（返回 `duplicate:true`，PID 不变）；真想重跑一遍，换个新批次 ID 即可。因为多个项目共用一个状态根目录，建议批次 ID 带上项目名前缀。
+示例没有声明业务检查，所以即使两个进程均成功退出，`verified` 仍为 0。若需要在第一个任务结束时先查看结果，可用另一个批次演示分步处理。
+
+```powershell
+ltr submit demo-2 example.json --wait
+ltr collect demo-2 quick
+ltr wait_any demo-2
+ltr collect demo-2 slow
+```
+
+以上示例假定 `quick` 先结束。实际使用时按返回的任务 ID 确认结果，若两项都已完成，第一次等待就可能同时返回两项。相同批次 ID 和相同规范化计划只会登记一次，重复提交返回 `duplicate:true`。需要重新执行时请更换批次 ID。多个项目共用状态目录时，建议加上项目前缀。
+
+## 简短回复与持久证据
+
+```powershell
+ltr run demo-3 example.json --brief
+ltr audit demo-3
+ltr export demo-3 --output evidence.json
+```
+
+第一条命令完成批次执行。任务全部进入终态后，LTR 先向 `ltr --home` 下的 `b-demo-3/receipt.json` 写入回执，再确认结果。写入失败时，命令以退出码 1 返回 `receipt_error`，本次不确认任何任务。后两条命令分别用于复核和导出，按需执行即可。
+
+| 简报字段 | 判读方法 |
+|---|---|
+| `state`、`tasks`、`verified` | 先核对批次状态和任务总数，再将 `verified` 与计划中声明必需检查的任务数比较。 |
+| `stderr_without_required_checks` | 进程成功退出，但标准错误流有输出且没有通过指定的业务检查。核对相应任务的日志，标准错误流也可能包含一般提示。 |
+| `truncated`、`truncated_tasks`、`memory_limit_hits` | 每类提示最多列出 8 个任务 ID。`memory_limit_hits_omitted` 和 `stderr_omitted` 分别给出未列出的任务数。完整记录保存在回执中。 |
+| `pending`、`failures` | 各列出前 8 项。若还有其他任务，`pending_omitted` 或 `failures_omitted` 给出省略数量。 |
+
+如需保留常规汇总并保存回执，使用 `run --receipt auto`。若只需查看进度，使用 `summary --brief`。
+
+### 复核、导出与交接
+
+- `ltr audit BATCH` 或 `ltr audit --project NAME --all` 核对进程身份、保留的日志、输入、检查点及成功任务的产物摘要。检查异常项、监督进程状态与跳过的批次。核验完整不代表任务成功。旧记录缺失的摘要保留未知状态。大型产物计算哈希的时间计入校验期限。
+- `ltr export BATCH --output FILE` 导出私有快照，不确认结果。版本化的 `ltr.receipt/1` 包含任务及监督进程记录、验收结果、规范化计划元数据和 SHA-256 指纹。时间使用 Unix 秒，单调时钟和 Windows 进程创建标识除外。命令参数只保留摘要，环境变量只保留名称。请另存原计划，注意路径、检查和指标也可能敏感。导出文件须不存在。
+- `ltr handoff --project NAME --output handoff.json` 保存项目状态。新会话运行 `ltr reconcile handoff.json` 可核对同一状态目录中新增、缺失和变化的批次。文件变化用审计命令核对。两条命令均不会确认结果或重跑任务。
+- `ltr schema plan`、`ltr schema result`、`ltr explain invalid_result`、`ltr normalize PLAN` 分别提供字段说明、错误解释与计划指纹。`ltr validate-result FILE` 检查结果格式，加上 `--plan PLAN --task ID` 后还核对声明的产物名和必需检查。产物内容在正式执行时校验。
+- Python 作业可以将 [ltr.py](https://github.com/CHOCH2R/ltr/blob/main/ltr.py) 放在脚本旁，或把安装目录的 `app` 加入导入路径。计划中声明 `"result":"report.json","required_checks":["complete"]`。检查未通过时会抛出异常，不写成功报告。
+
+```python
+from ltr import Result
+
+with Result("report.json") as report:
+    report.metric("rows", rows)
+    report.check("complete", rows == expected)
+```
+
+多 Agent 可分别设置私有 `LTR_HOME`，将 `LTR_RESOURCE_HOME` 指向同一个含 `limits.json` 的绝对目录。此时以共享配置为准。共享库只记录租约标识、进程身份和资源需求，资源名与组名请避开敏感信息。更改配额前先排空任务。`memory_mb` 限制参与任务的预留总量。
+
+用 `stats` 查看短批次和单任务比例。`gain` 区分生成的回复和当前落盘的回执字节数。即使重定向，模型实际收到的 `delivered_bytes` 也保持未知。对照真实模型计数请使用 `usage`。
 
 ## 命令速查
 
-直接在终端运行时，命令会显示摘要和表格。通过管道或重定向输出时，默认保留单行 JSON。用 `ltr gain --format json` 可在终端查看机器输出，用 `ltr gain --format text` 可将可读报表重定向到文件。所有公开子命令和 `benchmark.py` 都支持这两个选项。参数或计划错误向标准错误返回含 `error`、`message` 的单行 JSON 并退出 1。帮助、版本和状态目录使用纯文本。如果直接从源码目录跑，把 `ltr` 换成 `python -B runner.py`（注意源码版默认状态库在仓库 `.ltr`，安装版在安装目录的 `state`）。
+直接在终端运行时，命令会显示摘要和表格。通过管道或重定向输出时，默认保留单行 JSON。用 `ltr gain --format json` 可在终端查看机器输出，用 `ltr gain --format text` 可将可读报表重定向到文件。所有公开子命令和 `benchmark.py` 都支持这两个选项。参数或计划错误向标准错误返回含 `error`、`message` 的单行 JSON 并退出 1。帮助、版本和状态目录使用纯文本。从源码目录执行时，把 `ltr` 换成 `python -B runner.py`（注意源码版默认状态库在仓库 `.ltr`，安装版在安装目录的 `state`）。
 
 
 ### 计划预检与历史管理
@@ -84,7 +149,7 @@ ltr recover demo-1
 |---|---|
 | `ltr validate FILE` | 检查计划、重复键、路径和启动前条件，不提交任务，不创建状态库。支持标准输入 `-`。 |
 | `ltr list [--active] [--limit N]` | 按登记时间从新到旧列出批次，默认 20 条。 |
-| `ltr gain [--since 7d \| --batch BATCH] [--encoding NAME]` | 分别统计命令返回成本与任务原始输出。指定批次可看每个任务。 |
+| `ltr gain [--since 7d \| --batch BATCH] [--encoding NAME]` | 分别统计命令返回成本与任务原始输出。指定批次可查看各任务明细。 |
 | `ltr stats [--since 7d]` | 汇总任务与批次状态、CPU、峰值内存、排队、运行、交付耗时、日志字节、截断及临时目录残留。 |
 | `ltr prune --older-than 30d --dry-run` | 预览可以清理的文件数和字节数。省略两个操作选项也只预览。 |
 | `ltr prune --older-than 30d --logs-only` | 确认不再需要日志时执行。若同时指定 `--dry-run`，仍只预览。 |
@@ -93,7 +158,7 @@ ltr recover demo-1
 
 清理按批次最后结束时间计算，仅删除整批已确认的普通 stdout 和 stderr 日志。所有任务须处于明确允许清理的终态，登记、结束和确认时间须有效且顺序正确。遇到未知状态、异常时间、中断或收尾未核实则跳过整批，原因见 `skipped`。保留状态库、防重记录、监督器日志、临时目录与工作产物。历史日志路径可能已失效。
 
-### 按命令估算 token 节省量
+### 如何解读 token 节省量
 
 ```powershell
 ltr gain
@@ -102,14 +167,30 @@ ltr gain --batch demo-3
 ltr gain --since 7d --poll-seconds 10 --tokens-per-poll 500
 ```
 
-新批次的 `gain.db` 只保存任务 ID、可执行文件名、子命令和数值，不收集命令参数、日志正文或模型会话。默认参考 [RTK 的估算方式](https://github.com/rtk-ai/rtk#measure-it-rtk-gain)，假设原本会把全部标准输出和错误输出送给模型。以捕获的字节数（含日志截断部分）减去批次命令返回的文本或 JSON 正文的 UTF-8 字节数，再除以 4，得到 `saved_tokens`。保留负值，原始输出为零时 `saved_pct` 为 `null`。
+`gain` 估算的是命令输出经过 LTR 后减少了多少。默认按每 4 字节约 1 个 token 计算，假设任务的 stdout 和 stderr 原本都会进入上下文。下例用一组示意数据说明计量范围。
 
-- `by_command` 只显示每条 CLI 子命令的调用次数、返回字节和估算 token。重复查询、失败任务和 `--results` 都计入成本。管理命令、非法请求、外层包装和事后手动读日志不计入。
-- `by_program` 按可执行文件名汇总原始输出，`--batch` 额外给出逐任务的 `tasks`。每项终态输出直接从状态库读取一次，与哪个命令先查无关。净节省按整个选择范围或完整的日/项目分组计算。读取已有计量库时也忽略旧的首次查询归因和均摊成本。`--since` 按登记时间筛选批次。
-- 旧批次和计量不完整的批次列在 `skipped`，无可计量批次时节省量为 `null`。写入失败时标准错误提示 `gain_record_failed`。`measurement_counts` 区分已计量、在途、未启动和计数缺失。所纳入批次仍有在途任务或计数缺失时，`tracked_complete` 为 `false`，净节省和比例显示 `null`。另查 `skipped` 了解被排除的批次。任务状态和返回成本分别读取，查询不消费结果。
-- 最后一条例子假设 `run`、`submit --wait`、`wait_any` 阻塞期间，每满 10 秒且尚未返回就多一次模型调用，每次 500 token。两个参数必须同时指定。结果单列在 `polling_scenario`，不并入输出节省量。对照工具也在内部阻塞时，额外轮询可能为零。
+```text
+Saved       6,000 tokens
+Reduction   ━━━━━━━━━━━━━━──────────  60.00%
+Tokens      10.00K captured  →  4.00K returned
+Coverage    8 of 10 batches  ·  16 CLI calls
+Excluded    2 incomplete batches  ·  full total unavailable
+```
 
-这是命令输出的上下文估算。实际模型分词、二进制输出、宿主截断或其他过滤器都会影响结果，不能直接推算账单或订阅额度。
+文本报表默认列出原始输出量最大的 8 个程序，其余合并到 `Other`。在原命令后加 `--all` 可保留筛选条件并展开完整列表。JSON 始终保留全部程序和原始精度。设置 `NO_COLOR=1` 可关闭终端配色。
+
+**先看覆盖范围。** 例中只有 8 个批次具备完整计量。其余 2 个批次的任务输出和 CLI 回复均未参与上方计算。JSON 将这 8 个批次单列为 `complete_subset`，全体跟踪批次的 `tracked_complete` 为 `false`，`saved_tokens` 和 `saved_pct` 仍是 `null`。未记录任何回复的批次也不计入净值，数量见 `batches_without_replies`。若没有完整批次，就没有可报告的净值。
+
+**再看净变化。** 默认公式为 `(raw_bytes - returned_bytes) / 4`。原始输出包括因日志上限而未保留的部分。CLI 回复按实际生成的 UTF-8 正文计量，重复查询、失败结果和 `--results` 都计入。若回复更长，终端显示 `Added`，JSON 保留负值。原始输出为零时，百分比没有定义。
+
+| 要查的问题 | 对应字段 |
+|---|---|
+| 哪条命令返回的数据最多 | `by_command` 统计所有已跟踪调用的回复字节。可据此判断是否频繁读取完整的 `recover`。 |
+| 哪个程序产生的日志最多 | `by_program` 汇总原始输出。每个任务只计算一次。两张表中的占比均按各自的字节总量计算，不能相减得到某条命令的净收益。 |
+| 为什么有批次未纳入 | `measurement_counts` 区分已计量、运行中、未启动和缺测的任务。`skipped` 标明未计量或不可读的记录，`unverified_receipt` 表示回执未通过核对。 |
+| 轮询可能增加多少用量 | 最后一条命令假设每隔 10 秒仍未返回就多一次调用，每次 500 token。`polling_scenario` 单独报告假设值，基线若也在本地阻塞等待，额外调用可能为零。 |
+
+`gain.db` 只记录任务 ID、程序名、子命令与计数。写入失败时，标准错误流会提示 `gain_record_failed`。任务和回复分别读取快照，查询不会确认结果。管理命令、无效请求、外层封装及手动打开日志的成本未纳入统计。实际分词、宿主过滤和缓存都会影响模型用量，费用需要另行核算。
 
 #### 按指定编码在本地分词
 
@@ -127,26 +208,29 @@ ltr gain --encoding o200k_base --since 7d
 - 每个任务的标准输出、标准错误和每次 CLI 返回的正文分别按普通文本分词。仅保存数字和诊断信息。可选计量子进程会增加延迟，每次限时 10 秒。后台完成的任务可在查询时从保留的日志临时计数，`gain` 不写状态。
 - 缺少有效词表、日志不可读或已截断、含 NUL、无效 UTF-8、单路日志或回包超过 4 MiB 时，可能无法完整计数。查看 `token_errors`、`tracked_complete` 和 `skipped`。缺测时净节省为 `null`。已错过的回包没有保存正文，需使用新批次重新测量。分词数仍不能直接换算为实际账单。
 
-### 一条龙整批运行与续接
+### 整批执行与中断恢复
 
-大多数时候，直接用 `ltr run` 就够了：
+当后续步骤只依赖预先确定的检查结果时，可以一次提交完整计划。
 
 ```powershell
-ltr run demo-3 example.json
-ltr summary demo-3
-ltr run demo-3
+ltr run nightly plan.json --brief
 ```
 
-第一条一次提交、等所有分支跑完、原子收单并打印汇总；客户端断了就用 `ltr summary` 看一眼全局进度，再跑不带计划文件的 `ltr run demo-3` 接回原批次（不传计划文件绝不会误启动新任务）。每批只留一个消费者来收单。
+若客户端中断，在原状态目录中查看进度，再接入同一批次。第二条命令省略了计划文件，因此只等待并确认已有任务。每个批次应由一个客户端负责确认结果。
+
+```powershell
+ltr summary nightly --brief
+ltr run nightly --brief
+```
 
 | 命令 | 说明 |
 |---|---|
-| `ltr run BATCH [FILE] [--timeout 秒] [--results]` | 提交或接回原批次，跑完并统一收单。全部成功退出码为 `0`；存在终态失败或请求出错为 `1`；等待超时或无法核实监督进程且仍有在途任务为 `3`（后台继续跑）。 |
-| `ltr summary BATCH [--results]` | 查看快照，不消费结果；同样会检测监督进程是否意外死亡。 |
+| `ltr run BATCH [FILE] [--timeout 秒] [--brief \| --results]` | 提交或接回原批次，结束后统一确认结果。全部成功退出码为 `0`；存在终态失败或请求出错为 `1`；等待超时或无法核实监督进程且仍有在途任务为 `3`。 |
+| `ltr summary BATCH [--brief \| --results]` | 查看快照，不消费结果；同样会检测监督进程是否意外死亡。 |
 
-摘要包含各状态计数、最多各 8 条在途/失败任务线索、日志路径、截断与临时目录残留计数，以及总 CPU 时间、单作业峰值内存和从批次登记算起的墙上时间（缺少可靠计时证据时为 `null`）。`collected_now` 记录本次新确认的条数（包含失败项）。想看全量字段随时 `ltr recover`。
+摘要包含各状态计数、最多各 8 条在途/失败任务线索、日志路径、截断与临时目录残留计数，以及总 CPU 时间、单作业峰值内存和从批次登记算起的墙上时间（缺少可靠计时证据时为 `null`）。`collected_now` 记录本次新确认的条数（包含失败项）。用 `ltr recover BATCH ID` 查看指定任务。
 
-### 怎样确认工程验收通过
+### 进程退出与业务验收
 
 `run` 和 `summary` 的 `verification` 分别统计进程退出码（`exit_code`）、产物（`artifacts`）、结构化报告（`result`）和业务检查（`business_checks`）。用 `recover BATCH ID` 查看单项证据。即使 `summary` 命令本身退出码为 0，批次仍可能失败。LTR 不会从日志文字推断业务结论。
 
@@ -162,35 +246,37 @@ ltr run demo-3
 
 ### 可选的结构化结果校验（`result`）
 
-如果任务本身会产出一份机器可读的 JSON 报告，在任务配置里加上 `"result": "result.json"`，`ltr` 会在任务退出后自动做严格校验并固化快照。比如任务同时声明了 `"artifacts": {"out/report.json": null}`，报告可以长这样：
+若任务生成 JSON 报告，可在计划中声明 `"result": "result.json"`，`ltr` 会在任务退出后自动做严格校验并固化快照。例如，任务同时声明了 `"artifacts": {"out/report.json": null}`，对应的报告可写为以下形式。
 
 ```json
 {"status":"success","metrics":{"rows":304},"checks":{"complete":true},"artifacts":["out/report.json"]}
 ```
 
-- 默认只有 `status`（`"success"`）是必填项。路径必须是 `cwd` 内唯一、无链接、启动前不存在的相对路径（已有旧文件会直接拦住启动）。
+- 默认只需填写 `status`，取值为 `"success"`。每个任务的结果文件都应使用相对于 `cwd` 的独立路径。路径不能经过链接，文件在启动前必须不存在。
+- 计划和结果报告中的产物名遵循同一套 Windows 路径规则。正斜杠和反斜杠均可使用，重复的分隔符和 `.` 会被合并。含 `..` 的路径、空名称和规范化后重名的路径会被拒绝。
+- 验收通过后，LTR 用解析报告时读取的原始字节计算 `result_sha256`。即使没有把报告列入 `artifacts`，`ltr audit BATCH` 也会复核原文件。仅修改空格也会改变摘要。旧版未记录摘要的任务单列在 `legacy_results_without_digest` 中，此时审计完整性仅涵盖当时已记录的证据。
 - 上限 64 KiB，`metrics`（有限数值）和 `checks`（必须全为 `true`）各最多 128 项，键名限 1–64 个 ASCII 字母、数字、`_`、`.` 或 `-`。重复键、未知字段、检查失败或未在 `artifacts` 里声明的产物名都会判 `invalid_result` 并阻断下游。
 - 计划里声明的 `artifacts` 依然单独校验。校验通过的快照只会在显式加 `--results` 时随 `run` / `summary` 返回，仅在允许披露的上下文中开启。
 
-### 逐事件精细控制
+### 按任务完成顺序处理结果
 
-需要“每完一个就做一次决策”时，用下面这组底层原语：
+如果某些结果会影响后续决策，可在独立任务继续运行时先处理已完成的部分。
 
 | 命令 | 说明 |
 |---|---|
 | `ltr submit BATCH FILE [--wait]` | 启动批次并返回监督器 PID；加 `--wait` 阻塞到首组结果。批次 ID 与规范化计划强绑定，同名异参直接拒绝。 |
-| `ltr wait_any BATCH [ID ...]` | 等待指定任务里的任意一个完成；不填 ID 则等整个批次。 |
+| `ltr wait_any BATCH [ID ...]` | 等待指定任务里的任意一个完成；未指定 ID 时等待批次内任一任务。 |
 | `ltr collect BATCH ID [ID ...]` | 原子确认已结束的任务。同一个 ID 只有首次确认得到 `new:true`，重复调用仍可查看结果。 |
 | `ltr cancel BATCH (ID ... \| --all)` | 请求取消排队、运行或收尾检查中的任务（`--all` 取消整批在途任务）；继续等待以确认最终状态。 |
 | `ltr recover BATCH [ID ...]` | 查看所有任务状态和历史记录但不消费；已完成项按结束时间排在前面。 |
 
 - 除 `run` 外，CLI 退出码 `0` 仅代表请求本身被处理，任务成败请看每项的 `state`。
-- `submit --wait` 和 `wait_any` 支持 `--merge-ms`（默认 `200` ms）合并几乎同时到达的事件；所有等待都支持 `--timeout 秒`（`timed_out:true` 只结束客户端等待，后台继续跑）。
-- 没 `collect` 之前，结果在下次等待时可安全重放；全部消费完返回 `drained:true`。ID 限 1–64 位小写字母、数字、`_`、`-`，且以字母或数字开头。
+- `submit --wait` 和 `wait_any` 支持 `--merge-ms`（默认 `200` ms）合并几乎同时到达的事件；所有等待都支持 `--timeout 秒`（`timed_out:true` 只结束客户端等待，后台任务继续执行）。
+- 执行 `collect` 之前，结果在下次等待时可安全重放；全部消费完返回 `drained:true`。ID 限 1–64 位小写字母、数字、`_`、`-`，且以字母或数字开头。
 
-## 编写你自己的任务计划
+## 编写任务计划
 
-保存为 UTF-8 JSON（或用 `-` 从标准输入喂进去），前置依赖写在前面：
+计划采用 UTF-8 JSON 格式，也可用 `-` 从标准输入读取。请将前置任务排在依赖它的任务之前。
 
 ```json
 {
@@ -218,39 +304,83 @@ ltr run demo-3
 }
 ```
 
-- **启动方式（`argv` / `cwd` / `env`）：** `argv` 直接按数组拉起可执行文件，不经过 shell 拼接。跑脚本请显式写解释器（如 `python` 或 `pwsh.exe -NoProfile -File ...`）。`cwd` 相对提交目录解析；带目录的相对程序路径（如 `./.venv/Scripts/python.exe`）相对任务 `cwd` 解析；裸程序名只查 `PATH` 里的绝对目录。标准输入默认关闭。`env` 可按任务覆盖环境变量（字符串键值）；`TEMP`、`TMP`、`TMPDIR` 由工具接管并隔离到各自的 `t-ID/tmp`，退出后自动清理（清不掉会标 `temp_retained:true`）。
-- **依赖与人工决策门：** 只有所有 `after` 前置任务都是 `succeeded` 才会放行下游，否则标 `blocked`。配置非零 `decision_exit`（例如 `42`）可产出 `needs_input`；人工拍板后，用新批次 ID 提交被批准的后续步骤。
-- **并发与内存预算：** 单批 1–256 项，`parallel` 默认 `2`（上限 `32`）。批次默认内存预算 `4096` MiB，单任务默认取 `2048` MiB 与批次总量的较小值。Windows Job Object 会卡住整棵进程树的提交内存；当系统上报内存超限事件时终态会带上 `memory_limit_hit:true`（仅作诊断信号，缺省不代表一定没 OOM）。
-- **排队与收尾时限**　任务可设置 `queue_timeout`，从批次登记开始计算，包含依赖和资源等待，默认无限制。排队、执行和检查都使用单调时钟。创建进程前会再次检查排队期限。`check_timeout` 限制临时目录清理与产物校验时间，含等待检查线程的时间，默认 3600 秒。两者取值均为 1–31536000 秒，超时返回同名终态并阻断下游。取消或超时后，尚未完成的文件系统操作可能仍在收尾。看到 `temp_unverified` 时请在重试前检查目录。
-- **取消与启动顺序**　文件预检期间任务保持排队。取消先于启动事务提交时，任务不会创建进程。启动事务先取得写锁时，取消只能请求停止已启动的工作，无法撤销已发生的副作用。重试前请核实终态和 PID。
-- **检查能力不足**　两个检查线程在超时或取消后仍被占用时，暂停派发。若 1 秒后仍无空位，无法开始或完成验收的任务会标记为 `check_unavailable`，已经明确的进程失败保留原终态。重试前核对 `error`、`temp_unverified`、日志和产物。
-- **超时与进程树回收：** 默认超时 `86400` 秒。根进程退出、超时或取消时，Windows 会一锅端掉所有子孙进程——请确保根进程自己等完需要的子进程，如果程序需要写检查点，优先走应用自带的优雅停机。
-- **产物校验（`artifacts`）：** 键为 `cwd` 内相对路径。填 `null` 要求非空普通文件；填 64 位小写 SHA-256 则精确校验内容（允许显式校验 0 字节标记文件）。失败记 `invalid_artifact`。任务设 `fresh_artifacts: true` 可要求所有产物启动前均不存在。验证已有文件时保持默认值。失败项的 `error` 和 `artifact` 可定位原因及文件。
-- **日志管理（`log_mb` / `log_overflow`）：** 每路日志默认上限 `16` MiB。默认 `truncate` 模式下会继续抽干管道不阻塞程序，在上限内保留开头、标注省略字节数的拼接分隔行和最后 64 KiB，终态附带 `stdout_log`、`stdout_bytes`、`stdout_truncated`（`stderr` 同理）。若希望日志一超标就立刻杀掉任务，把 `log_overflow` 设为 `terminate`（终态为 `log_limit`）。
-- **磁盘保护：** 约每秒检查一次状态盘和工作盘剩余空间，低于 `reserve_mb`（默认 `256` MiB）即停止受影响任务。
+### 启动与依赖
 
-### 日志、趋势与模型用量对照
+`argv` 直接指定可执行文件和参数。脚本需要显式指定解释器，例如 `python` 或 `pwsh.exe -NoProfile -File`。相对工作目录 `cwd` 以提交位置为基准，程序的相对路径以任务的 `cwd` 为基准。若只写程序名，则仅搜索 `PATH` 中的绝对目录。
+
+任务的标准输入关闭。`env` 可覆盖指定的字符串环境变量，`TEMP`、`TMP` 和 `TMPDIR` 由 LTR 统一指向任务独立的 `t-ID/tmp`。清理后仍有文件时，结果会标记 `temp_retained:true`。
+
+只有 `after` 中的前置任务全部成功，下游才会启动。若某个阶段需要人工判断，可将其非零退出码（例如 42）设为 `decision_exit`。该阶段返回 `needs_input`，依赖项进入 `blocked`。决定继续后，使用新的批次 ID 提交获准的步骤。
+
+### 资源限制与超时
+
+| 参数 | 默认值 | 作用范围 |
+|---|---:|---|
+| `parallel` | 2 | 每批 1–256 项，最多 32 项并行。 |
+| `memory_mb` | 批次 4096 MiB | 单项默认取 2048 MiB 与批次预算中的较小值。Windows Job Object 限制整个进程树的提交内存。 |
+| `reserve_mb` | 256 MiB | 约每秒检查状态盘和工作盘，剩余空间不足时停止受影响任务。 |
+| `queue_timeout` | 无上限 | 从登记到启动，包含等待依赖、资源和预检的时间。 |
+| `timeout` | 86400 秒 | 限制任务运行时间。根进程退出、超时或被终止时，剩余子进程也会被回收。 |
+| `check_timeout` | 3600 秒 | 分别约束启动前检查及退出后的清理、产物校验，包含等待检查线程的时间。 |
+| 命令行 `--timeout` | 持续等待 | 只限制客户端的等待时间。 |
+
+计划中的三个时限均使用单调时钟，取值为 1–31536000 秒。任务的根进程需要自行等待必需的子进程结束。只有 Windows 上报内存超限事件时才会记录 `memory_limit_hit:true`，没有该标记仍可能发生内存不足。
+
+预检期间任务仍处于排队状态。若取消请求先于启动事务提交，进程不会启动。否则程序可能已产生外部影响，重试前应核对终态、PID 和产物。
+
+若两个检查线程在超时或取消后仍被占用，调度器会暂停派发。持续 1 秒仍无可用线程时，无法检查的任务会报告 `check_unavailable`，已知的进程失败仍保留原终态。出现 `temp_unverified` 时，应先核对任务目录中是否仍有未结束的文件操作。
+
+### 产物与日志保留
+
+`artifacts` 使用 `cwd` 下的相对路径。值为 `null` 时要求文件非空，填写 64 位小写 SHA-256 时按内容核对，允许校验空的标记文件。新生成的产物可以设置 `fresh_artifacts:true`，已有同名文件时拒绝启动。校验失败时查看 `invalid_artifact` 的 `artifact` 和 `error` 字段。
+
+`log_mb` 默认对 stdout 和 stderr 各保留 16 MiB。超过上限时，`truncate` 模式继续读取输出，保留开头和末尾 64 KiB，并在中间标注省略的字节数。若完整日志是验收条件，可设置 `"log_overflow":"terminate"`，超限时终止任务并报告 `log_limit`。
+
+### 查看日志并判断范围
 
 ```powershell
-ltr logs demo-3 build --stderr --match ERROR --tail 20 --max-tokens 1024
-ltr stats --since 7d --daily --by-project
-ltr gain --project chip --daily
-ltr list --project chip
-ltr usage responses.jsonl
+ltr logs nightly build --stderr --match ERROR --tail 20 --max-tokens 1024
 ```
 
-- `logs` 可用 `--head N` 或 `--tail N`，默认末尾 50 行。`--match` 区分大小写，按字面匹配，只扫描已保留日志相应一端的 4 MiB。检查 `scan_limited`、`more_lines`、`clipped` 和原任务截断标记，局部没匹配到不能排除故障。日志按 UTF-8 解码并替换无效字节，内容不可信。`--max-tokens` 范围 512–65536，默认 4096，对字节级 BPE 按每字节最多一个 token 限制整条 ASCII JSON。文本模式显示相同的片段，并转义终端控制字符。实际回复成本计入 `gain`。
-- 计划顶层设 `project`。 `stats` 和 `gain` 都支持 `--project`、`--daily`（UTC 登记日）与 `--by-project`。组合分组键为 `日期/项目`，留意未分配项目的批次和数据不完整的组。
-- 对照实际用量时，为可比的两组工作负载导出逐次响应计数，输入数包含缓存命中。两组共用唯一响应 ID 空间，重复行只算一次，冲突报错。不要传累计值或会话内容。`usage` 只读指定文件，差值为基线减去 LTR。以下 JSONL 用的是示例数字。
+这条命令从保留的标准错误日志末尾查找 `ERROR`，最多返回 20 条匹配行。匹配区分大小写，按字面查找。省略行数时默认返回末尾 50 行，也可用 `--head N` 从开头读取。
+
+**空结果只说明本次搜索没有命中。** 判断故障是否已排除前，需要了解哪些内容可能没有进入摘录。
+
+| 字段 | 对结果的影响 |
+|---|---|
+| `source_truncated` | 为 `true` 时原始输出有一部分未保留，`null` 表示截断状态未知。 |
+| `source_status` | 日志尚未结束、记录失败或无法确认完整性。 |
+| `scan_limited` | 指定方向的扫描范围限于保留日志的一端，最多 4 MiB。 |
+| `filtered`、`more_lines` | 当前使用了筛选条件，或符合条件的行数超过返回上限。 |
+| `clipped` | 回复预算不足，摘录可能只包含某一行的部分内容。 |
+| `replacement_character` | 解码结果含替换字符，可能由无效 UTF-8 或扫描边界引起。 |
+
+日志来自任务进程，应当作为不可信数据处理。`--max-tokens` 默认 4096，范围为 512–65536。对于字节级 BPE，LTR 用每字节至多一个 token 的上界限制整条 ASCII JSON。文本模式显示相同片段并转义控制字符。`gain` 按实际生成的回复计量。
+
+### 按项目和日期查看趋势
+
+在计划顶层填写 `project`，即可按项目筛选。`--daily` 按批次登记时的 UTC 日期分组，与 `--by-project` 同用时按“日期/项目”展示。比较前请检查未分配项目的记录及计量不完整的分组。
+
+```powershell
+ltr list --project nightly
+ltr stats --since 7d --daily --by-project
+ltr gain --project nightly --daily
+```
+
+### 对照真实模型用量
+
+比较同一工作负载下的两种方案时，可将各次响应计数导出到 `responses.jsonl`，再执行 `ltr usage responses.jsonl`。命令只读取指定文件，按基线用量减去 LTR 用量计算差值。以下数字仅用于说明文件格式。
 
 ```jsonl
 {"variant":"baseline","response_id":"a","input_tokens":40,"cached_input_tokens":3,"output_tokens":2}
 {"variant":"ltr","response_id":"b","input_tokens":12,"cached_input_tokens":3,"output_tokens":2}
 ```
 
+每行只填写一次响应的增量。`input_tokens` 已包含缓存命中数。两组数据使用全局唯一的响应 ID，完全相同的记录只计算一次，同一 ID 对应不同内容时报错。请勿填写累计值或会话正文。
+
 ### 可选的共享配额与输入校验
 
-将 `limits.json` 放在 `ltr --home` 输出的目录下。启用或修改前，先等共享该目录的批次全部结束，统一升级所有客户端。每批按提交时的配置快照执行。
+将 `limits.json` 放在 `LTR_RESOURCE_HOME` 指定的目录下，未设置时使用 `ltr --home` 输出的目录。启用或修改前，先等共享该目录的批次全部结束，统一升级所有客户端。每批按提交时的配置快照执行。
 
 ```json
 {"parallel":4,"memory_mb":8192,"cpu_slots":6,"groups":{"eda":{"parallel":2}},"resources":{"license":1}}
@@ -266,13 +396,13 @@ ltr usage responses.jsonl
 ]}
 ```
 
-- 同机共享状态目录的监督器从预检到收尾检查一起占用所需配额。CPU 槽位（默认 1）和许可证均按声明数量调度，不绑定核心，也不代替厂商授权。只有都声明同一规范化工作目录互斥或同名互斥锁的任务才相互排斥。原有批内限制仍生效。等待计入排队时限，不保证先到先执行。
-- `requires_env` 要求继承或任务指定的环境变量非空。`inputs` 声明 `cwd` 内已存在的相对文件路径列表，也可指定路径到小写 SHA-256 的映射。`validate` 返回指纹，指纹参与批次去重，启动前再次校验。排队期间输入变化会得到 `input_changed`。用 `recover` 查看登记的指纹，改动后用新批次 ID。预检单独受 `check_timeout` 及排队期限限制。第一阶段只记录和校验输入，不冻结文件、不缓存结果、不跳过执行。
-- `ltr cancel BATCH TASK --grace 15` 为运行中的任务创建 `LTR_CANCEL_FILE` 指向的文件。应用检测到后可向声明的全新 `LTR_CHECKPOINT` 路径保存进度并退出。用 `recover` 查看 `graceful_exit`、`checkpoint` 的大小和 SHA-256 或 `checkpoint_error`。手动恢复前仍要验证应用格式。取消会阻止下游启动。宽限期与执行超时取较早者，后续取消可缩短宽限期。默认 0 立即取消，排队中和检查中的任务没有宽限期。
+- 同机共享配额目录的监督进程从预检到收尾检查一起占用所需配额。CPU 槽位（默认 1）和许可证均按声明数量调度，不绑定核心，也不代替厂商授权。只有都声明同一规范化工作目录互斥或同名互斥锁的任务才相互排斥。原有批内限制仍生效。等待计入排队时限，不保证先到先执行。
+- `requires_env` 要求继承或任务指定的环境变量非空。`inputs` 声明 `cwd` 内已存在的相对文件路径列表，也可指定路径到小写 SHA-256 的映射。`validate` 返回指纹，指纹参与批次去重，启动前再次校验。排队期间输入变化会得到 `input_changed`。用 `recover` 查看登记的指纹，改动后用新批次 ID。预检单独受 `check_timeout` 及排队期限限制。输入摘要用于核对文件变化。文件仍可被修改，LTR 也不会复用此前的输出。
+- `ltr cancel BATCH TASK --grace 15` 为运行中的任务创建 `LTR_CANCEL_FILE` 指向的文件。应用检测到后可向声明的全新 `LTR_CHECKPOINT` 路径保存进度并退出。等待任务进入终态（`ltr run` 或 `ltr wait_any`）后，再用 `recover` 查看 `graceful_exit`、`checkpoint` 的大小和 SHA-256 或 `checkpoint_error`。手动恢复前仍要验证应用格式。取消会阻止下游启动。宽限期与执行超时取较早者，后续取消可缩短宽限期。默认 0 立即取消，排队中和检查中的任务没有宽限期。
 
 ## 崩溃恢复与安全边界
 
-每个批次的监督进程都会**先把结果写进 SQLite 提交事务，再触发本地 Win32 事件**；等待端同时每 2 秒在本地复核一次，不怕丢信号也不怕监督器暴毙。运行 `ltr --home` 可查看状态根目录（可用 `$env:LTR_HOME='D:\TaskState'` 指定其他私有绝对路径），日志放在 `b-BATCH/t-ID/stdout.log` 和 `stderr.log`。
+监督进程将结果提交到 SQLite 后，才会触发本地 Win32 事件。等待中的客户端每两秒复核一次状态，以便在通知丢失或监督进程异常退出时继续处理。`ltr --home` 显示当前状态目录，`LTR_HOME` 可指定其他私有绝对路径。任务日志位于 `b-BATCH/t-ID/stdout.log` 和 `stderr.log`。
 
 | 你看到的信号 | 它能证明什么 |
 |---|---|
@@ -281,15 +411,19 @@ ltr usage responses.jsonl
 | Win32 事件 | 只是一次非持久化的本地提醒。 |
 | `received` / `consumed` | 分别记录首次通过 `wait_any`、`run` 或 `collect` 登记取件和通过 `collect` 或 `run` 提交确认；不代表外部业务动作已完成。 |
 
-1. **客户端断了？** 先 `ltr recover BATCH`，还在跑就接着 `ltr wait_any BATCH`（或 `ltr run BATCH`）。
-2. **监督器意外退了？** Windows 会通过 `KILL_ON_JOB_CLOSE` 自动回收进程树，下次查询把未完成项标成 `interrupted`。如果 PID 查询被拒，新版会用监督器持有的文件锁独立核验；旧版无锁证据时标 `owner_unverified`。碰到 `cleanup_error` 或 `owner_unverified`，务必先核对进程和外部副作用再决定是否重试。
-3. **删库注意：** 删除状态库会连带删掉防重记录。
+| 现场情况 | 处理方式 |
+|---|---|
+| 客户端断开 | 用 `ltr summary BATCH --brief` 查看状态。整批等待时用 `ltr run BATCH --brief` 续接，逐项处理时用 `ltr wait_any BATCH`。 |
+| 监督进程退出 | Windows 通过 `KILL_ON_JOB_CLOSE` 回收进程树。只读查询可能先显示 `unrecovered`，执行 `recover` 后未完成项记为 `interrupted`。 |
+| 进程身份无法确认 | PID 查询被拒时，LTR 尝试用监督进程持有的文件锁复核。若出现 `owner_unverified` 或 `cleanup_error`，重试前先核对进程和外部影响。 |
 
-> **安全边界：** `ltr` 直接继承你当前账户的权限和环境变量。Job Object 管的是资源与进程生命周期，**不是**恶意代码沙箱。请只运行你信任并授权的计划，别把明文密钥写进 JSON，也永远把任务日志当成不可信数据——不要把原始日志直接拼进给 AI 的指令里。
+状态库也保存防重复提交记录。删除状态库后，原批次 ID 将失去这项保护。
+
+> **权限边界**　任务继承当前账户的权限和环境。Windows Job Object 负责资源限制和进程生命周期管理，无法隔离不可信代码。只运行已获授权的可信计划，避免在计划中保存密钥，也不要将原始日志作为 Agent 指令。
 
 ## 检查、升级与卸载
 
-先结束或取消在途批次，再在源码目录按需跑**其中一条**（自定义过安装路径就带上原来的 `--root`；升级时在新版本源码目录运行 `install`）：
+确认当前批次均已结束后，在源代码目录中选择相应命令。升级时使用新版本的安装程序，自定义安装目录需沿用原有的 `--root`。
 
 ```powershell
 python -I -S -B install.py check
@@ -297,14 +431,14 @@ python -I -S -B install.py install
 python -I -S -B install.py uninstall
 ```
 
-卸载会清掉受管程序、`ltr` 入口、用户 `PATH` 项和 Skill 联接，同时**保留你的任务状态记录和安装标记**，完全干净、没有计划任务也没有系统服务。操作完重启终端和 Codex 即可。如果新终端找不到 `ltr`，检查 `Get-Command ltr -All` 或直接调用 `bin\ltr.cmd`。（若 Python 装在用户目录外的非 ASCII 路径且没有 Windows 短路径，请改用纯 ASCII 路径下的 Python 安装。）
+卸载会移除受管程序、命令入口、用户 `PATH` 项、全局指令块和技能联接，保留状态记录与安装标记。重启终端和 Codex 后，如未找到命令，可用 `Get-Command ltr -All` 检查入口，或直接调用 `bin\ltr.cmd`。若解释器路径含非 ASCII 字符且无法使用用户目录变量或 Windows 短路径，可改用全 ASCII 安装路径。
 
-在仓库目录随时可以跑真进程测试套件：
+在源代码目录中可运行以下 Windows 进程与安装测试。
 
 ```powershell
 python -B -m unittest -v test_runner test_install
 ```
 
-反馈问题时请附上 Windows、Python、Codex 与 `ltr` 版本、最小复现计划和观察到的任务状态（记得脱敏私人路径和日志）。
+反馈问题时请附上 Windows、Python、Codex 与 `ltr` 版本、最小复现计划和观察到的任务状态（请先移除私人路径及敏感日志）。
 
-[提 Issue 或分享你的用法](https://github.com/CHOCH2R/local-task-runner/issues/new) · [SKILL.md](https://github.com/CHOCH2R/local-task-runner/blob/main/.agents/skills/local-task-runner/SKILL.md) · [example.json](https://github.com/CHOCH2R/local-task-runner/blob/main/example.json)
+[提 Issue 或分享你的用法](https://github.com/CHOCH2R/ltr/issues/new) · [SKILL.md](https://github.com/CHOCH2R/ltr/blob/main/.agents/skills/local-task-runner/SKILL.md) · [example.json](https://github.com/CHOCH2R/ltr/blob/main/example.json)

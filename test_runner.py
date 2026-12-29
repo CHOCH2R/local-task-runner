@@ -32,6 +32,7 @@ class Integration(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.env = dict(os.environ, LTR_HOME=tmp.name, TEMP=tmp.name, TMP=tmp.name)
+        self.env.pop("LTR_RESOURCE_HOME", None)
         self.folder = self.root / "b-test"
 
     def tearDown(self):
@@ -39,8 +40,8 @@ class Integration(unittest.TestCase):
         if (self.folder / "state.db").is_file():
             self.wait_for_supervisor()
 
-    def wait_for_supervisor(self):
-        with sqlite3.connect(self.folder / "state.db") as db:
+    def wait_for_supervisor(self, folder=None):
+        with sqlite3.connect((folder or self.folder) / "state.db") as db:
             pid, born = db.execute("SELECT pid,born FROM owner").fetchone()
         db.close()
         deadline = time.monotonic() + 8
@@ -94,7 +95,12 @@ class Integration(unittest.TestCase):
         self.assertEqual(summary["verification"]["business_checks"], {"passed": 1, "not_declared": 1})
         self.assertEqual(summary["verification"]["artifacts"], {"passed": 1, "not_declared": 1})
         self.assertNotIn("equal", json.dumps(summary))
+        self.wait_for_supervisor()
+        self.assertTrue(self.run_cli("audit")["batches"][0]["complete"])
         (self.root / "result.json").write_text("{}")
+        audit = self.run_cli("audit")["batches"][0]
+        self.assertFalse(audit["complete"])
+        self.assertEqual([(i["kind"], i["reason"]) for i in audit["issues"]], [("result", "changed")])
         self.assertEqual(self.run_cli("run", "--results")["results"], {"two": report})
         self.assertTrue(self.wait()["drained"])
         replay = self.run_cli("run", "-", data=plan)
@@ -189,6 +195,15 @@ class Integration(unittest.TestCase):
                           artifacts={"stamp": hashlib.sha256(b"").hexdigest()})], log_mb=1)
         row = self.wait()["tasks"][0]
         self.assertEqual(row["state"], "succeeded")
+        excerpt = self.run_cli("logs", "noisy", "--match", "not-present", "--max-tokens", "512")
+        self.assertTrue(excerpt["source_truncated"])
+        brief = self.run_cli("summary", "--brief")
+        self.assertEqual(brief["truncated_tasks"], ["noisy"])
+        self.assertEqual(brief["stderr_without_required_checks"], ["noisy"])
+        self.assertEqual(brief["verified"], 0)
+        self.assertFalse(excerpt["scan_limited"])
+        self.assertEqual(excerpt["text"], "")
+        self.assertLessEqual(len(json.dumps(excerpt, separators=(",", ":"))), 512)
         for stream in ("stdout", "stderr"):
             self.assertTrue(row[stream + "_truncated"])
             self.assertEqual(row[stream + "_bytes"], 2000008)
@@ -276,6 +291,23 @@ class Integration(unittest.TestCase):
         self.assertEqual(sum(t["raw_bytes"] for t in gain["tasks"].values()), 4096)
         self.assertEqual(sum(t["returned_bytes"] for t in gain["by_command"].values()), total)
         self.assertEqual(gain, self.run_cli("gain", "--batch", "test"))
+        # A second, incomplete batch must contribute neither bytes nor replies to the subset.
+        gate = task("busy", "import pathlib,time\nwhile not pathlib.Path('release').exists(): time.sleep(.02)",
+                    timeout=30)
+        client = subprocess.run([sys.executable, "-B", ROOT / "runner.py", "run", "other", "-",
+                                 "--timeout", "0"], cwd=self.root, env=self.env, capture_output=True,
+                                input=json.dumps(dict(tasks=[gate])).encode(), timeout=15)
+        self.assertEqual(client.returncode, 3, client.stderr)
+        try:
+            mixed = self.run_cli("gain")
+        finally:
+            (self.root / "release").touch()
+            self.wait_for_supervisor(self.root / "b-other")
+        self.assertIsNone(mixed["saved_tokens"])
+        subset = mixed["complete_subset"]
+        self.assertEqual(subset["batches"], 1)
+        for key in ("raw_tokens", "returned_tokens", "saved_tokens", "calls", "saved_pct"):
+            self.assertEqual(subset[key], gain[key])
 
     def test_missing_token_cache_preserves_work_and_withholds_savings(self):
         cache = self.root / "absent-cache"
@@ -327,6 +359,110 @@ class Integration(unittest.TestCase):
         first.release("task")
         second.release("task")
 
+    def test_shared_pool_across_private_homes(self):
+        limits = {"parallel": 2}
+        first, second = [coordination.Pool(self.root / home / "b-same", limits, self.root)
+                         for home in ("a", "b")]
+        for pool in (first, second):
+            self.assertTrue(pool.acquire("same", {"parallel": 1}))
+        self.assertFalse(second.acquire("extra", {"parallel": 1}))
+        first.release("same")
+        self.assertTrue(second.acquire("extra", {"parallel": 1}))
+        second.release("same")
+        second.release("extra")
+
+    def test_brief_replay_and_audit(self):
+        report = dict(status="success", checks={"ready": True})
+        plan = dict(tasks=[task("one", f"import json; json.dump({report!r},open('report','w'))",
+                                result="report", required_checks=["ready"], artifacts={"report": None},
+                                env={"PRIVATE_VALUE": "not-for-receipts"})])
+        first = self.run_cli("run", "-", "--brief", data=plan)
+        self.assertEqual(first["verified"], 1)
+        raw = (self.folder / first["receipt"]).read_text()
+        self.assertNotIn("not-for-receipts", raw)
+        self.assertEqual(json.loads(raw)["tasks"][0]["result"], report)
+        self.assertEqual(json.loads(raw)["tasks"][0]["result_sha256"],
+                         hashlib.sha256((self.root / "report").read_bytes()).hexdigest())
+        self.assertEqual(first["collected_now"], 1)
+        replay = self.run_cli("run", "--brief")
+        self.assertEqual(replay["receipt"], first["receipt"])
+        self.assertEqual(replay["collected_now"], 0)
+        self.wait_for_supervisor()
+        self.assertTrue(self.run_cli("audit")["batches"][0]["complete"])
+        (self.folder / first["receipt"]).unlink()
+        self.assertEqual(self.run_cli("gain")["skipped"]["unverified_receipt"], 1)
+        (self.root / "report").write_text("changed")
+        self.assertEqual(self.run_cli("audit")["batches"][0]["issues"][0]["reason"], "changed")
+
+    def test_result_digest_coverage(self):
+        self.run_cli("run", "-", data=dict(tasks=[
+            task("one", """open('report','w').write('{"status":"success"}')""", result="report")]))
+        self.wait_for_supervisor()
+        with sqlite3.connect(self.folder / "state.db") as db:
+            detail = json.loads(db.execute("SELECT detail FROM task").fetchone()[0])
+            del detail["result_sha256"]
+            db.execute("UPDATE task SET detail=?", (json.dumps(detail),))
+        db.close()
+        audit = self.run_cli("audit")["batches"][0]
+        self.assertFalse(audit["complete"])
+        self.assertEqual(audit["issues"][0]["reason"], "unverified")
+        with sqlite3.connect(self.folder / "state.db") as db:
+            db.execute("PRAGMA user_version=1")
+        db.close()
+        legacy = self.run_cli("audit")["batches"][0]
+        self.assertTrue(legacy["complete"])
+        self.assertEqual(legacy["legacy_results_without_digest"], ["one"])
+
+    def test_receipt_conflict_does_not_collect(self):
+        self.submit([task("one", "pass"), task("two", "pass")])
+        self.wait("one")
+        self.run_cli("collect", "one")
+        path = self.folder / "receipt.json"
+        path.write_bytes(b"keep")
+        self.run_cli("run", "--brief", error=True)
+        self.assertEqual(path.read_bytes(), b"keep")
+        self.assertEqual(self.run_cli("summary")["uncollected"], 1)
+        self.assertEqual(self.run_cli("gain")["payloads"]["receipts"], 0)
+        path.unlink()
+        self.assertEqual(self.run_cli("run", "--brief")["collected_now"], 1)
+
+    def test_v1_rejoin(self):
+        tasks = [task("one", "print(1)", cwd=str(self.root))]
+        self.run_cli("run", "-", "--brief", data=dict(tasks=tasks))
+        self.wait_for_supervisor()
+        # Reproduce the v1 local-root spelling and exact, immutable on-disk format.
+        path = self.folder / "receipt.json"
+        doc = json.loads(path.read_bytes())
+        doc["plan"]["_resource_root"] = str(self.root)
+        spec = json.loads(json.dumps(doc["plan"]))
+        step = spec["tasks"][0]
+        step["argv"] = [step.pop("program"), *tasks[0]["argv"][1:]]
+        del step["argv_sha256"], step["env_keys"]
+        fingerprint = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
+        doc["owner"]["fingerprint"] = fingerprint
+        doc["tasks"][0]["grace"] = 0
+        raw = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode()
+        path.write_bytes(raw)
+        with sqlite3.connect(self.folder / "state.db") as db:
+            db.execute("PRAGMA user_version=1")
+            db.execute("UPDATE owner SET fingerprint=?", (fingerprint,))
+            db.execute("UPDATE provenance SET plan=?", (json.dumps(doc["plan"]),))
+            db.execute("UPDATE receipt SET sha256=?,size=?", (hashlib.sha256(raw).hexdigest(), len(raw)))
+        db.close()
+        replay = self.run_cli("run", "-", "--brief", data=dict(tasks=tasks))
+        self.assertTrue(replay["duplicate"])
+        self.assertEqual(replay["collected_now"], 0)
+        self.assertEqual(path.read_bytes(), raw)
+        self.assertEqual(self.run_cli("gain")["payloads"]["receipts"], 1)
+        # An old collector may also have published for a newer supervisor.
+        with sqlite3.connect(self.folder / "state.db") as db:
+            db.execute("PRAGMA user_version=2")
+        db.close()
+        self.assertEqual(self.run_cli("run", "--brief")["collected_now"], 0)
+        self.assertIn("already bound", self.run_cli("submit", "-", data=dict(tasks=[sleep("one", 1)]), error=True))
+        path.write_bytes(raw.replace(b'"grace":0', b'"grace":1'))
+        self.run_cli("run", "--brief", error=True)
+
     def test_inputs_and_log_accounting(self):
         source = self.root / "input"
         source.write_bytes(b"before")
@@ -344,8 +480,9 @@ class Integration(unittest.TestCase):
         out = subprocess.check_output([sys.executable, "-B", ROOT / "runner.py", "logs", "test", "read",
                                        "--format", "text"], cwd=self.root, env=self.env, timeout=15)
         self.assertIn("中文\\u001b[2J", out.decode("utf-8"))
+        self.assertTrue(out.endswith(b"\r\n"))
         cost = self.run_cli("gain")["returned_bytes"] - gain["returned_bytes"]
-        self.assertEqual(cost, len(out.removesuffix(b"\n")))
+        self.assertEqual(cost, len(out.removesuffix(b"\r\n")))
 
     def test_checkpoint_cancel_blocks_dependents(self):
         code = ("import os,time,pathlib\np=pathlib.Path\np('ready').touch()\n"
@@ -435,7 +572,8 @@ class Integration(unittest.TestCase):
         self.fail("descendant did not start")
 
     def test_cancel_timeout(self):
-        self.submit([self.tree(), sleep("timeout", 4, timeout=1), sleep("pending", 1, after=["tree"])])
+        self.submit([dict(self.tree(), checkpoint="missing.bin"), sleep("timeout", 4, timeout=1),
+                     sleep("pending", 1, after=["tree"])])
         pid = self.child()
         self.run_cli("cancel", "tree", "pending")
         self.assertEqual(self.run_cli("run", "--timeout", "12", error=True), "")
@@ -443,6 +581,9 @@ class Integration(unittest.TestCase):
         self.assertEqual({r["id"]: r["state"] for r in rows},
                          dict(tree="cancelled", timeout="timeout", pending="cancelled"))
         self.assertIsNone(winjob.identity(pid))
+        audit = self.run_cli("audit")["batches"][0]
+        self.assertFalse(audit["complete"])
+        self.assertIn("missing_or_invalid", [issue["reason"] for issue in audit["issues"]])
 
     def test_cancel_all(self):
         self.submit([self.tree(), sleep("other", 25), sleep("queued", 1, after=["tree"])], parallel=2)
@@ -471,6 +612,8 @@ class Integration(unittest.TestCase):
         root = self.run_cli("recover", "tree")["tasks"][0]
         self.assertEqual(root["state"], "running")
         os.kill(worker["pid"], 9)
+        self.wait_for_supervisor()
+        self.assertEqual(self.run_cli("audit")["batches"][0]["state"], "unrecovered")
         rows = self.wait()["tasks"]
         self.assertEqual([r["state"] for r in rows], ["interrupted"] * 2)
         self.assertIsNone(winjob.identity(child))
@@ -478,6 +621,72 @@ class Integration(unittest.TestCase):
         self.assertTrue(self.submit(tasks)["duplicate"])
         self.assertTrue(rows[0]["temp_retained"])
         self.assertEqual(self.run_cli("summary")["temp_retained"], 1)
+
+    def test_integrity_and_validation_regressions(self):
+        import ltr
+        # Result.artifact(Path) matches POSIX plan paths and rejects parent traversal.
+        res_file = self.root / "res.json"
+        with ltr.Result(res_file) as report:
+            report.artifact(Path("out/report.json"))
+        self.assertEqual(ltr.read_result(res_file, {"artifacts": {"out/report.json": None}})["artifacts"],
+                         ["out/report.json"])
+        with self.assertRaises(ValueError):
+            ltr.validate({"status": "success", "artifacts": ["../escape"]})
+        ltr.validate({"status": "success", "artifacts": ["./out//report.json"]},
+                     {"artifacts": {r"out\report.json": None}})
+        # Plan validation rejects dot executable, dot artifact, reserved requires_env, non-string after/digest.
+        for bad, msg in (
+            ([dict(id="a", argv=[".\\."])], "missing executable"),
+            ([task("a", "pass", artifacts={".": None})], "outside working directory"),
+            ([task("a", "pass", artifacts={"out/../x": None})], "outside working directory"),
+            ([task("a", "pass", artifacts={"out/x": None, r"out\x": None})], "duplicate artifact"),
+            ([task("a", "pass", artifacts={"x": 123})], "invalid SHA256"),
+            ([task("a", "pass", after=[{}])], "prerequisites"),
+            ([task("a", "pass", requires_env=["TEMP"])], "managed or reserved"),
+        ):
+            self.assertIn(msg, self.run_cli("validate", "-", data=dict(tasks=bad), error=True))
+        # explain covers all real failure/diagnostic states.
+        for st in ("check_unavailable", "disk_limit", "log_limit", "launch_error",
+                   "invalid_checkpoint", "unrecovered", "log_error:28"):
+            out = subprocess.check_output([sys.executable, "-B", ROOT / "runner.py", "explain", st],
+                                          cwd=self.root, env=self.env, timeout=15)
+            self.assertEqual(json.loads(out)["state"], st)
+        # launch_error cleans temp/logs and keeps gain tracked_complete, and receipt omits internal grace.
+        fake = self.root / "vanish.exe"
+        fake.write_bytes(b"MZ" + b"\x00" * 64)
+        plan = dict(project="p1", tasks=[
+            task("del", f"import os; os.unlink({str(fake)!r})"),
+            dict(id="bad", argv=[str(fake)], after=["del"]),
+        ])
+        self.run_cli("run", "-", "--brief", data=plan, error=True)
+        rcpt = json.loads((self.folder / "receipt.json").read_text())
+        self.assertTrue(all("grace" not in t for t in rcpt["tasks"]))
+        bad_row = next(t for t in rcpt["tasks"] if t["id"] == "bad")
+        self.assertEqual(bad_row["state"], "launch_error")
+        self.assertNotIn("temp_retained", bad_row)
+        self.assertFalse((self.folder / "t-bad").exists())
+        gain = self.run_cli("gain", "--batch", "test")
+        self.assertTrue(gain["tracked_complete"])
+        self.assertEqual(gain["measurement_counts"], {"measured": 1, "not_started": 1})
+        # audit rejects a junction inside b-BATCH and reports unknown corrupt batches in --project --all.
+        corrupt = self.root / "b-corrupt"
+        corrupt.mkdir()
+        (corrupt / "state.db").write_bytes(b"not-sqlite")
+        proj_audit = json.loads(subprocess.check_output(
+            [sys.executable, "-B", ROOT / "runner.py", "audit", "--project", "p1", "--all"],
+            cwd=self.root, env=self.env, timeout=15))
+        self.assertEqual(proj_audit["unknown"], ["corrupt"])
+        self.wait_for_supervisor()
+        self.assertTrue(self.run_cli("audit")["batches"][0]["complete"])
+        target_dir = self.folder / "t-fake"
+        (self.folder / "t-del").rename(target_dir)
+        subprocess.run(["cmd.exe", "/c", "mklink", "/J", str(self.folder / "t-del"), str(target_dir)],
+                       check=True, stdout=subprocess.DEVNULL)
+        audit = self.run_cli("audit")["batches"][0]
+        self.assertFalse(audit["complete"])
+        self.assertEqual([(i["kind"], i["reason"]) for i in audit["issues"]],
+                         [("stdout", "missing_or_moved"), ("stderr", "missing_or_moved")])
+        (self.folder / "t-del").rmdir()
 
 
 if __name__ == "__main__":

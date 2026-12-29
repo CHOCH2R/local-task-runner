@@ -1,5 +1,6 @@
 """Small Win32 binding for atomic process containment and kernel waits."""
 import ctypes as c
+import hashlib
 import math
 import msvcrt
 import os
@@ -153,7 +154,6 @@ class JobStartError(RuntimeError):
 class Job:
     def __init__(self, task, folder, log_limit, overflow, queue_deadline):
         self.tmp = folder / "tmp"
-        self.tmp.mkdir()
         env = dict(os.environ, **task.get("env", {}))
         self.cancel_file = folder / "cancel.request"
         self.grace_until = None
@@ -163,8 +163,8 @@ class Job:
                    LTR_CANCEL_FILE=str(self.cancel_file))
         env.pop("LTR_CHECKPOINT", None)
         if "checkpoint" in task:
-            env["LTR_CHECKPOINT"] = os.path.join(task['cwd'], task['checkpoint'])
-        self.job = check(create_job(None, None))
+            env["LTR_CHECKPOINT"] = os.path.normpath(os.path.join(task["cwd"], task["checkpoint"]))
+        self.job = None
         self.port = None
         self.readers = []
         self.logs = {}
@@ -174,7 +174,11 @@ class Job:
         self.reason = None
         self.process = None
         self.guard = self.stop = self.guard_error = None
+        created_tmp = False
         try:
+            self.tmp.mkdir()
+            created_tmp = True
+            self.job = check(create_job(None, None))
             limits = Limits(flags=0x2000 | 0x200, job_memory=task["memory_mb"] * MIB)
             check(set_job(self.job, 9, c.byref(limits), c.sizeof(limits)))
             self.port = check(create_port(-1, None, 0, 1))
@@ -210,24 +214,50 @@ class Job:
                     # Closing the job reaps its tree, but user code may already have run.
                     raise JobStartError("guard_start_error", self.pid, self.created) from exc
         except BaseException:
+            launched = self.process is not None
             self.close()
+            if not launched:
+                for reader in self.readers:
+                    reader.join(timeout=2)
+                for name in ("stdout", "stderr"):
+                    # Only a completed drain that created its own empty file may remove it.
+                    if name + "_sha256" not in self.logs or self.logs.get(name + "_bytes") != 0:
+                        continue
+                    try:
+                        (folder / (name + ".log")).unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                if created_tmp:
+                    try:
+                        self.tmp.rmdir()
+                    except OSError:
+                        pass
             raise
 
     def drain(self, fd, path, limit):
         total = 0
         tail = b""
+        digest = hashlib.sha256()
+        # Only this suffix can be overwritten by the marker and 64 KiB tail.
+        stable = max(0, limit - 65536 - 128)
+        suffix = bytearray()
         try:
             with os.fdopen(fd, "rb", buffering=0) as source, path.open("xb") as out:
                 while chunk := source.read(65536):
+                    self.logs[path.stem + "_last_output"] = time.time()
                     if total < limit:
-                        out.write(chunk[:limit - total])
+                        retained = chunk[:limit - total]
+                        out.write(retained)
+                        prefix = max(0, stable - total)
+                        digest.update(retained[:prefix])
+                        suffix.extend(retained[prefix:])
                     total += len(chunk)
                     if total > limit and self.overflow == "terminate":
                         self.problem = "log_limit"
-                        return
+                        break
                     if total > limit - 65536:
                         tail = (tail + chunk)[-65536:]
-                if total > limit:
+                if total > limit and self.overflow != "terminate":
                     tail_len = len(tail)
                     marker = b""
                     while True:
@@ -236,13 +266,12 @@ class Job:
                         if next_marker == marker:
                             break
                         marker = next_marker
-                    if limit > len(marker) + tail_len:
-                        out.seek(limit - len(marker) - tail_len)
-                        out.write(marker)
-                        out.write(tail)
-                    else:
-                        out.seek(limit - tail_len)
-                        out.write(tail)
+                    splice = marker + tail if limit > len(marker) + tail_len else tail
+                    out.seek(limit - len(splice))
+                    out.write(splice)
+                    suffix[-len(splice):] = splice
+            digest.update(suffix)
+            self.logs[path.stem + "_sha256"] = digest.hexdigest()
         except OSError as exc:
             self.logs[path.stem + "_log_error"] = exc.errno
             self.problem = f"log_error:{exc.errno}"
@@ -256,9 +285,14 @@ class Job:
         return info
 
     def request_stop(self, until):
-        if self.grace_until is None:
-            self.cancel_file.touch(exist_ok=False)
+        first = self.grace_until is None
         self.grace_until = until
+        if first:
+            try:
+                self.cancel_file.touch(exist_ok=False)
+            except OSError:
+                self.grace_until = None
+                raise
         check(signal(self.stop))
 
     def watch_tree(self, deadline):
@@ -311,7 +345,8 @@ class Job:
         code = DWORD()
         check(exit_code(self.process, c.byref(code)))
         # Measure through the guard's observation, not delayed DB writes or pipe cleanup.
-        result = dict(exit_code=code.value, seconds=round(self.elapsed, 3),
+        result = dict(exit_code=code.value, seconds=round(self.elapsed, 3), processes=stats.total,
+                      launched=time.time() - (time.monotonic() - self.started),
                       cpu_ms=round((stats.user + stats.system) / 10000, 2),
                       peak_bytes=self.query(9, Limits).peak_job, **self.logs)
         if self.grace_until is not None:
@@ -328,8 +363,12 @@ class Job:
 
     def close(self):
         self.stop_guard()
-        close(self.job)
+        if self.job:
+            close(self.job)
+            self.job = None
         if self.port:
             close(self.port)
+            self.port = None
         if self.process:
             close(self.process)
+            self.process = None

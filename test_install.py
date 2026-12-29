@@ -43,7 +43,7 @@ class Installer(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "manifest"):
             install.run("check", self.root, self.key)
         # Upgrade each previous manifest, from newest to oldest.
-        for layout in (install.R2_FILES, install.V130_FILES, install.METER_FILES,
+        for layout in (install.DISPLAY_FILES, install.R2_FILES, install.V130_FILES, install.METER_FILES,
                        install.V13_FILES, install.V12_FILES, install.V1_FILES):
             info = json.loads(original)
             for name in install.CURRENT_FILES - layout:
@@ -63,6 +63,21 @@ class Installer(unittest.TestCase):
         self.assertEqual(prompt.read_bytes(), custom)
         self.assertEqual(install.read_path(self.key), (self.initial, winreg.REG_EXPAND_SZ))
         self.assertFalse(os.path.lexists(install.SKILL))
+        # Empty PATH entries must not match an ltr.cmd in cwd, and non-dict markers fail cleanly.
+        (self.home / "ltr.cmd").write_text("@echo fake", encoding="ascii")
+        old_cwd = os.getcwd()
+        try:
+            os.chdir(self.home)
+            with patch.dict(os.environ, PATH=";" + str(install.SYSTEM)):
+                install.run("install", self.root, self.key)
+        finally:
+            os.chdir(old_cwd)
+        reinstalled = marker.read_bytes()
+        marker.write_text("[]", encoding="utf8")
+        with self.assertRaisesRegex(ValueError, "manifest"):
+            install.run("check", self.root, self.key)
+        marker.write_bytes(reinstalled)
+        install.run("uninstall", self.root, self.key)
 
     def test_failed_registration_rolls_back(self):
         with winreg.OpenKey(self.key, "", 0, winreg.KEY_READ) as readonly:

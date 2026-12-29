@@ -1,26 +1,22 @@
 # Local Task Runner (`ltr`)
 
-[English](https://github.com/CHOCH2R/local-task-runner/blob/main/README.md) · [简体中文](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.zh-CN.md) · [हिन्दी](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.hi.md) · [Español](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.es.md) · [العربية](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ar.md) · [Français](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.fr.md) · [বাংলা](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.bn.md) · [Português (Brasil)](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.pt-BR.md) · [Bahasa Indonesia](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.id.md) · [اردو](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ur.md) · [Русский](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ru.md) · [Deutsch](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.de.md) · [日本語](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ja.md) · **한국어**
+[English](https://github.com/CHOCH2R/ltr/blob/main/README.md) · [简体中文](https://github.com/CHOCH2R/ltr/blob/main/docs/README.zh-CN.md) · [हिन्दी](https://github.com/CHOCH2R/ltr/blob/main/docs/README.hi.md) · [Español](https://github.com/CHOCH2R/ltr/blob/main/docs/README.es.md) · [العربية](https://github.com/CHOCH2R/ltr/blob/main/docs/README.ar.md) · [Français](https://github.com/CHOCH2R/ltr/blob/main/docs/README.fr.md) · [বাংলা](https://github.com/CHOCH2R/ltr/blob/main/docs/README.bn.md) · [Português (Brasil)](https://github.com/CHOCH2R/ltr/blob/main/docs/README.pt-BR.md) · [Bahasa Indonesia](https://github.com/CHOCH2R/ltr/blob/main/docs/README.id.md) · [اردو](https://github.com/CHOCH2R/ltr/blob/main/docs/README.ur.md) · [Русский](https://github.com/CHOCH2R/ltr/blob/main/docs/README.ru.md) · [Deutsch](https://github.com/CHOCH2R/ltr/blob/main/docs/README.de.md) · [日本語](https://github.com/CHOCH2R/ltr/blob/main/docs/README.ja.md) · **한국어**
 
-**Windows에서 오래 걸리는 명령을 AI 에이전트가 몇 초마다 폴링하며 토큰을 태우는 일은 이제 그만.**  
-빌드, 테스트, 시뮬레이션 배치를 한 번에 던지고 먼저 끝난 작업부터 바로 처리하세요. 터미널을 닫아도 결과는 하나도 사라지지 않습니다. 단독 CLI(`ltr`)로도, OpenAI Codex 스킬로도 깔끔하게 동작합니다.
+**Windows 로컬 작업 실행과 연결 복구**
 
-**[Windows용 다운로드 · v1.3.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.3.0/local-task-runner-1.3.0-windows.zip)** · [릴리스 노트](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [검증 및 비교 기록](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT 라이선스](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+LTR은 빌드, 테스트, 데이터 처리 및 시뮬레이션을 관리합니다. 독립적인 작업은 병렬로 실행하고 선행 검사를 통과한 뒤에만 후속 작업을 시작합니다. CLI와 Codex 스킬은 같은 로컬 기록을 사용합니다.
 
-![동시에 시작한 quick과 slow가 각각 약 1초와 5초 후에 끝납니다.](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
+**[Windows용 다운로드 · v1.3.1](https://github.com/CHOCH2R/ltr/releases/download/v1.3.1/ltr-1.3.1-windows.zip)** · [릴리스 노트](https://github.com/CHOCH2R/ltr/releases/latest) · [검증 및 비교 기록](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT 라이선스](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
-## 왜 만들었을까?
+![동시에 시작한 quick과 slow가 각각 약 1초와 5초 후에 끝납니다.](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
-AI 코딩 에이전트로 Windows의 무거운 로컬 작업(컴파일, FPGA 합성, 대규모 테스트, 시뮬레이션)을 돌리다 보면 두 가지가 금방 거슬립니다.
+## 실행 및 재연결
 
-1. **폴링 세금.** 짧은 셸 타임아웃 때문에 몇 초마다 제어권이 모델로 돌아오고, *"끝났어?"* 한 마디 묻자고 전체 컨텍스트를 매번 다시 전송합니다.
-2. **연약한 터미널 상태.** 창을 닫거나 세션이 끊기면 뭐가 끝났는지, 백그라운드에 좀비 프로세스가 남았는지, 다시 돌려도 안전한지 알 길이 없습니다.
+감독 프로세스가 상태를 SQLite에 기록한 뒤 대기 중인 클라이언트에 알립니다. 도구 호출이 유지되는 동안 모델은 주기적으로 상태를 조회할 필요가 없습니다. 이미 종료된 Codex 대화는 LTR이 다시 시작할 수 없습니다.
 
-`ltr`은 담백하고 단단한 기본기로 이를 해결합니다. **배치마다 끝나면 스스로 종료되는 경량 Python 감독 프로세스, 프로세스 트리 전체를 묶는 Windows Job Object, 영구 저장을 위한 SQLite.** 상주 데몬, 열린 포트, 외부 패키지, 관리자 권한, API 키 모두 필요 없습니다.
+[Windows · Codex · CSV · 2 × 12,000,000](../VALIDATION.md) · [pytest · 626](../bench/README.md)
 
-> **솔직한 한계:** 프로세스 하나만 기다릴 거라면 일반 PowerShell도 할 수 있습니다([로컬 비교](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md)에서 둘 다 동일한 14개 테스트를 대기 중 과금 응답 0건으로 마쳤습니다). `ltr`의 진짜 가치는 **의존성 DAG, `wait_any`, 다른 터미널에서의 복구, 중복 제출 방지, 확실한 프로세스 트리 정리**에 있습니다. 호스트가 허용하면 스킬이 하나의 긴 도구 호출 안에서 계속 기다리지만, 턴이 끝난 뒤 유휴 Codex 대화를 자동으로 깨울 수는 없습니다.
-
-## 30초 설치
+## 설치
 
 필수 환경: **Windows 10/11 (x64)**, **64비트 CPython 3.11+**(`py -3` 또는 `python.exe`), 로컬 NTFS 폴더.
 
@@ -35,7 +31,7 @@ AI 코딩 에이전트로 Windows의 무거운 로컬 작업(컴파일, FPGA 합
 Git이 편하다면 PowerShell 한 줄로 끝:
 
 ```powershell
-git clone --depth 1 --branch v1.3.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.3.1 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
 현재 소스의 설치 프로그램은 사용자 전역 Codex 지침을 자동으로 업데이트합니다. [LTR](../README.md#global-codex-instructions)
@@ -47,9 +43,9 @@ python -I -S -B install.py install --root "D:\MyTools\local-task-runner-user"
 python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 ```
 
-## 5초 맛보기
+## 두 작업의 병렬 실행
 
-[동봉된 예제](https://github.com/CHOCH2R/local-task-runner/blob/main/example.json)에서는 `quick`(약 1초)과 `slow`(약 5초)가 동시에 출발합니다. `quick`이 끝나자마자 `submit --wait`가 결과를 돌려주고, 그사이 `slow`는 뒤에서 계속 돕니다. 창을 닫아도 `ltr recover demo-1`로 그대로 복구됩니다.
+[동봉된 예제](https://github.com/CHOCH2R/ltr/blob/main/example.json)에서는 `quick`(약 1초)과 `slow`(약 5초)가 동시에 출발합니다. `quick`이 끝나자마자 `submit --wait`가 결과를 돌려주고, 그사이 `slow`는 뒤에서 계속 돕니다. 창을 닫아도 `ltr recover demo-1`로 그대로 복구됩니다.
 
 **Codex에게 바로 시키기:**
 
@@ -62,7 +58,7 @@ ltr submit demo-1 example.json --wait
 ltr collect demo-1 quick
 ltr wait_any demo-1
 ltr collect demo-1 slow
-ltr recover demo-1
+ltr summary demo-1 --brief
 ```
 
 둘 다 이미 끝났다면 첫 대기에서 함께 반환됩니다. 같은 ID와 계획을 다시 제출하면 멱등하게 `duplicate:true`(동일 PID)를 돌려주므로, 새로 돌리려면 프로젝트 이름을 붙인 새 ID를 쓰세요.
@@ -71,14 +67,28 @@ ltr recover demo-1
 
 터미널에는 읽기 쉬운 텍스트가, 출력을 리디렉션하면 한 줄의 JSON이 표시됩니다. `--format text` 또는 `--format json`으로 형식을 지정하세요. 오류는 `stderr`로 출력됩니다. 설치 없이 소스에서 바로 돌릴 때는 `ltr` 대신 `python -B runner.py`를 사용하세요(기본 상태 폴더는 `.ltr`).
 
-[명령 및 필드 참조 문서(영문) · 1.3](../README.md#command-reference)
+[명령 및 필드 참조 문서(영문) · 1.3.1](../README.md#command-reference)
 
-가장 단순한 원스톱 실행은 `ltr run demo-3 example.json`입니다. 제출부터 모든 분기 완료 대기, 원자적 수령, 요약까지 한 번에 끝냅니다. 연결이 끊겼다면 `ltr summary demo-3`로 현황을 보고 계획 파일 없이 `ltr run demo-3`으로 다시 합류하세요(새 작업은 절대 시작하지 않습니다). 배치당 컨슈머는 하나만 두세요.
+```powershell
+ltr run demo-3 example.json --brief
+ltr summary demo-3 --brief
+ltr run demo-3 --brief
+```
+
+첫 명령으로 배치를 시작합니다. 연결이 끊기면 두 번째 명령으로 상태를 확인하고 세 번째 명령으로 기존 배치를 다시 기다립니다. 작업은 재실행되지 않습니다.
+
+`--brief`는 수신 확인 전에 `receipt.json`을 저장합니다. `verified`는 필수 검사를 통과한 작업 수입니다. 이 예제에는 필수 검사가 없습니다. 실패한 작업은 `ltr recover demo-3 ID`로 확인합니다.
+
+`ltr gain`은 출력과 응답의 차이를 추정합니다. 측정값이 누락되면 `complete_subset`은 측정이 완료된 배치만 집계합니다. 표의 막대는 바이트 비율입니다. 모델 사용량은 내보낸 카운터를 `ltr usage`로 비교합니다.
+
+`source_truncated:true`이면 원본 로그 일부가 보존되지 않았습니다. 검색 결과가 비어 있어도 오류 가능성은 남아 있습니다.
+
+[`ltr audit` · `export` · `handoff` · `reconcile`](../README.md#verify-and-transfer-evidence) · [`gain`](../README.md#estimated-token-savings) · [`logs`](../README.md#read-a-log-excerpt) · [`usage`](../README.md#compare-observed-model-usage) · [Benchmark](../bench/README.md)
 
 | 명령어 | 하는 일 |
 |---|---|
-| `ltr run BATCH [FILE] [--timeout SEC] [--results]` | 제출 또는 재합류 후 끝까지 기다려 수령. 모두 성공 `0`, 실패/오류 `1`, `--timeout` 후에도 진행 중이거나 감독 프로세스 미확인 시 `3`. |
-| `ltr summary BATCH [--results]` | 결과를 소비하지 않고 전체 배치의 간결한 스냅샷 조회(감독 비정상 종료 감지 포함). |
+| `ltr run BATCH [FILE] [--timeout SEC] [--brief \| --results]` | 제출 또는 재합류 후 끝까지 기다려 수령. 모두 성공 `0`, 실패/오류 `1`, `--timeout` 후에도 진행 중이거나 감독 프로세스 미확인 시 `3`. |
+| `ltr summary BATCH [--brief \| --results]` | 결과를 소비하지 않고 전체 배치의 간결한 스냅샷 조회(감독 비정상 종료 감지 포함). |
 | `ltr submit BATCH FILE [--wait]` | 배치 시작. `--wait`는 첫 완료 그룹까지 대기. ID는 하나의 계획에 고정됩니다. |
 | `ltr wait_any BATCH [ID ...]` | 지정 작업(생략 시 배치 전체) 중 아무거나 하나 끝날 때까지 대기. |
 | `ltr collect BATCH ID [ID ...]` | 완료된 작업을 원자적으로 수령 확인(최초 1회만 `new:true`). |
@@ -159,4 +169,4 @@ python -I -S -B install.py uninstall
 python -B -m unittest -v test_runner test_install
 ```
 
-[이슈 제보 또는 활용 사례 공유](https://github.com/CHOCH2R/local-task-runner/issues/new) · [SKILL.md](https://github.com/CHOCH2R/local-task-runner/blob/main/.agents/skills/local-task-runner/SKILL.md) · [example.json](https://github.com/CHOCH2R/local-task-runner/blob/main/example.json)
+[이슈 제보 또는 활용 사례 공유](https://github.com/CHOCH2R/ltr/issues/new) · [SKILL.md](https://github.com/CHOCH2R/ltr/blob/main/.agents/skills/local-task-runner/SKILL.md) · [example.json](https://github.com/CHOCH2R/ltr/blob/main/example.json)

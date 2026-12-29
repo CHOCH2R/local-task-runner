@@ -1,0 +1,3 @@
+{"case": "reconnect", "work_ok": true, "generated_bytes": 48, "workload_ms": 232281, "rows": 120000000, "disconnects": 2, "identities_preserved": 4, "verified": 6, "files_checked": 18}
+{"case": "reconnect", "work_ok": true, "generated_bytes": 43, "workload_ms": 6860, "rows": 4000000, "disconnects": 2, "identities_preserved": 4, "verified": 6, "files_checked": 18}
+{"case": "pytest", "modules": 12, "passed": 626, "running_before_rejoin": 2, "worker_exits": 12, "files_checked": 36, "seconds": 89.656, "replay_collected": 0, "same_cases": true}

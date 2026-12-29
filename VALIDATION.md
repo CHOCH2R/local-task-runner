@@ -1,6 +1,123 @@
 # Local validation · 本机验证记录
 
-[English guide](README.md) · [中文指南](docs/README.zh-CN.md) · [v1.1.0](https://github.com/CHOCH2R/local-task-runner/releases/tag/v1.1.0)
+[English guide](README.md) · [中文指南](docs/README.zh-CN.md) · [v1.1.0](https://github.com/CHOCH2R/ltr/releases/tag/v1.1.0)
+
+## v1.3.1 · Windows workflow comparison
+
+The question was whether an agent needs to keep asking for status. We also wanted to know what a durable receipt costs once a shell script already handles waiting well. We ran the [public harness](bench/README.md) on Windows x64 with Python 3.11.9, Windows PowerShell 5.1 and Codex CLI 0.180.0-alpha.5.1. The model requested for every session was `gpt-6.1-terra` with high effort.
+
+### Two data pipelines · 18 Codex sessions
+
+Each session ran one 24-million-row job with two parallel gzip writers, two validators, aggregation and publication. The rejection case has a duplicate in place of one expected record. The row count stays constant and the affected validator exits zero. Its failed `ready` check must block aggregation and publication. The agent must read the diagnostic and identify the affected row. On clean data it must read and report the published count and sum.
+
+[Reproduce the experiment](bench/README.md#long-data-pipeline) · [All 18 sessions](bench/results/pipeline.jsonl) · [Workload](bench/pipeline.py) · [PowerShell baseline](bench/baseline.ps1)
+
+| Interface | Correct | Explicit status | Shell calls | Input | Cached input | Output | Total | Uncached input + output | Median session s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Immediate return | 6/6 | 12 | 24 | 649,330 | 599,873 | 2,125 | 651,455 | 51,582 | 88.922 |
+| Blocking PowerShell | 6/6 | 0 | 12 | 479,018 | 434,230 | 1,660 | 480,678 | 46,448 | 68.820 |
+| Blocking LTR | 6/6 | 0 | 12 | 492,495 | 448,328 | 1,854 | 494,349 | 46,021 | 71.703 |
+
+| Workload | Interface | Status queries by repetition | Total tokens | Uncached input + output |
+|---|---|---|---:|---:|
+| Publish | Immediate return | 2, 2, 3 | 379,966 | 24,023 |
+| Publish | Blocking PowerShell | 0, 0, 0 | 240,821 | 23,120 |
+| Publish | Blocking LTR | 0, 0, 0 | 240,752 | 23,107 |
+| Reject | Immediate return | 2, 1, 2 | 271,489 | 27,559 |
+| Reject | Blocking PowerShell | 0, 0, 0 | 239,857 | 23,328 |
+| Reject | Blocking LTR | 0, 0, 0 | 253,597 | 22,914 |
+
+The immediate-return and blocking PowerShell arms used the same script. The agent chose when to request status. Both blocking interfaces avoided explicit status queries. Relative to immediate return, LTR used 24.1% fewer total tokens and 10.8% fewer after excluding cached input. Relative to blocking PowerShell it used 2.8% more total tokens and 0.9% fewer excluding cached input. The sign of a small difference depends on the metric. The earlier pilot below also illustrates run-to-run variation.
+
+**What the counters capture.** Each session used one completed turn. Input already includes cached tokens. The three arms generated 987, 903 and 2,091 bytes respectively through the action interface, including diagnostics. The raw worker streams totaled only 240 bytes per arm. The PowerShell summary was smaller. In this workload the potential benefit comes from avoiding extra turns through the host, even when `gain` reports negative output savings. Shell events do not count every host continuation or model decision.
+
+**Checks and limits.** We rotated interface order across three repetitions per case, retaining all attempts. The full worker span ranged from 36.891 to 56.437 seconds. Independent scoring reread every decompressed row after the session. We checked the final answers, actual completed command outputs, exit codes, required checks, branch order, overlap, expected files and blocked steps. Each expected worker had one recorded start. During this run the pipeline used exclusive creation for its start marker. The published harness records every launch, including duplicate attempts. Recorded starts alone cannot exclude a second launch that failed before writing its marker.
+
+The same prepared commands, prompt and diagnostic interface were used for each arm within a case. The model did not design the plan or select the execution method. A PowerShell profile emitted extra startup text in command events. Host overhead and cache hits are included in session usage. Other local work overlapped these tests. Durations are descriptive. These two related cases cannot establish general cost savings, execution speed or accuracy on other projects.
+
+### Recovery under load
+
+[Numeric evidence](bench/results/recovery.jsonl) records separate local runs without model calls.
+
+| Workload | Interruption | Observation |
+|---|---|---|
+| 120,000,000 CSV rows | Forced exit of one waiting client during compression and a second during validation | 232.281 s worker span. Four PID and creation-time pairs retained across reconnects. Six checks passed, 18 files verified and all rows compared. |
+| 4,000,000 CSV rows | Same two disconnects, with a direct OS identity check after each | Four live identities confirmed. Six checks passed and 18 files verified. |
+| Independent project regression | First client wait expired after one second, then a new client joined the same batch | 12 modules, 626 passing cases in both the direct and LTR runs. Two live identities verified before rejoin, 12 wrapper exits, 36 files checked and zero new acknowledgements on replay. LTR batch duration 89.656 s. |
+
+The long run matched the recorded identities in intermediate snapshots against the final receipt. The shorter rerun also queried Windows for liveness. The disconnects targeted waiting clients only. No supervisor crash, power loss or automatic agent wakeup was simulated in these measurements.
+
+The external project was a private, frozen Windows development checkout. It exercised report parsing, evidence processing, failure classification, timing workflows and patch review. Two early reference runs stopped on missing snapshot inputs, first a fingerprinted source component, then frozen evaluation data. After restoring those files from the same revision, both the initial comparison and the repeated comparison with OS liveness checks passed. The direct and rejoined runs matched every JUnit class, test name and multiplicity, with no failures or skips. This checks the project's offline Python regressions, without invoking physical implementation or synthesis. The project is private. The [harness](bench/regression.py) can be used on other trusted pytest selections. Raw traces, source and logs stay local.
+
+### 本轮结果
+
+18 次会话均通过工作负载、终态、诊断和回答核验。两种阻塞接口均未发起显式状态查询。LTR 相比提交后立即返回的接口少用 24.1% 的总 token，相比阻塞 PowerShell 多用 2.8%。扣除缓存输入后分别少用 10.8% 和 0.9%。使用量包含宿主上下文，不能直接换算成费用。独立的 1.2 亿行任务在两次客户端强制退出后完成，外部项目回归两组均通过相同的 626 项测试。详见[中文指南](docs/README.zh-CN.md)。
+
+### Earlier pilot · nine completed Codex sessions
+
+We rotated the three interfaces across the three cases. Each session had a fresh workspace, the same prompt, an authorized launcher and a common diagnostic read. The driver supplied the plans. The asynchronous interface returned immediately, leaving status checks to the model. The two blocking interfaces waited locally. The checks covered actual process starts, output bytes, files, order, reported outcomes and the final answer. In the error case, the answer had to identify the failed step and its diagnostic. [Per-session measurements](bench/results/live.jsonl) include the protocol checks.
+
+| Task | Interface | Explicit status | Shell commands | Input | Cached within input | Output | Session s |
+|---|---|---:|---:|---:|---:|---:|---:|
+| quiet | async | 1 | 2 | 44,303 | 37,289 | 137 | 24.485 |
+| quiet | shell | 0 | 1 | 29,396 | 22,440 | 113 | 22.687 |
+| quiet | ltr | 0 | 1 | 29,390 | 22,448 | 67 | 23.390 |
+| parallel | shell | 0 | 1 | 44,411 | 37,319 | 177 | 36.735 |
+| parallel | ltr | 0 | 1 | 44,133 | 32,901 | 141 | 43.672 |
+| parallel | async | 2 | 3 | 59,177 | 51,931 | 295 | 41.843 |
+| diagnose | ltr | 0 | 2 | 44,495 | 37,397 | 144 | 22.422 |
+| diagnose | async | 1 | 3 | 59,343 | 52,248 | 162 | 27.610 |
+| diagnose | shell | 0 | 2 | 44,422 | 37,359 | 170 | 23.500 |
+
+| Interface | Correct | Total input + output | Tokens per success | Uncached input + output | Session s, sum |
+|---|---:|---:|---:|---:|---:|
+| Async PowerShell | 3/3 | 163,417 | 54,472.3 | 21,949 | 93.938 |
+| Blocking PowerShell | 3/3 | 118,689 | 39,563.0 | 21,571 | 82.922 |
+| Blocking LTR | 3/3 | 118,370 | 39,456.7 | 25,624 | 89.484 |
+
+Both blocking interfaces eliminated explicit status queries in this pilot. LTR used 27.6% fewer total tokens than the immediate-return interface and 0.27% fewer than blocking PowerShell. The parallel LTR session had fewer cache hits. **Excluding cached input reversed the ordering.** The PowerShell summary also used fewer bytes. The value of LTR here is getting a recoverable batch, dependency checks and a durable receipt with one call. No universal saving, timing advantage or price comparison is established.
+
+These are three paired observations, one per task, with no significance test. Session tokens include the host context. Calls internal to the host, including any session continuations, cannot be counted as separate model decisions from this data. Local waits were never counted as model requests. Prompts and fixtures were fixed, so this does not measure the cost of planning, autonomous tool selection, real production incidents or recovery from platform outages. The separate receipt microcheck overlapped the live run. Do not compare small timing differences.
+
+**Setup failures and cost accounting.** Before the complete matrix, the noninteractive client rejected the shell approval request in three setup sessions. None started a worker. Their observed input plus output was 100,622 tokens. A fourth session was cancelled before a usage event. Its cost is unknown. [Setup records](bench/results/initial.jsonl) are separate because the launcher configuration changed. There were 13 session attempts overall, 9 successful workload executions and 9 correct answers. A tokens-per-success number across all 13 attempts is unavailable. The completed matrix used a restricted Windows workspace with no approval escalation and no retries. All raw sessions remain local.
+
+### Offline workloads
+
+The [36 offline measurements](bench/results/offline.jsonl) passed across 12 scenarios. Each arm ran once per case. The simulated full-forwarding count adds worker bytes to a PowerShell summary. Timing excludes that calculation. The other columns count generated runner replies. Only LTR persists its own ledger and full receipt. PowerShell has a purpose-built script for these fixtures.
+
+| Case | Worker bytes | Simulated full forwarding | Shell summary | LTR brief |
+|---|---:|---:|---:|---:|
+| quiet | 0 | 58 | 58 | 152 |
+| parallel | 42 | 100 | 58 | 153 |
+| diagnose | 224023 | 224145 | 122 | 564 |
+| short | 14 | 72 | 58 | 151 |
+| noisy | 1400000 | 1400058 | 58 | 152 |
+| wait | 0 | 58 | 58 | 152 |
+| chain | 42 | 100 | 58 | 152 |
+| blocked | 23 | 205 | 182 | 610 |
+| false_check | 14 | 174 | 160 | 645 |
+| missing | 14 | 176 | 162 | 653 |
+| fan_in | 3500 | 3558 | 58 | 152 |
+| matrix | 560 | 618 | 58 | 152 |
+| **Total** | **1,628,232** | **1,629,322** | **1,090** | **3,688** |
+
+Large logs dominate these sums. Do not interpret the fraction of bytes withheld from a hypothetical full transcript as a saving on a model bill.
+
+### One quiet task with a required check
+
+A single Python worker wrote a fresh `report` with `{"status":"success","checks":{"verified":true}}`, declared as both the result and a nonempty artifact. The plan required `verified`. We ran it under the same Python in separate fresh homes. Both versions passed the check. The new receipt contained the correct report and the same artifact SHA-256. We encoded each captured JSON body independently with `o200k_base`, excluding final line endings.
+
+| Invocation | Reply bytes | Local tokens |
+|---|---:|---:|
+| v1.3.0 run | 471 | 139 |
+| v1.3.0 recover | 651 | 204 |
+| v1.3.1 run --brief | 151 | 43 |
+
+The combined old workflow generated 343 tokens. The new workflow generated 87.5% fewer. A regular v1.3.0 run already gave a summary without requiring recovery. The extra read represents a real usage pattern, not a required cost. A reader who fetches full details later pays for that output. Counts vary with paths, process IDs and timings.
+
+### 早期小样本与短任务
+
+三组各跑三个任务，每个组合一次。两种阻塞方案都避免了模型显式查询状态。相对提交后查询的接口，LTR 总 token 少 27.6%，与优化 PowerShell 接近。未缓存输入加输出则是 LTR 较高，不能据此推算费用。首次配置中有三次审批失败、一次中断，未启动工作负载，另行列出。36 项离线对照全部通过。静默任务使用简报把旧流程两次回复的 343 个 token 降至 43 个，这项测量只计算命令正文。
 
 ## v1.3.0 repeatable checks · 可复现实验
 
@@ -31,7 +148,7 @@ This was a single functional comparison, with PowerShell first. The second run i
 
 ### Reproduce the comparison
 
-Use a disposable working directory and the [v1.1.0 Windows ZIP](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.1.0/local-task-runner-1.1.0-windows.zip). The SHA-256 we checked was `4d25bd07c41ef28d50dedcb5798da6736480c80d219ab889237390122f88bd5a`. The installed supervisor and the one in the archive matched after normalizing line endings. The tests use real child processes. Installation tests use a separate registry key and skill directory.
+Use a disposable working directory and the [v1.1.0 Windows ZIP](https://github.com/CHOCH2R/ltr/releases/download/v1.1.0/local-task-runner-1.1.0-windows.zip). The SHA-256 we checked was `4d25bd07c41ef28d50dedcb5798da6736480c80d219ab889237390122f88bd5a`. The installed supervisor and the one in the archive matched after normalizing line endings. The tests use real child processes. Installation tests use a separate registry key and skill directory.
 
 1. In PowerShell 7.7 on Windows x64 with CPython 3.11.9, run `python -B -m unittest -v test_runner` and `python -B -m unittest -v test_install` in parallel. Use `Start-Process -PassThru` with separate logs, `Wait-Process -Any` for the first exit and then wait for both processes. Check the exit codes and test names.
 2. In the extracted source directory, save the following plan as `trial.json`. Replace both Python paths with the same absolute path you used above. Keep the same working directory and state location in both terminals.

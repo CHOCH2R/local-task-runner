@@ -1,6 +1,8 @@
 """Read-only batch inventory and conservative log retention for Local Task Runner."""
 from collections import Counter, defaultdict
 from contextlib import closing
+from functools import partial
+import hashlib
 import math
 import os
 from pathlib import Path
@@ -23,16 +25,20 @@ def linked(path):
     return bool(path.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
-def inventory(root, read_batch, skipped, batch=None, cutoff=None):
+def inventory(root, read_batch, skipped, batch=None, cutoff=None, unknown=None):
     if not root.exists():
         return
     for folder in ([root / ("b-" + batch)] if batch else root.glob("b-*")):
         try:
-            if not re.fullmatch(r"b-[a-z0-9][a-z0-9_-]{0,63}", folder.name) or linked(folder):
+            if not re.fullmatch(r"b-[a-z0-9][a-z0-9_-]{0,63}", folder.name):
                 skipped["unmanaged"] += 1
                 continue
             db = folder / "state.db"
-            if not db.is_file() or linked(db):
+            info = db.lstat() if os.path.lexists(db) else None
+            if (linked(folder) or info is None or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                    or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                if unknown is not None:
+                    unknown.append(folder.name[2:])
                 skipped["unmanaged"] += 1
                 continue
             item = read_batch(folder, cutoff)
@@ -41,6 +47,8 @@ def inventory(root, read_batch, skipped, batch=None, cutoff=None):
                 continue
             summary, tasks = item
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, sqlite3.Error):
+            if unknown is not None:
+                unknown.append(folder.name[2:])
             skipped["unreadable"] += 1
             continue
         yield folder, summary, tasks
@@ -125,10 +133,13 @@ def meter_encoding(db):
 
 def check_encoding(folder, encoding):
     path = folder / "gain.db"
-    if path.is_file() and not linked(path):
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
-            if meter_encoding(db) == encoding:
-                return
+    if os.path.lexists(path):
+        info = path.lstat()
+        if (stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                and not info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+                if meter_encoding(db) == encoding:
+                    return
     raise ValueError("batch already registered with a different or unavailable token meter")
 
 
@@ -163,12 +174,15 @@ def start_meter(folder, tasks, encoding=None):
 
 def record_usage(folder, command, line, wait_ms):
     path = folder / "gain.db"
-    if not path.is_file() or os.path.lexists(folder / "gain.incomplete"):
+    if os.path.lexists(folder / "gain.incomplete") or not os.path.lexists(path):
         return  # Older or incomplete batches have no complete baseline.
-    if linked(path) or path.lstat().st_nlink != 1:
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
         raise OSError("linked gain database")
     size = len(line.encode("utf-8"))
-    with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=1)) as db, db:
+    # A lost reply cannot be reconstructed. Allow competing collectors to commit.
+    with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=5)) as db, db:
         encoding = meter_encoding(db)
         if encoding is None:
             db.execute("INSERT INTO call(command,returned,wait_ms) VALUES (?,?,?)",
@@ -208,7 +222,9 @@ def gain(batches, args, skipped):
     missing = Counter()
     tasks = {}
     tracked = unmetered_bytes = raw_total = 0
+    receipts = receipt_bytes = no_replies = 0
     coverage = Counter()
+    comparable = Counter()
     groups = defaultdict(Counter)
     for folder, batch, rows in batches:
         path = folder / "gain.db"
@@ -245,7 +261,26 @@ def gain(batches, args, skipped):
             skipped["unreadable_meter"] += 1
             continue
         tracked += 1
-        bucket = groups[group_key(batch, args)]
+        receipt = folder / "receipt.json"
+        try:
+            if "receipt_digest" in batch or os.path.lexists(receipt):
+                info = receipt.lstat()
+                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                        or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                        or info.st_size != batch.get("receipt_size")):
+                    raise ValueError("unverified receipt")
+                with receipt.open("rb") as stream:
+                    finfo = os.fstat(stream.fileno())
+                    if (not stat.S_ISREG(finfo.st_mode) or finfo.st_nlink != 1
+                            or not os.path.samestat(info, finfo)
+                            or finfo.st_size != batch.get("receipt_size")
+                            or hashlib.file_digest(stream, "sha256").hexdigest() != batch["receipt_digest"]):
+                        raise ValueError("receipt changed")
+                receipt_bytes += info.st_size
+                receipts += 1
+        except (OSError, ValueError):
+            skipped["unverified_receipt"] += 1
+        bucket = Counter()
         bucket["batches"] += 1
         if encoding:
             # A detached supervisor may finish after the last CLI response.
@@ -270,6 +305,7 @@ def gain(batches, args, skipped):
                 status = "measured"
             elif "pid" not in row and row["state"] in (
                     "blocked", "queue_timeout", "disk_limit", "cancelled", "check_unavailable",
+                    "check_timeout", "launch_error",
                     "invalid_artifact", "invalid_result", "input_changed", "invalid_checkpoint"):
                 status = "not_started"
             else:
@@ -303,10 +339,18 @@ def gain(batches, args, skipped):
                           missing=count if tokens is None else 0)
             commands[command].update(calls=count, returned=returned, polls=polls,
                                      tokens=tokens or 0, missing=count if tokens is None else 0)
+        if not calls:
+            # A disconnected first client may never have emitted a reply.
+            # Without a reply observation, do not claim 100% compression.
+            no_replies += 1
+            bucket["missing"] += 1
+        groups[group_key(batch, args)].update(bucket)
+        if not bucket["missing"]:
+            comparable.update(bucket)
     total = Counter()
     for counts in commands.values():
         total.update(counts)
-    complete = bool(tracked) and not (coverage["active"] or coverage["missing"] or missing)
+    complete = bool(tracked) and not (coverage["active"] or coverage["missing"] or missing or no_replies)
     raw_tokens = sum(p["tokens"] for p in programs.values())
     result = dict(method=encoding or "bytes/4", tracked_batches=tracked, skipped=skipped,
                   tracked_complete=complete, measurement_counts=coverage,
@@ -319,6 +363,15 @@ def gain(batches, args, skipped):
                   by_program={k: dict(tasks=v["tasks"], measured_tasks=v["measured"],
                                       raw_bytes=v["raw"], raw_tokens=None if v["missing"] else v["tokens"])
                               for k, v in sorted(programs.items())})
+    result["payloads"] = dict(generated_bytes=total["returned"], delivered_bytes=None,
+                              receipts=receipts, persisted_receipt_bytes=receipt_bytes)
+    if no_replies:
+        result["batches_without_replies"] = no_replies
+    if not complete and comparable["batches"]:
+        result["complete_subset"] = dict(
+            batches=comparable["batches"], calls=comparable["calls"],
+            **estimate(comparable["raw_bytes"], comparable["returned_bytes"],
+                       comparable["raw_tokens"], comparable["returned_tokens"]))
     if encoding:
         result["token_errors"] = missing
         if not tracked or coverage["missing"] or any(p["missing"] for p in programs.values()):
@@ -350,6 +403,8 @@ def gain(batches, args, skipped):
 
 def history(root, args, read_batch):
     skipped = Counter()
+    if args.command == "gain":
+        read_batch = partial(read_batch, metering=True)
     since = getattr(args, "since", None)
     cutoff = time.time() - since if since is not None else None
     batches = inventory(root, read_batch, skipped, getattr(args, "batch", None), cutoff)
@@ -380,12 +435,16 @@ def history(root, args, read_batch):
             group.update(batches=1, tasks=len(tasks), succeeded=batch["counts"].get("succeeded", 0),
                          active=sum(t["ended"] is None for t in tasks), uncollected=batch["uncollected"])
             if batch["ended"] and batch["wall_seconds"] is not None:
-                group["wall_seconds"] += round(batch["wall_seconds"], 3)
+                group["wall_seconds"] += batch["wall_seconds"]
             for task in tasks:
                 if task["ended"] is not None:
                     group.update(cpu_ms=task.get("cpu_ms", 0), queue_seconds=task.get("queue_seconds", 0))
                     group["max_task_peak_bytes"] = max(group["max_task_peak_bytes"], task.get("peak_bytes", 0))
         states[batch["state"]] += 1
+        totals["single_task_batches"] += len(tasks) == 1
+        if batch["ended"] is not None and batch["wall_seconds"] is not None:
+            totals["timed_batches"] += 1
+            totals["under_10s"] += batch["wall_seconds"] < 10
         counts.update(batch["counts"])
         for key in ("uncollected", "truncated", "temp_retained", "temp_unverified"):
             totals[key] += batch[key]
@@ -407,6 +466,8 @@ def history(root, args, read_batch):
                          ("delivery_seconds", "delivery_samples")):
         averages[key] = round(totals[key] / totals[samples], 3) if totals[samples] else None
     return dict(batches=states.total(), batch_states=states, tasks=counts.total(), task_states=counts,
-                averages=averages, groups=dict(sorted(groups.items())),
+                averages=averages,
+                groups={k: {fk: round(fv, 3) if isinstance(fv, float) else fv for fk, fv in v.items()}
+                        for k, v in sorted(groups.items())},
                 max_task_peak_bytes=peak, totals={k: round(v, 3) for k, v in totals.items()},
                 skipped=skipped)

@@ -1,26 +1,22 @@
 # Local Task Runner (`ltr`)
 
-[English](https://github.com/CHOCH2R/local-task-runner/blob/main/README.md) · [简体中文](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.zh-CN.md) · [हिन्दी](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.hi.md) · [Español](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.es.md) · [العربية](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ar.md) · [Français](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.fr.md) · **বাংলা** · [Português (Brasil)](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.pt-BR.md) · [Bahasa Indonesia](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.id.md) · [اردو](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ur.md) · [Русский](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ru.md) · [Deutsch](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.de.md) · [日本語](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ja.md) · [한국어](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ko.md)
+[English](https://github.com/CHOCH2R/ltr/blob/main/README.md) · [简体中文](https://github.com/CHOCH2R/ltr/blob/main/docs/README.zh-CN.md) · [हिन्दी](https://github.com/CHOCH2R/ltr/blob/main/docs/README.hi.md) · [Español](https://github.com/CHOCH2R/ltr/blob/main/docs/README.es.md) · [العربية](https://github.com/CHOCH2R/ltr/blob/main/docs/README.ar.md) · [Français](https://github.com/CHOCH2R/ltr/blob/main/docs/README.fr.md) · **বাংলা** · [Português (Brasil)](https://github.com/CHOCH2R/ltr/blob/main/docs/README.pt-BR.md) · [Bahasa Indonesia](https://github.com/CHOCH2R/ltr/blob/main/docs/README.id.md) · [اردو](https://github.com/CHOCH2R/ltr/blob/main/docs/README.ur.md) · [Русский](https://github.com/CHOCH2R/ltr/blob/main/docs/README.ru.md) · [Deutsch](https://github.com/CHOCH2R/ltr/blob/main/docs/README.de.md) · [日本語](https://github.com/CHOCH2R/ltr/blob/main/docs/README.ja.md) · [한국어](https://github.com/CHOCH2R/ltr/blob/main/docs/README.ko.md)
 
-**Windows-এ দীর্ঘ কমান্ডের জন্য AI এজেন্টকে বারবার polling করে টোকেন পোড়ানো বন্ধ করুন।**  
-একসাথে বিল্ড, টেস্ট স্যুট বা সিমুলেশনের পুরো ব্যাচ চালান, যে কাজটি আগে শেষ হবে সেটি সাথে সাথে সামলান, আর টার্মিনাল বন্ধ হয়ে গেলেও একটি রেজাল্টও না হারিয়ে আবার যুক্ত হোন। একক `ltr` CLI হিসেবে অথবা OpenAI Codex-এর স্কিল হিসেবে ব্যবহার করুন।
+**Windows-এ স্থানীয় কাজ চালানো ও সংযোগ ফিরে পাওয়া**
 
-**[Windows-এর জন্য ডাউনলোড করুন · v1.3.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.3.0/local-task-runner-1.3.0-windows.zip)** · [রিলিজ নোট](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [পরীক্ষা ও যাচাইকরণ](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [MIT লাইসেন্স](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+LTR বিল্ড, পরীক্ষা, তথ্য প্রক্রিয়াকরণ ও সিমুলেশনের কাজ পরিচালনা করে। স্বতন্ত্র কাজ একসঙ্গে চলে। পূর্বশর্ত যাচাই হলে পরবর্তী ধাপ শুরু হয়। CLI ও Codex স্কিল একই স্থানীয় রেকর্ড ব্যবহার করে।
 
-![দুটি টাস্ক একসাথে শুরু হয়। quick প্রায় ১ সেকেন্ডে এবং slow ৫ সেকেন্ডে শেষ হয়।](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
+**[Windows-এর জন্য ডাউনলোড করুন · v1.3.1](https://github.com/CHOCH2R/ltr/releases/download/v1.3.1/ltr-1.3.1-windows.zip)** · [রিলিজ নোট](https://github.com/CHOCH2R/ltr/releases/latest) · [পরীক্ষা ও যাচাইকরণ](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT লাইসেন্স](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
-## এটি কেন তৈরি করা হয়েছে?
+![দুটি টাস্ক একসাথে শুরু হয়। quick প্রায় ১ সেকেন্ডে এবং slow ৫ সেকেন্ডে শেষ হয়।](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
-AI কোডিং এজেন্ট দিয়ে Windows-এ দীর্ঘ লোকাল কাজ—কম্পাইলেশন, FPGA সিন্থেসিস, বড় টেস্ট বা সিমুলেশন—চালাতে গেলে দুটি সমস্যা খুব দ্রুত বিরক্তিকর হয়ে ওঠে:
+## কাজ চালানো ও পুনরায় সংযোগ
 
-1. **Polling-এর বাড়তি খরচ:** ছোট শেল টাইমআউট প্রতি কয়েক সেকেন্ডে কন্ট্রোল মডেলে ফিরিয়ে দেয়, ফলে শুধু *"শেষ হয়েছে?"* জিজ্ঞাসা করতে পুরো কনটেক্সট বারবার পাঠানো হয়।
-2. **ভঙ্গুর টার্মিনাল স্টেট:** মাঝপথে টার্মিনাল বন্ধ বা সেশন বিচ্ছিন্ন হলে বোঝা যায় না কোন টাস্ক শেষ হয়েছে, কোন ব্যাকগ্রাউন্ড প্রসেস রয়ে গেছে, বা পুনরায় চালানো নিরাপদ কিনা।
+তত্ত্বাবধায়ক SQLite-এ অবস্থা লিখে অপেক্ষারত ক্লায়েন্টকে জানায়। টুলের কল চালু থাকলে মডেলকে বারবার অবস্থা জানতে হয় না। শেষ হয়ে যাওয়া Codex কথোপকথন LTR আবার চালু করতে পারে না।
 
-`ltr` সহজ কিন্তু শক্তপোক্ত উপাদানে এর সমাধান দেয়: **প্রতি ব্যাচের জন্য একটি হালকা Python সুপারভাইজার (কাজ শেষে নিজেই বন্ধ হয়), পুরো প্রসেস-ট্রি নিয়ন্ত্রণে Windows Job Objects, এবং স্থায়ী স্টেটের জন্য SQLite।** কোনো ব্যাকগ্রাউন্ড ডেমন নেই, খোলা পোর্ট নেই, থার্ড-পার্টি প্যাকেজ নেই, অ্যাডমিন অনুমতি বা API কী-ও লাগে না।
+[Windows · Codex · CSV · 2 × 12,000,000](../VALIDATION.md) · [pytest · 626](../bench/README.md)
 
-> **খোলামেলা কথা:** শুধু একটি প্রসেসের জন্য অপেক্ষা করতে চাইলে সাধারণ PowerShell-ও তা পারে—আমাদের [লোকাল তুলনায়](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) দুটিই শূন্য মিটার্ড মডেল রেসপন্সে একই ১৪টি টেস্ট চালিয়েছে। `ltr`-এর আসল শক্তি হলো **ডিপেন্ডেন্সি DAG, `wait_any`, অন্য টার্মিনাল থেকে রিকভারি, ডুপ্লিকেট সাবমিশন প্রতিরোধ এবং নিশ্চিত প্রসেস-ট্রি ক্লিনআপ**। হোস্ট সমর্থন করলে স্কিলটি অপেক্ষাকে একটি দীর্ঘ টুল কলের মধ্যে রাখে, তবে টার্ন শেষ হয়ে গেলে এটি নিজে থেকে নিষ্ক্রিয় Codex থ্রেড জাগাতে পারে না।
-
-## ৩০ সেকেন্ডে ইনস্টল করুন
+## ইনস্টলেশন
 
 প্রয়োজন: **Windows 10/11 (x64)**, **64-বিট CPython 3.11+** (`py -3` বা `python.exe`) এবং একটি লোকাল NTFS ফোল্ডার।
 
@@ -35,7 +31,7 @@ AI কোডিং এজেন্ট দিয়ে Windows-এ দীর্�
 Git ব্যবহার করেন? PowerShell-এ এক লাইনের কমান্ড:
 
 ```powershell
-git clone --depth 1 --branch v1.3.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.3.1 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
 বর্তমান সোর্সের ইনস্টলার ব্যবহারকারীর গ্লোবাল Codex নির্দেশনা স্বয়ংক্রিয়ভাবে আপডেট করে। [LTR](../README.md#global-codex-instructions)
@@ -47,9 +43,9 @@ python -I -S -B install.py install --root "D:\MyTools\local-task-runner-user"
 python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 ```
 
-## ৫ সেকেন্ডে চালিয়ে দেখুন
+## দুটি কাজ একসঙ্গে চালানো
 
-[উদাহরণ প্ল্যানে](https://github.com/CHOCH2R/local-task-runner/blob/main/example.json) `quick` (~১ সে.) ও `slow` (~৫ সে.) একসাথে শুরু হয়। `quick` শেষ হওয়া মাত্র `submit --wait` ফিরে আসে, আর `slow` চলতে থাকে। টার্মিনাল বন্ধ করে দিলেও `ltr recover demo-1` দিয়ে পুরো অবস্থা পাওয়া যায়।
+[উদাহরণ প্ল্যানে](https://github.com/CHOCH2R/ltr/blob/main/example.json) `quick` (~১ সে.) ও `slow` (~৫ সে.) একসাথে শুরু হয়। `quick` শেষ হওয়া মাত্র `submit --wait` ফিরে আসে, আর `slow` চলতে থাকে। টার্মিনাল বন্ধ করে দিলেও `ltr recover demo-1` দিয়ে পুরো অবস্থা পাওয়া যায়।
 
 **Codex-কে সরাসরি বলুন:**
 
@@ -62,7 +58,7 @@ ltr submit demo-1 example.json --wait
 ltr collect demo-1 quick
 ltr wait_any demo-1
 ltr collect demo-1 slow
-ltr recover demo-1
+ltr summary demo-1 --brief
 ```
 
 দুটি টাস্ক আগেই শেষ হয়ে থাকলে প্রথম অপেক্ষাতেই দুটি একসাথে আসে। একই ব্যাচ ID ও প্ল্যান আবার পাঠালে `duplicate:true` ফেরত আসে। নতুন রানের জন্য প্রজেক্টের নামসহ নতুন ID দিন।
@@ -71,14 +67,28 @@ ltr recover demo-1
 
 টার্মিনালে পাঠযোগ্য লেখা এবং আউটপুট অন্যত্র পাঠালে এক লাইনের JSON দেখা যায়। `--format text` বা `--format json` দিয়ে ফরম্যাট বেছে নিন। ত্রুটি যায় `stderr`-এ। ইনস্টল ছাড়া সোর্স থেকে চালাতে `ltr`-এর বদলে `python -B runner.py` ব্যবহার করুন (ডিফল্ট স্টেট ফোল্ডার `.ltr`)।
 
-[ইংরেজিতে কমান্ড ও ফিল্ডের নির্দেশিকা · 1.3](../README.md#command-reference)
+[ইংরেজিতে কমান্ড ও ফিল্ডের নির্দেশিকা · 1.3.1](../README.md#command-reference)
 
-সবচেয়ে সহজ সম্পূর্ণ ফ্লো হলো `ltr run demo-3 example.json`: এটি ব্যাচ শুরু করে, সব শাখা শেষ হওয়া পর্যন্ত অপেক্ষা করে, অ্যাটোমিকভাবে রেজাল্ট কালেক্ট করে এবং একটি সারাংশ দেয়। সংযোগ বিচ্ছিন্ন হলে `ltr summary demo-3` দেখুন এবং প্ল্যান ফাইল ছাড়াই `ltr run demo-3` দিয়ে আবার যুক্ত হোন।
+```powershell
+ltr run demo-3 example.json --brief
+ltr summary demo-3 --brief
+ltr run demo-3 --brief
+```
+
+প্রথম কমান্ড ব্যাচ শুরু করে। সংযোগ বিচ্ছিন্ন হলে দ্বিতীয়টি দিয়ে অবস্থা দেখুন এবং তৃতীয়টি দিয়ে একই ব্যাচের জন্য অপেক্ষা চালিয়ে যান। কাজগুলো নতুন করে শুরু হয় না।
+
+`--brief` প্রাপ্তি নিশ্চিত করার আগে `receipt.json` সংরক্ষণ করে। `verified` কেবল বাধ্যতামূলক পরীক্ষায় উত্তীর্ণ কাজের সংখ্যা দেখায়। উদাহরণে এমন কোনো পরীক্ষা নেই। ব্যর্থতার বিবরণ দেখতে `ltr recover demo-3 ID` ব্যবহার করুন।
+
+`ltr gain` মূল আউটপুট ও উত্তরের আনুমানিক পার্থক্য দেখায়। তথ্য অসম্পূর্ণ হলে `complete_subset` কেবল সম্পূর্ণ পরিমাপ করা ব্যাচগুলো গণনা করে। সারণির বারগুলো বাইটের অনুপাত দেখায়। মডেল থেকে রপ্তানি করা হিসাব তুলনা করতে `ltr usage` ব্যবহার করুন।
+
+`source_truncated:true` মানে মূল লগের কিছু অংশ সংরক্ষিত হয়নি। অনুসন্ধানে কিছু না পেলেও ত্রুটির সম্ভাবনা থাকে।
+
+[`ltr audit` · `export` · `handoff` · `reconcile`](../README.md#verify-and-transfer-evidence) · [`gain`](../README.md#estimated-token-savings) · [`logs`](../README.md#read-a-log-excerpt) · [`usage`](../README.md#compare-observed-model-usage) · [Benchmark](../bench/README.md)
 
 | কমান্ড | কাজ |
 |---|---|
-| `ltr run BATCH [FILE] [--timeout SEC] [--results]` | সাবমিট বা রিজয়েন করে শেষ পর্যন্ত অপেক্ষা ও কালেক্ট করে। সব সফল হলে `0`, ব্যর্থতা/ভুল অনুরোধে `1`, `--timeout` শেষেও কাজ চালু থাকলে বা সুপারভাইজার অযাচাইকৃত হলে `3` রিটার্ন করে। |
-| `ltr summary BATCH [--results]` | রেজাল্ট কনজিউম না করেই পুরো ব্যাচের সংক্ষিপ্ত স্ন্যাপশট দেখায়। |
+| `ltr run BATCH [FILE] [--timeout SEC] [--brief \| --results]` | সাবমিট বা রিজয়েন করে শেষ পর্যন্ত অপেক্ষা ও কালেক্ট করে। সব সফল হলে `0`, ব্যর্থতা/ভুল অনুরোধে `1`, `--timeout` শেষেও কাজ চালু থাকলে বা সুপারভাইজার অযাচাইকৃত হলে `3` রিটার্ন করে। |
+| `ltr summary BATCH [--brief \| --results]` | রেজাল্ট কনজিউম না করেই পুরো ব্যাচের সংক্ষিপ্ত স্ন্যাপশট দেখায়। |
 | `ltr submit BATCH FILE [--wait]` | ব্যাচ শুরু করে। `--wait` প্রথম রেজাল্ট গ্রুপ পর্যন্ত অপেক্ষা করে। প্রতিটি ID একটি প্ল্যানে বাঁধা থাকে। |
 | `ltr wait_any BATCH [ID ...]` | নির্বাচিত যেকোনো টাস্ক (বা ব্যাচের যেকোনো টাস্ক) শেষ হওয়া পর্যন্ত অপেক্ষা করে। |
 | `ltr collect BATCH ID [ID ...]` | শেষ হওয়া টাস্ক অ্যাটোমিকভাবে কনফার্ম করে। কেবল প্রথমবারই `new:true` পাওয়া যায়। |
@@ -160,4 +170,4 @@ python -I -S -B install.py uninstall
 python -B -m unittest -v test_runner test_install
 ```
 
-[সমস্যা রিপোর্ট করুন বা ব্যবহারের অভিজ্ঞতা জানান](https://github.com/CHOCH2R/local-task-runner/issues/new) · [SKILL.md](https://github.com/CHOCH2R/local-task-runner/blob/main/.agents/skills/local-task-runner/SKILL.md) · [example.json](https://github.com/CHOCH2R/local-task-runner/blob/main/example.json)
+[সমস্যা রিপোর্ট করুন বা ব্যবহারের অভিজ্ঞতা জানান](https://github.com/CHOCH2R/ltr/issues/new) · [SKILL.md](https://github.com/CHOCH2R/ltr/blob/main/.agents/skills/local-task-runner/SKILL.md) · [example.json](https://github.com/CHOCH2R/ltr/blob/main/example.json)

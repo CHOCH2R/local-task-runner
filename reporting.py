@@ -7,7 +7,7 @@ import stat
 from history import linked
 
 
-def logs(folder, args):
+def logs(folder, args, task):
     if not 512 <= args.max_tokens <= 65536:
         raise ValueError("--max-tokens must be 512..65536")
     limit = args.head if args.head is not None else args.tail
@@ -25,17 +25,33 @@ def logs(folder, args):
     window = 4 * 1024 * 1024
     tail = args.head is None
     with path.open("rb") as source:
-        size = os.fstat(source.fileno()).st_size
+        finfo = os.fstat(source.fileno())
+        if not stat.S_ISREG(finfo.st_mode) or finfo.st_nlink != 1 or not os.path.samestat(entry, finfo):
+            raise ValueError("expected a regular task log")
+        size = finfo.st_size
         offset = max(0, size - window) if tail else 0
         source.seek(offset)
         raw = source.read(min(size, window))
-    lines = raw.decode("utf-8", errors="replace").splitlines(keepends=True)
+    decoded = raw.decode("utf-8", errors="replace")
+    lines = decoded.splitlines(keepends=True)
     if args.match is not None:
         lines = [line for line in lines if args.match in line]
     selected = lines[-limit:] if tail else lines[:limit]
     text = "".join(selected)
     data = dict(task=args.task, stream=stream, untrusted=True, file_bytes=size,
                 scan_limited=size > window, more_lines=len(lines) > limit, clipped=False)
+    truncated = task.get(stream + "_truncated")
+    data["source_truncated"] = truncated
+    if "\ufffd" in decoded:
+        data["replacement_character"] = True
+    if args.match is not None:
+        data["filtered"] = True
+    if task["ended"] is None:
+        data["source_status"] = "unfinished"
+    elif stream + "_log_error" in task:
+        data["source_status"] = "log_error"
+    elif truncated is None or (not truncated and task.get(stream + "_bytes") != size):
+        data["source_status"] = "unknown"
     # ASCII JSON consumes at most one ordinary byte-level BPE token per byte.
     # Include the outer batch envelope, escaping, and the truncation indicator.
     budget = args.max_tokens - len(json.dumps(dict(batch=args.batch, **data, text=""),

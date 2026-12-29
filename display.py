@@ -1,5 +1,6 @@
 """Terminal views over the same reports returned to JSON clients."""
 import json
+import os
 import shutil
 import sys
 import time
@@ -60,14 +61,21 @@ def width(text):
                for c in text if not unicodedata.combining(c))
 
 
-def table(lines, headers, rows):
+def table(lines, headers, rows, *, rule=False):
     rows = [[safe(str(cell)) for cell in row] for row in rows]
     if not rows:
         return
     lines.append("")
     widths = [max(map(width, col)) for col in zip(headers, *rows)]
     columns = shutil.get_terminal_size().columns
-    if sum(widths) + 2 * (len(headers) - 1) > columns:
+    span = sum(widths) + 2 * (len(headers) - 1)
+    if rule and not headers[-1] and span > columns:
+        # Drop the optional bars before switching to stacked rows.
+        span -= widths.pop() + 2
+        headers = headers[:-1]
+        for row in rows:
+            row.pop()
+    if span > columns:
         # Preserve full IDs and numeric precision on narrow consoles.
         lines.append(headers[0])
         for row in rows:
@@ -81,44 +89,89 @@ def table(lines, headers, rows):
                 line += item
             lines.append(line)
         return
-    for row in [headers, ["-" * w for w in widths], *rows]:
+    for row in [headers, *rows]:
         cells = []
         for i, (cell, w) in enumerate(zip(row, widths)):
             pad = " " * (w - width(cell))
             cells.append(pad + cell if i else cell + pad)
-        lines.append("  ".join(cells))
+        lines.append("  ".join(cells).rstrip())
+        if row is headers:
+            lines.append("─" * span if rule else "  ".join("-" * w for w in widths))
 
 
-def gain(d):
-    title = "Estimated token savings" + ("  /  " + d["batch"] if "batch" in d else "")
-    lines = [f"{title}  ({d['method']})",
-             f"{quantity(d['tracked_batches'], 'tracked batch')}  |  {quantity(d['calls'], 'CLI call')}"]
-    if d["tracked_complete"]:
-        lines.append(f"Net saved   {num(d['saved_tokens'])} tokens  ({pct(d['saved_pct'])})")
-    elif d["tracked_batches"]:
-        lines.append("Net saved   n/a  (incomplete measurements, totals below are partial)")
+def meter(fraction, length=24, track="─"):
+    filled = round(length * min(1, max(0, fraction)))
+    return "━" * filled + track * (length - filled)
+
+
+def change(lines, delta, percent):
+    label = "Saved" if delta > 0 else "Added" if delta < 0 else "No change"
+    lines.append(f"{label:<12}{num(abs(delta))} tokens")
+    if percent is not None:
+        ratio = abs(percent)
+        direction = "Increase" if delta < 0 else "Reduction"
+        lines.append(f"{direction:<12}{meter(ratio / 100)}  {pct(ratio)}"
+                     + (" (bar capped)" if ratio > 100 else ""))
     else:
-        lines.append("Net saved   n/a  (no metered batches in this selection)")
-    if d["tracked_batches"]:
-        peak = max(d["raw_tokens"] or 0, d["returned_tokens"] or 0, 1)
-        for label, key in (("Captured", "raw"), ("Returned", "returned")):
-            tokens = d[key + "_tokens"]
-            bar = "#" * round(20 * (tokens or 0) / peak)
-            lines.append(f"{label:<10}{num(tokens):>15} tokens  {size(d[key + '_bytes']):>11}  {bar}".rstrip())
-        lines.append("Tasks      " + counts(d["measurement_counts"]))
-        if d["measurement_counts"].get("active"):
-            lines.append("Wait for active tasks or select a finished batch with --batch ID.")
-    if d.get("token_errors"):
-        lines.append("Token errors  " + counts(d["token_errors"]))
-    if d["unmetered_raw_bytes"]:
-        lines.append("Unmetered output  " + size(d["unmetered_raw_bytes"]))
+        lines.append("Rate        n/a  (zero baseline)")
 
-    table(lines, ("Command", "Calls", "Returned", "Tokens"),
-          ((k, num(v["calls"]), size(v["returned_bytes"]), num(v["returned_tokens"]))
-           for k, v in sorted(d["by_command"].items(), key=lambda x: -x[1]["returned_bytes"])))
-    table(lines, ("Program", "Measured/Tasks", "Captured", "Tokens"),
-          ((k, f"{v['measured_tasks']}/{v['tasks']}", size(v["raw_bytes"]), num(v["raw_tokens"]))
-           for k, v in sorted(d["by_program"].items(), key=lambda x: -x[1]["raw_bytes"])))
+
+def compact_tokens(value):
+    if value is None or abs(value) < 1000:
+        return num(value)
+    for scale, unit in ((1e9, "B"), (1e6, "M"), (1e3, "K")):
+        if abs(value) >= scale:
+            return f"{value / scale:.2f}{unit}"
+
+
+def shares(lines, label, entries, field, total, column, *, limit=None):
+    ordered = sorted(entries.items(), key=lambda pair: -pair[1][field + "_bytes"])
+    folded = limit is not None and len(ordered) > limit
+    if folded:
+        rest = [v for _, v in ordered[limit:]]
+        other = {key: sum(v[key] for v in rest) if all(v[key] is not None for v in rest) else None
+                 for key in rest[0]}
+        ordered = ordered[:limit] + [(f"Other ({len(rest)})", other)]
+
+    rows = []
+    for key, item in ordered:
+        amount = item[field + "_bytes"]
+        share = amount / total if total else None
+        ratio = "-" if share is None else "<0.1%" if 0 < share < .001 else f"{share:.1%}"
+        count = num(item["calls"]) if field == "returned" else f"{item['measured_tasks']}/{item['tasks']}"
+        rows.append([key, count, size(amount), compact_tokens(item[field + "_tokens"]), ratio,
+                     meter(share or 0, 10, " ")])
+    headers = [label, column, "Replies" if field == "returned" else "Captured", "Tokens", "Byte share", ""]
+    table(lines, headers, rows, rule=True)
+    if folded:
+        lines.append("Add --all to show every program.")
+
+
+def gain(d, show_all=False):
+    title = "LTR  ·  Estimated token savings"
+    if "batch" in d:
+        title += "  /  " + d["batch"]
+    lines = [f"{title}  ({d['method']})", "─" * min(60, shutil.get_terminal_size().columns)]
+    sample = d if d["tracked_complete"] else d.get("complete_subset")
+    tracked = d["tracked_batches"]
+    if sample:
+        count = sample.get("batches", tracked)
+        change(lines, sample["saved_tokens"], sample["saved_pct"])
+        lines.append(f"Tokens      {compact_tokens(sample['raw_tokens'])} captured  →  "
+                     f"{compact_tokens(sample['returned_tokens'])} returned")
+        lines.append(f"Coverage    {num(count)} of {num(tracked)} batches  ·  {quantity(sample['calls'], 'CLI call')}")
+    else:
+        lines.append("Saved       n/a  (no complete metered batches)")
+    if tracked and not d["tracked_complete"]:
+        excluded = tracked - (sample or {}).get("batches", 0)
+        lines.append(f"Excluded    {quantity(excluded, 'incomplete batch')}  ·  full total unavailable")
+
+    if tracked:
+        lines.extend(["", f"All tracked  ·  {quantity(d['calls'], 'call')}  ·  "
+                      f"{size(d['raw_bytes'])} captured  ·  {size(d['returned_bytes'])} replies"])
+    shares(lines, "Command", d["by_command"], "returned", d["returned_bytes"], "Calls")
+    shares(lines, "Program", d["by_program"], "raw", d["raw_bytes"], "Measured/All",
+           limit=None if show_all else 8)
     table(lines, ("Task", "Program", "Measurement", "Tokens"),
           ((k, v["program"], v.get("token_error", v["measurement"]), num(v["raw_tokens"]))
            for k, v in d.get("tasks", {}).items()))
@@ -130,6 +183,23 @@ def gain(d):
         p = d["polling_scenario"]
         lines.extend(["", f"Hypothetical polling every {p['interval_seconds']}s (excluded from net)",
                       f"{num(p['polls'])} polls x {num(p['tokens_per_poll'])} tokens = {num(p['tokens'])} tokens"])
+    if tracked or d.get("skipped"):
+        lines.extend(["", "Measurement notes"])
+    if tracked:
+        lines.append("Tasks       " + counts(d["measurement_counts"]))
+    if d.get("batches_without_replies"):
+        lines.append("No replies  " + quantity(d["batches_without_replies"], "batch"))
+    if d.get("skipped"):
+        lines.append("Skipped     " + counts(d["skipped"]))
+    if d.get("token_errors"):
+        lines.append("Errors      " + counts(d["token_errors"]))
+    if d["unmetered_raw_bytes"]:
+        lines.append("Unmetered   " + size(d["unmetered_raw_bytes"]) + " captured")
+    payloads = d["payloads"]
+    if payloads["receipts"]:
+        lines.append(f"Receipts    {num(payloads['receipts'])} on disk  ·  {size(payloads['persisted_receipt_bytes'])}")
+    if tracked:
+        lines.append("Delivery    Actual model usage unknown")
     return lines
 
 
@@ -138,12 +208,18 @@ def stats(d):
     lines = [f"Batches  {num(d['batches'])}  |  {counts(d['batch_states'])}",
              f"Tasks    {num(d['tasks'])}  |  {counts(d['task_states'])}"]
     if d["tasks"]:
+        succeeded = d["task_states"].get("succeeded", 0)
+        lines.append(f"{meter(succeeded / d['tasks'])}  {succeeded}/{d['tasks']} tasks succeeded")
         lines.extend(["", f"Batch wall time  {duration(t.get('batch_wall_seconds'))}  |  "
                       f"CPU  {num(t.get('cpu_ms'))} ms  |  Peak task  {size(d['max_task_peak_bytes'])}",
                       f"Mean run  {duration(avg['seconds'])}  |  Queue  {duration(avg['queue_seconds'])}  |  "
                       f"Delivery  {duration(avg['delivery_seconds'])}",
                       f"Output  {size(t.get('stdout_bytes', 0))} stdout  |  {size(t.get('stderr_bytes', 0))} stderr"])
         warnings(lines, t)
+        lines.append(f"Single-task batches  {t['single_task_batches']}/{d['batches']}  |  "
+                     f"Under 10s  {t.get('under_10s', 0)}/{t.get('timed_batches', 0)} timed")
+        if t.get("under_10s", 0) * 2 > d["batches"] and t["single_task_batches"] * 2 > d["batches"]:
+            lines.append("Consider grouping related short tasks into one plan.")
     table(lines, ("Group", "Batches", "Tasks", "Passed", "Active", "Uncollected", "Wall"),
           ((k, v["batches"], v["tasks"], v["succeeded"], v["active"], v["uncollected"],
             duration(v.get("wall_seconds"))) for k, v in d["groups"].items()))
@@ -167,8 +243,9 @@ def listing(d):
 
 
 def usage(d):
-    lines = [f"Total reduction  {num(d['delta']['total'])} tokens  ({pct(d['reduction_pct'])})",
-             f"Duplicate responses ignored  {d['duplicates']}"]
+    lines = ["Model usage  ·  input including cache + output"]
+    change(lines, d["delta"]["total"], d["reduction_pct"])
+    lines.append(f"Duplicate responses ignored  {d['duplicates']}")
     table(lines, ("Metric", "Baseline", "LTR", "Baseline - LTR"),
           ((k.replace("_", " "), num(d["baseline"][k]), num(d["ltr"][k]), num(v))
            for k, v in d["delta"].items()))
@@ -176,13 +253,19 @@ def usage(d):
 
 
 def details(lines, data, indent="  "):
-    for key, value in data.items():
-        label = key
+    for label, value in data.items():
         if isinstance(value, dict):
             lines.append(indent + label)
             details(lines, value, indent + "  ")
         elif isinstance(value, list):
-            lines.append(f"{indent}{label}  " + ", ".join(map(str, value)))
+            if value and isinstance(value[0], dict):
+                for row in value:
+                    lines.append(indent + label)
+                    details(lines, row, indent + "  ")
+            else:
+                lines.append(f"{indent}{label}  " + ", ".join(map(str, value)))
+        elif value is None and indent != "  ":
+            lines.append(f"{indent}{label}  null")
         elif value is not None:
             lines.append(f"{indent}{label}  {value}")
 
@@ -199,6 +282,8 @@ def workflow(d, recover):
     if "state" in d:
         r = d["resources"]
         lines[0] += f"  /  {d['state']}  /  {quantity(d['total'], 'task')}"
+        done = d["total"] - sum(d["counts"].get(k, 0) for k in ("queued", "running", "checking"))
+        lines.append(f"{meter(done / d['total'])}  {done}/{d['total']} finished")
         lines.append(counts(d["counts"]))
         lines.append(f"Wall  {duration(r['wall_seconds'])}  |  CPU  {num(r['cpu_ms'])} ms  |  "
                      f"Peak task  {size(r['max_task_peak_bytes'])}  |  Measured  {r['measured_tasks']}")
@@ -207,8 +292,20 @@ def workflow(d, recover):
         warnings(lines, d)
         for k, v in d["verification"].items():
             lines.append(f"{k.replace('_', ' '):<17} {counts(v)}")
+        if d.get("memory_limit_hits"):
+            lines.append("Memory limit hit  " + ", ".join(d["memory_limit_hits"]))
+            if d.get("memory_limit_hits_omitted"):
+                lines.append(f"{d['memory_limit_hits_omitted']} more tasks hit the memory limit")
+        if d.get("truncated_tasks"):
+            lines.append("Truncated logs (first 8)  " + ", ".join(d["truncated_tasks"]))
+        if d.get("stderr_without_required_checks"):
+            lines.append("Review stderr (no required checks)  " + ", ".join(d["stderr_without_required_checks"]))
+            if d.get("stderr_omitted"):
+                lines.append(f"{d['stderr_omitted']} more tasks with stderr")
         if d["pending"]:
-            lines.append("Pending (up to 8)  " + ", ".join(d["pending"]))
+            lines.append("Pending  " + ", ".join(d["pending"]))
+            if d.get("pending_omitted"):
+                lines.append(f"{d['pending_omitted']} more pending")
     elif "active" in d:
         lines.append("Active tasks remain in this selection." if d["active"]
                      else "No active tasks remain in this selection.")
@@ -233,16 +330,16 @@ def workflow(d, recover):
                          f"  |  CPU {num(info.pop('cpu_ms', None))} ms  |  Peak {size(info.pop('peak_bytes', 0))}")
         for stream in ("stdout", "stderr"):
             if stream + "_bytes" in info:
-                amount = size(info.pop(stream + "_bytes"))
+                amount = info.pop(stream + "_bytes")
                 clipped = info.pop(stream + "_truncated", False)
-                if recover or amount != "0 B" or clipped:
-                    lines.append(f"  {stream}  {amount}" + ("  (truncated)" if clipped else ""))
+                if recover or amount or clipped:
+                    lines.append(f"  {stream}  {size(amount)}" + ("  (truncated)" if clipped else ""))
                 if not recover and task["state"] == "succeeded" and not clipped:
                     info.pop(stream + "_log", None)
         if not recover:
-            for key in ("born", "ended", "received", "consumed"):
+            for key in ("born", "ended", "received", "consumed", "launched", "stdout_last_output", "stderr_last_output"):
                 info.pop(key, None)
-        for key in ("ended", "received", "consumed"):
+        for key in ("ended", "received", "consumed", "launched", "stdout_last_output", "stderr_last_output"):
             if info.get(key):
                 info[key] = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(info[key]))
         details(lines, info)
@@ -258,10 +355,36 @@ def use_json(args):
     return args.format == "json" or (args.format is None and not sys.stdout.isatty())
 
 
-def text_report(lines):
+def terminal_color():
+    if not sys.stdout.isatty() or os.getenv("NO_COLOR") or os.getenv("TERM") == "dumb":
+        return False
+    if sys.platform != "win32":
+        return True
+    import ctypes
+    import msvcrt
+
+    mode = ctypes.c_ulong()
+    handle = ctypes.c_void_p(msvcrt.get_osfhandle(sys.stdout.fileno()))
+    return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)) and mode.value & 4)
+
+
+def text_report(lines, *, highlight=False):
     # Make internal Windows line endings explicit for byte and token accounting.
     sys.stdout.reconfigure(encoding="utf-8", newline="")
-    return "\r\n".join(safe(line) for line in lines)
+    lines = [safe(line) for line in lines]
+    if highlight and terminal_color():
+        # Apply trusted styles only after escaping the report, including filenames.
+        for i, line in enumerate(lines):
+            if i == 0 or line.startswith(("Command  ", "Program  ", "Measurement notes")):
+                lines[i] = f"\x1b[36m{line}\x1b[0m"
+            elif i == 2 and "tokens" in line:
+                color = 33 if line.startswith("Added") else 32
+                lines[i] = f"\x1b[1;{color}m{line}\x1b[0m"
+    return "\r\n".join(lines)
+
+
+def emit(args, line):
+    print(line, end="\n" if use_json(args) else "\r\n")
 
 
 def render(args, data):
@@ -269,18 +392,94 @@ def render(args, data):
         return json.dumps(data, separators=(",", ":"))
     cmd = args.command
     if cmd == "gain":
-        lines = gain(data)
+        lines = gain(data, args.all)
     elif cmd == "stats":
         lines = stats(data)
     elif cmd == "list":
         lines = listing(data)
     elif cmd == "usage":
         lines = usage(data)
+    elif cmd == "audit":
+        total = len(data["batches"])
+        complete = sum(b["complete"] for b in data["batches"])
+        lines = [f"Audit  ·  {complete}/{total} evidence checks complete"]
+        if not total:
+            lines.append("No matching batches found.")
+        table(lines, ("Batch", "State", "Supervisor", "Files", "Issues", "Complete"),
+              ((b["batch"], b["state"], b["supervisor"], b["files_checked"], len(b["issues"]), b["complete"])
+               for b in data["batches"]))
+        for batch in data["batches"]:
+            if batch["legacy_results_without_digest"]:
+                lines.append(batch["batch"] + "  Legacy result files without a recorded digest  "
+                             + ", ".join(batch["legacy_results_without_digest"]))
+            for issue in batch["issues"]:
+                lines.append(batch["batch"] + "  " + "  ".join(map(str, issue.values())))
+        if data.get("unknown"):
+            lines.append("Unavailable batches  " + ", ".join(data["unknown"]))
+    elif cmd == "handoff" and "batches" in data:
+        lines = [f"Project  {data['project']}  /  {len(data['batches'])} batches"]
+        table(lines, ("Batch", "State", "Uncollected", "Pending", "Failed"),
+              ((k, b["state"], b["uncollected"], ", ".join(b["pending"]) or "-", ", ".join(b["failed"]) or "-")
+               for k, b in data["batches"].items()))
+        if data["unknown"]:
+            lines.append("Unavailable batches  " + ", ".join(data["unknown"]))
+    elif cmd == "explain":
+        lines = [data["state"], data["explanation"]]
+    elif cmd in ("export", "handoff"):
+        lines = [f"Saved  {data['path']}  ({size(data['bytes'])})", "SHA-256  " + data["sha256"]]
+    elif cmd == "validate-result":
+        lines = ["Valid result" + ("  /  " + data["task"] if data["task"] else ""),
+                 f"Reported checks  {data['checks']}"]
+    elif cmd == "schema":
+        lines = [f"{args.kind.capitalize()} fields"]
+        if args.kind == "plan":
+            for key, required in (("fields", "required"), ("task_fields", "task_required")):
+                lines.append("")
+                lines.append("Batch" if key == "fields" else "Task")
+                lines.append("  Required  " + ", ".join(data[required]))
+                optional = [v for v in data[key] if v not in data[required]]
+                for i in range(0, len(optional), 4):
+                    lines.append("  " + ", ".join(optional[i:i + 4]))
+            lines.append("")
+        else:
+            table(lines, ("Field", "Constraint"), data["fields"].items())
+        details(lines, {k: v for k, v in data.items()
+                        if k not in ("fields", "required", "task_fields", "task_required")})
+    elif cmd == "reconcile":
+        lines = [f"Project  {data['project']}  ·  {len(data['changed'])} changed"]
+        for field in ("unknown", "missing", "added"):
+            if data[field]:
+                lines.append(field.capitalize() + "  " + ", ".join(data[field]))
+        details(lines, data["changed"])
+    elif cmd == "normalize":
+        lines = ["Normalized plan"]
+        details(lines, data)
+    elif getattr(args, "brief", False):
+        lines = [f"{data['batch']}  /  {data['state']}  /  {duration(data['seconds'])}",
+                 f"Tasks {data['tasks']}  |  Tasks with required checks passed {data['verified']}"]
+        if data.get("failures"):
+            table(lines, ("Task", "State", "Exit", "Reason"),
+                  ((f["id"], f["state"], f.get("exit_code", "-"), f.get("error", "-")) for f in data["failures"]))
+            for failure in data["failures"]:
+                for k in ("artifact", "input", "checkpoint_error", "check_error", "graceful_exit"):
+                    if k in failure:
+                        lines.append(f"{failure['id']}  {k}  {failure[k]}")
+            lines.append(f"Details  ltr recover {data['batch']} ID")
+        details(lines, {k: v for k, v in data.items() if k not in
+                        ("batch", "state", "active", "seconds", "tasks", "verified", "failures")})
     elif cmd == "logs":
         flags = [k for k in ("scan_limited", "more_lines", "clipped") if data[k]]
         lines = [f"{data['batch']} / {data['task']} / {data['stream']}  (untrusted, {size(data['file_bytes'])})"]
+        if data["source_truncated"]:
+            flags.insert(0, "source_truncated")
+        if data.get("source_status"):
+            flags.insert(0, "source " + data["source_status"])
+        if data.get("replacement_character"):
+            flags.append("UTF-8 replacement character")
         if flags:
             lines.append("Partial excerpt  " + ", ".join(flags))
+        if args.match is not None:
+            lines.append("Filtered by literal match")
         excerpt = data["text"].replace("\r\n", "\n").removesuffix("\n")
         lines.extend(excerpt.split("\n") if data["text"] else ["(empty excerpt)"])
     elif cmd == "prune":
@@ -296,6 +495,10 @@ def render(args, data):
         lines = [f"Global Codex instructions  /  {status}", *(data["changed"] or [data["path"]])]
     else:
         lines = workflow(data, cmd == "recover")
-    if data.get("skipped"):
+        if data.get("receipt_error"):
+            lines.append("Receipt failed  " + data["receipt_error"])
+        elif data.get("receipt"):
+            lines.append("Receipt  " + data["receipt"])
+    if cmd != "gain" and data.get("skipped"):
         lines.append("Skipped  " + counts(data["skipped"]))
-    return text_report(lines)
+    return text_report(lines, highlight=cmd == "gain")

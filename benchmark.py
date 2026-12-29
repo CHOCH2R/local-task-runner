@@ -153,7 +153,7 @@ def main():
                  f"LTR {VERSION}  |  Python {report['python']}  |  {report['os']}"]
         display.table(lines, ("Mode", "p50 (s)", "p95 (s)", "p99 (s)"),
                       ((mode, *values.values()) for mode, values in percentiles.items()))
-        print(display.text_report([*lines, "", f"Evidence  {root}"]))
+        print(display.text_report([*lines, "", f"Evidence  {root}"]), end="\r\n")
 
 
 if __name__ == "__main__":

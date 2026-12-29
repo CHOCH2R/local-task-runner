@@ -1,26 +1,22 @@
 # Local Task Runner (`ltr`)
 
-[English](https://github.com/CHOCH2R/local-task-runner/blob/main/README.md) · [简体中文](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.zh-CN.md) · [हिन्दी](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.hi.md) · [Español](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.es.md) · [العربية](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ar.md) · [Français](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.fr.md) · [বাংলা](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.bn.md) · [Português (Brasil)](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.pt-BR.md) · **Bahasa Indonesia** · [اردو](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ur.md) · [Русский](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ru.md) · [Deutsch](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.de.md) · [日本語](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ja.md) · [한국어](https://github.com/CHOCH2R/local-task-runner/blob/main/docs/README.ko.md)
+[English](https://github.com/CHOCH2R/ltr/blob/main/README.md) · [简体中文](https://github.com/CHOCH2R/ltr/blob/main/docs/README.zh-CN.md) · [हिन्दी](https://github.com/CHOCH2R/ltr/blob/main/docs/README.hi.md) · [Español](https://github.com/CHOCH2R/ltr/blob/main/docs/README.es.md) · [العربية](https://github.com/CHOCH2R/ltr/blob/main/docs/README.ar.md) · [Français](https://github.com/CHOCH2R/ltr/blob/main/docs/README.fr.md) · [বাংলা](https://github.com/CHOCH2R/ltr/blob/main/docs/README.bn.md) · [Português (Brasil)](https://github.com/CHOCH2R/ltr/blob/main/docs/README.pt-BR.md) · **Bahasa Indonesia** · [اردو](https://github.com/CHOCH2R/ltr/blob/main/docs/README.ur.md) · [Русский](https://github.com/CHOCH2R/ltr/blob/main/docs/README.ru.md) · [Deutsch](https://github.com/CHOCH2R/ltr/blob/main/docs/README.de.md) · [日本語](https://github.com/CHOCH2R/ltr/blob/main/docs/README.ja.md) · [한국어](https://github.com/CHOCH2R/ltr/blob/main/docs/README.ko.md)
 
-**Berhenti membiarkan agen AI membakar token hanya untuk polling perintah Windows yang berjalan lama.**  
-Jalankan satu batch build, rangkaian tes, atau simulasi sekaligus, tangani tugas mana pun yang selesai lebih dulu, dan tutup terminal tanpa kehilangan satu hasil pun. Bisa dipakai mandiri sebagai CLI `ltr` atau langsung sebagai skill untuk OpenAI Codex.
+**Menjalankan tugas lokal di Windows dan melanjutkan pekerjaan setelah koneksi terputus**
 
-**[Unduh untuk Windows · v1.3.0](https://github.com/CHOCH2R/local-task-runner/releases/download/v1.3.0/local-task-runner-1.3.0-windows.zip)** · [Catatan rilis](https://github.com/CHOCH2R/local-task-runner/releases/latest) · [Hasil pengujian & validasi](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md) · [Lisensi MIT](https://github.com/CHOCH2R/local-task-runner/blob/main/LICENSE)
+LTR mengatur kompilasi, pengujian, pemrosesan data, dan simulasi. Tugas independen berjalan paralel. Tahap berikutnya dimulai setelah semua prasyaratnya lulus pemeriksaan. CLI dan keterampilan Codex menggunakan catatan lokal yang sama.
 
-![Kedua tugas mulai bersamaan. quick selesai sekitar 1 detik, slow berlanjut hingga 5 detik.](https://raw.githubusercontent.com/CHOCH2R/local-task-runner/main/docs/wait-any.svg)
+**[Unduh untuk Windows · v1.3.1](https://github.com/CHOCH2R/ltr/releases/download/v1.3.1/ltr-1.3.1-windows.zip)** · [Catatan rilis](https://github.com/CHOCH2R/ltr/releases/latest) · [Hasil pengujian & validasi](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [Lisensi MIT](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
-## Kenapa alat ini dibuat?
+![Kedua tugas mulai bersamaan. quick selesai sekitar 1 detik, slow berlanjut hingga 5 detik.](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
-Jika kamu sering menjalankan beban kerja lokal yang lama di Windows—kompilasi, sintesis FPGA, matriks tes, atau simulasi—lewat agen coding AI, ada dua masalah klasik yang cepat bikin kesal:
+## Eksekusi dan pemulihan
 
-1. **Pajak polling.** Timeout shell yang pendek terus mengembalikan kontrol ke model setiap beberapa detik, mengirim ulang seluruh konteks hanya untuk bertanya *"sudah selesai belum?"*.
-2. **State terminal yang rapuh.** Begitu jendela tertutup atau sesi putus di tengah jalan, kamu jadi menebak-nebak mana yang selesai, proses mana yang masih nyangkut di latar belakang, dan apakah aman untuk diulang.
+Proses pengawas menyimpan status di SQLite lalu memberi tahu klien yang menunggu. Selama pemanggilan alat tetap terbuka, model tidak perlu menanyakan status secara berkala. LTR tidak dapat mengaktifkan kembali percakapan Codex yang sudah berakhir.
 
-`ltr` membereskan itu dengan fondasi sederhana yang tangguh: **satu supervisor Python ringan per batch (keluar sendiri saat selesai), Windows Job Objects untuk mengurung seluruh pohon proses, dan SQLite untuk state permanen.** Tanpa daemon latar belakang, tanpa port terbuka, tanpa paket pihak ketiga, tanpa hak admin, dan tanpa API key.
+[Windows · Codex · CSV · 2 × 12,000,000](../VALIDATION.md) · [pytest · 626](../bench/README.md)
 
-> **Bicara jujur:** Kalau cuma ingin menunggu satu proses, PowerShell biasa juga bisa—dalam [perbandingan lokal kami](https://github.com/CHOCH2R/local-task-runner/blob/main/VALIDATION.md), keduanya menjalankan 14 tes yang sama dengan nol respons model berbayar selama menunggu. Keunggulan nyata `ltr` ada pada **DAG dependensi, `wait_any`, pemulihan lintas terminal, proteksi pengiriman ganda, dan pembersihan pohon proses yang bersih**. Skill ini menjaga penungguan di dalam satu panggilan alat yang panjang saat host mendukungnya, tetapi tidak bisa membangunkan thread Codex yang sudah idle setelah giliran berakhir.
-
-## Instal dalam 30 detik
+## Instalasi
 
 Membutuhkan **Windows 10/11 (x64)**, **CPython 3.11+ 64-bit** (`py -3` atau `python.exe`), dan folder NTFS lokal.
 
@@ -35,7 +31,7 @@ Membutuhkan **Windows 10/11 (x64)**, **CPython 3.11+ 64-bit** (`py -3` atau `pyt
 Lebih suka Git? Satu baris di PowerShell:
 
 ```powershell
-git clone --depth 1 --branch v1.3.0 https://github.com/CHOCH2R/local-task-runner.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\local-task-runner\install.py install }
+git clone --depth 1 --branch v1.3.1 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
 Penginstal dari kode sumber saat ini otomatis memperbarui instruksi global Codex milik pengguna. [LTR](../README.md#global-codex-instructions)
@@ -49,9 +45,9 @@ python -I -S -B install.py install --root "D:\MyTools\local-task-runner-user"
 python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 ```
 
-## Uji coba 5 detik
+## Dua tugas paralel
 
-Di [contoh bawaan](https://github.com/CHOCH2R/local-task-runner/blob/main/example.json), `quick` (~1 dtk) dan `slow` (~5 dtk) berjalan bersamaan. `submit --wait` langsung kembali begitu `quick` beres sementara `slow` tetap jalan. Terminal ditutup pun, `ltr recover demo-1` tetap bisa membaca hasilnya.
+Di [contoh bawaan](https://github.com/CHOCH2R/ltr/blob/main/example.json), `quick` (~1 dtk) dan `slow` (~5 dtk) berjalan bersamaan. `submit --wait` langsung kembali begitu `quick` beres sementara `slow` tetap jalan. Terminal ditutup pun, `ltr recover demo-1` tetap bisa membaca hasilnya.
 
 **Suruh Codex langsung:**
 
@@ -64,7 +60,7 @@ ltr submit demo-1 example.json --wait
 ltr collect demo-1 quick
 ltr wait_any demo-1
 ltr collect demo-1 slow
-ltr recover demo-1
+ltr summary demo-1 --brief
 ```
 
 Kalau keduanya sudah selesai lebih dulu, tunggu pertama langsung mengembalikan keduanya. Mengirim ulang ID dan rencana yang persis sama bersifat idempoten (`duplicate:true`, PID tetap sama); untuk menjalankan ulang dengan sengaja, pakai ID baru berawalan nama proyek.
@@ -73,14 +69,28 @@ Kalau keduanya sudah selesai lebih dulu, tunggu pertama langsung mengembalikan k
 
 Terminal menampilkan teks, sedangkan keluaran yang dialihkan berupa satu baris JSON. Pilih format dengan `--format text` atau `--format json`. Kesalahan dikirim ke `stderr`. Menjalankan langsung dari source checkout? Ganti `ltr` dengan `python -B runner.py` (folder state default berubah ke `.ltr`).
 
-[Referensi perintah dan kolom dalam bahasa Inggris · 1.3](../README.md#command-reference)
+[Referensi perintah dan kolom dalam bahasa Inggris · 1.3.1](../README.md#command-reference)
 
-Untuk alur ujung-ke-ujung paling praktis, `ltr run demo-3 example.json` mengirim batch, menunggu semua cabang selesai, mengonfirmasi tugas secara atomik, lalu mencetak satu ringkasan. Klien terputus? Cek `ltr summary demo-3` lalu gabung kembali dengan `ltr run demo-3` tanpa file rencana (tidak pernah memicu pekerjaan baru). Pakai satu konsumen per batch.
+```powershell
+ltr run demo-3 example.json --brief
+ltr summary demo-3 --brief
+ltr run demo-3 --brief
+```
+
+Perintah pertama memulai batch. Setelah koneksi terputus, perintah kedua memeriksa status dan perintah ketiga melanjutkan penantian tanpa menjalankan ulang tugas.
+
+`--brief` menyimpan `receipt.json` sebelum mengonfirmasi penerimaan. `verified` hanya menghitung tugas yang lulus pemeriksaan wajib. Contoh ini tidak menetapkan pemeriksaan wajib. Gunakan `ltr recover demo-3 ID` untuk menelusuri kegagalan.
+
+`ltr gain` memperkirakan selisih antara keluaran dan respons. Jika data tidak lengkap, `complete_subset` hanya mencakup batch dengan pengukuran lengkap. Batang pada tabel menunjukkan persentase byte. `ltr usage` membandingkan penghitung model yang diekspor.
+
+Jika `source_truncated:true` muncul, sebagian log asli telah dibuang. Hasil pencarian kosong tidak menjamin tidak ada kesalahan.
+
+[`ltr audit` · `export` · `handoff` · `reconcile`](../README.md#verify-and-transfer-evidence) · [`gain`](../README.md#estimated-token-savings) · [`logs`](../README.md#read-a-log-excerpt) · [`usage`](../README.md#compare-observed-model-usage) · [Benchmark](../bench/README.md)
 
 | Perintah | Fungsi |
 |---|---|
-| `ltr run BATCH [FILE] [--timeout DTK] [--results]` | Kirim atau gabung kembali, tunggu selesai, lalu collect. Exit `0` jika semua sukses, `1` jika ada kegagalan/error, `3` jika masih berjalan setelah `--timeout` atau supervisor tak terverifikasi. |
-| `ltr summary BATCH [--results]` | Ringkasan cepat seluruh batch tanpa mengonsumsi hasil (termasuk cek kematian supervisor). |
+| `ltr run BATCH [FILE] [--timeout DTK] [--brief \| --results]` | Kirim atau gabung kembali, tunggu selesai, lalu collect. Exit `0` jika semua sukses, `1` jika ada kegagalan/error, `3` jika masih berjalan setelah `--timeout` atau supervisor tak terverifikasi. |
+| `ltr summary BATCH [--brief \| --results]` | Ringkasan cepat seluruh batch tanpa mengonsumsi hasil (termasuk cek kematian supervisor). |
 | `ltr submit BATCH FILE [--wait]` | Mulai batch. `--wait` menunggu grup hasil pertama. Satu ID terikat pada satu rencana. |
 | `ltr wait_any BATCH [ID ...]` | Menunggu salah satu tugas terpilih (atau tugas mana pun di batch) selesai. |
 | `ltr collect BATCH ID [ID ...]` | Mengonfirmasi hasil selesai secara atomik. Hanya konfirmasi pertama yang mendapat `new:true`. |
@@ -162,4 +172,4 @@ Uninstall menghapus file terkelola, entri `PATH`, dan junction skill, sembari me
 python -B -m unittest -v test_runner test_install
 ```
 
-[Laporkan masalah atau bagikan kasus penggunaan](https://github.com/CHOCH2R/local-task-runner/issues/new) · [SKILL.md](https://github.com/CHOCH2R/local-task-runner/blob/main/.agents/skills/local-task-runner/SKILL.md) · [example.json](https://github.com/CHOCH2R/local-task-runner/blob/main/example.json)
+[Laporkan masalah atau bagikan kasus penggunaan](https://github.com/CHOCH2R/ltr/issues/new) · [SKILL.md](https://github.com/CHOCH2R/ltr/blob/main/.agents/skills/local-task-runner/SKILL.md) · [example.json](https://github.com/CHOCH2R/ltr/blob/main/example.json)

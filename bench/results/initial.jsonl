@@ -1,0 +1,4 @@
+{"work_ok":false,"session_ms":23125,"start_calls":0,"status_calls":0,"log_calls":0,"shell_calls":1,"answer_ok":false,"codex_exit":0,"input_tokens":33366,"cached_input_tokens":24543,"output_tokens":150,"ok":false,"case":"quiet","arm":"async","run":0}
+{"work_ok":false,"session_ms":22000,"start_calls":0,"status_calls":0,"log_calls":0,"shell_calls":1,"answer_ok":false,"codex_exit":0,"input_tokens":33355,"cached_input_tokens":30173,"output_tokens":199,"ok":false,"case":"quiet","arm":"shell","run":0}
+{"work_ok":false,"session_ms":22734,"start_calls":0,"status_calls":0,"log_calls":0,"shell_calls":1,"answer_ok":false,"codex_exit":0,"input_tokens":33348,"cached_input_tokens":24543,"output_tokens":204,"ok":false,"case":"quiet","arm":"ltr","run":0}
+{"case":"parallel","arm":"shell","run":0,"ok":false,"error":"cancelled_before_first_event","usage_complete":false}

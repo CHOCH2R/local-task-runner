@@ -44,4 +44,4 @@ jobs:
       - name: Check README links
         shell: pwsh
         run: |
-          python -c "import pathlib, re; root=pathlib.Path('.'); files=[root/'README.md', *sorted((root/'docs').glob('README.*.md'))]; bad=[(f.name, m) for f in files for m in re.findall(r'https://github\.com/CHOCH2R/local-task-runner/blob/main/([^)\s]+)', f.read_text(encoding='utf-8')) if not (root/m).exists()]; print('Checked', len(files), 'READMEs'); assert not bad, f'Broken links: {bad}'"
+          python -c "import pathlib, re; root=pathlib.Path('.'); files=[root/'README.md', *sorted((root/'docs').glob('README.*.md'))]; bad=[(f.name, m) for f in files for m in re.findall(r'https://github\.com/CHOCH2R/ltr/blob/main/([^)\s]+)', f.read_text(encoding='utf-8')) if not (root/m).exists()]; print('Checked', len(files), 'READMEs'); assert not bad, f'Broken links: {bad}'"

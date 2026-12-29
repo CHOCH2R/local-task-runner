@@ -1,4 +1,4 @@
-"""Cooperative admission control across supervisors sharing an LTR_HOME."""
+"""Cooperative admission control across supervisors sharing a resource directory."""
 from collections import Counter
 from contextlib import closing
 import hashlib
@@ -28,6 +28,8 @@ def policy(root, unique_fields):
     try:
         settings = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_fields)
     except FileNotFoundError:
+        if "LTR_RESOURCE_HOME" in os.environ:
+            raise ValueError("shared resource directory requires limits.json") from None
         return {}
     if not isinstance(settings, dict) or settings.keys() - {"memory_mb", "parallel", "cpu_slots",
                                                             "groups", "resources"}:
@@ -74,11 +76,22 @@ def demand(task, group, limits):
     return needs
 
 
+def resource_root(home):
+    path = os.getenv("LTR_RESOURCE_HOME")
+    if path is None:
+        return home
+    root = Path(path)
+    if not root.is_absolute() or not root.is_dir():
+        raise ValueError("LTR_RESOURCE_HOME must be an absolute directory containing limits.json")
+    return root.resolve()
+
+
 class Pool:
     """All dimensions are claimed in one transaction. Never hold it while launching."""
-    def __init__(self, folder, limits):
-        self.path = folder.parent / "reservations.db"
-        self.batch = folder.name
+    def __init__(self, folder, limits, root=None):
+        self.path = (root or folder.parent) / "reservations.db"
+        # An opaque per-supervisor namespace prevents collisions across private homes.
+        self.batch = os.urandom(16).hex()
         self.limits = limits
         self.pid = os.getpid()
         self.born = winjob.identity(self.pid)
@@ -117,9 +130,12 @@ class Pool:
             if any(used[k] + n > self.limits.get(k, 1) for k, n in needs.items()):
                 return False
             db.execute("INSERT INTO lease VALUES (?,?,?,?,?)",
-                       (self.batch, key, self.pid, self.born, json.dumps(needs)))
+                       (self.batch, self._task(key), self.pid, self.born, json.dumps(needs)))
         self.held.add(key)
         return True
+
+    def _task(self, key):
+        return hashlib.sha256((self.batch + key).encode()).hexdigest()
 
     def release(self, key):
         if key in self.held:
@@ -132,7 +148,7 @@ class Pool:
         try:
             with closing(sqlite3.connect(self.path, timeout=0)) as db, db:
                 db.executemany("DELETE FROM lease WHERE batch=? AND task=? AND pid=? AND born=?",
-                               [(self.batch, k, self.pid, self.born) for k in self.retired])
+                               [(self.batch, self._task(k), self.pid, self.born) for k in self.retired])
         except sqlite3.OperationalError as exc:
             if not contention(exc):
                 raise

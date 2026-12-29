@@ -1,0 +1,281 @@
+"""Versioned, local evidence. Reports never include environment values or command arguments."""
+from collections import Counter
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import tempfile
+
+import winjob
+from history import inventory, linked
+from ltr import require
+
+
+def explain(state):
+    help_text = {
+        "invalid_result": "Use a fresh, regular UTF-8 result file up to 64 KiB. Use ltr validate-result FILE --plan PLAN --task ID to check its fields and required checks.",
+        "invalid_artifact": "Check the declared relative path, freshness, nonempty content and any expected SHA-256.",
+        "input_changed": "A pinned input changed or became unavailable. Inspect the file before submitting a new ID.",
+        "queue_timeout": "The task exhausted its registration-to-launch deadline. Check dependencies and shared limits.",
+        "timeout": "The running process reached the task deadline. Inspect logs and side effects before retrying.",
+        "check_timeout": "Preflight or final checks exceeded check_timeout. Inspect retained files before retrying.",
+        "blocked": "A prerequisite did not succeed. Inspect its result first.",
+        "interrupted": "The supervisor exited early. Audit recorded identities and outputs before doing more work.",
+        "owner_unverified": "Use the submitting account to check the supervisor. Do not resubmit uncertain work.",
+        "needs_input": "The producer returned its declared decision code. Inspect its evidence before continuing.",
+        "failed": "Inspect the task exit code and use ltr logs BATCH ID --stderr --tail 20.",
+        "cancelled": "Cancellation may follow execution. Check graceful_exit, checkpoint and any side effects.",
+        "cleanup_error": "Process cleanup could not be confirmed. Check recorded identities and the working directory.",
+        "check_unavailable": "Both check workers were unavailable or a check failed internally. Inspect error, temp_unverified, logs and outputs before retrying.",
+        "disk_limit": "Free space on the state or task drive dropped below reserve_mb. Free space or adjust reserve_mb before submitting a new ID.",
+        "log_limit": "Task stdout or stderr exceeded log_mb under log_overflow=terminate. Inspect retained logs or use log_overflow=truncate.",
+        "launch_error": "Process creation failed before user code started. Inspect error, executable path, working directory and permissions.",
+        "invalid_checkpoint": "Checkpoint preflight failed because the declared path already existed or was unsafe. Use a fresh, link-free relative path inside cwd.",
+        "unrecovered": "The supervisor exited before committing unfinished tasks. Run ltr recover BATCH to reconcile them as interrupted, then audit outputs.",
+    }
+    if isinstance(state, str) and state.startswith("log_error:"):
+        return "Writing task stdout or stderr failed with an OS error. Inspect disk space, permissions and supervisor.log before retrying."
+    require(state in help_text, "available explanations: " + ", ".join(help_text))
+    return help_text[state]
+
+
+def fingerprint(spec):
+    return hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
+
+
+def public_plan(spec):
+    tasks = []
+    for task in spec["tasks"]:
+        safe = {k: v for k, v in task.items() if k not in ("argv", "env")}
+        safe.update(program=task["argv"][0], argv_sha256=fingerprint(task["argv"]),
+                    env_keys=sorted(task.get("env", {})))
+        tasks.append(safe)
+    return dict(spec, tasks=tasks)
+
+
+def register(db, spec, source_sha256):
+    db.execute("CREATE TABLE provenance (source_sha256 TEXT, plan TEXT)")
+    db.execute("INSERT INTO provenance VALUES (?,?)", (source_sha256, json.dumps(public_plan(spec))))
+
+
+def encode(report):
+    return json.dumps(report, sort_keys=True, separators=(",", ":")).encode()
+
+
+def write(path, report, *, replay=False, expected=None):
+    """Publish without replacing user files, even under concurrent collectors on Windows."""
+    raw = encode(report)
+    digest = hashlib.sha256(raw).hexdigest()
+    require(expected is None or expected == (digest, len(raw)), "receipt differs from ledger")
+    out = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    temp = Path(out.name)
+    try:
+        with out:
+            out.write(raw)
+            out.flush()
+            os.fsync(out.fileno())
+        try:
+            temp.rename(path)
+        except FileExistsError:
+            if not replay:
+                raise
+            info = path.lstat()
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                    or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                    or info.st_size != len(raw)):
+                raise
+            with path.open("rb") as existing:
+                finfo = os.fstat(existing.fileno())
+                if (not stat.S_ISREG(finfo.st_mode) or finfo.st_nlink != 1
+                        or not os.path.samestat(info, finfo)
+                        or existing.read(len(raw) + 1) != raw):
+                    raise
+    finally:
+        temp.unlink(missing_ok=True)
+    return dict(path=str(path), bytes=len(raw), sha256=digest)
+
+
+def snapshot(db, folder, owner, summary, tasks):
+    source = plan = None
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='provenance'").fetchone():
+        source, raw = db.execute("SELECT * FROM provenance").fetchone()
+        plan = json.loads(raw)
+    return dict(schema="ltr.receipt/1", batch=folder.name[2:], owner=owner, source_sha256=source,
+                plan=plan, summary=summary, tasks=tasks)
+
+
+def publish(db, folder, report):
+    # Delivery can change between a crash and rejoin. Only pin the execution evidence.
+    db.execute("CREATE TABLE IF NOT EXISTS receipt (sha256 TEXT PRIMARY KEY, size INTEGER)")
+    saved = db.execute("SELECT sha256,size FROM receipt").fetchmany(2)
+    require(len(saved) <= 1, "ambiguous receipt history")
+    path = folder / "receipt.json"
+    report["summary"].pop("uncollected")
+    for task in report["tasks"]:
+        task.pop("received")
+        task.pop("consumed")
+    # The collecting client can be older than the supervisor. Select the
+    # original encoding by size, then verify the complete bytes and digest.
+    expected = tuple(saved[0]) if saved else None
+    try:
+        size = expected[1] if expected else path.lstat().st_size
+    except FileNotFoundError:
+        size = None
+    if size is not None and size > len(encode(report)):
+        if any(row[1] == "grace" for row in db.execute("PRAGMA table_info(task)")):
+            deadlines = dict(db.execute("SELECT id,grace FROM task"))
+            for task in report["tasks"]:
+                task["grace"] = deadlines[task["id"]]
+    info = write(path, report, replay=True, expected=expected)
+    db.execute("INSERT OR IGNORE INTO receipt VALUES (?,?)", (info["sha256"], info["bytes"]))
+    return info["bytes"]
+
+
+def brief(data):
+    checks = data["verification"]["business_checks"]
+    result = dict(state=data["state"], active=data["active"], tasks=data["total"], verified=checks.get("passed", 0),
+                  seconds=data["resources"]["wall_seconds"])
+    for field in ("collected_now", "duplicate"):
+        if field in data:
+            result[field] = data[field]
+    for field in ("timed_out", "truncated", "truncated_tasks", "temp_retained", "temp_unverified",
+                  "stderr_without_required_checks", "stderr_omitted",
+                  "uncollected", "pending", "pending_omitted", "failures_omitted", "memory_limit_hits",
+                  "memory_limit_hits_omitted", "receipt", "receipt_error"):
+        if data.get(field):
+            result[field] = data[field]
+    if data["state"] != "succeeded":
+        result.update(counts=data["counts"], failures=data["failures"])
+    if any(k not in ("passed", "not_declared") for k in checks):
+        result["business_checks"] = checks
+    return result
+
+
+def identity(record):
+    if "pid" not in record:
+        return "not_recorded"
+    if not record.get("born"):
+        return "unknown"
+    try:
+        return "running" if winjob.identity(record["pid"]) == record["born"] else "exited"
+    except OSError:
+        return "unknown"
+
+
+def audit(receipt, version):
+    """Report observed differences separately from execution and acceptance."""
+    issues = []
+    checked = 0
+    legacy_results = []
+    processes = Counter()
+    owner = identity(receipt["owner"])
+    plan = receipt["plan"]
+    if plan is None:
+        issues.append(dict(reason="legacy_plan_unavailable"))
+    specs = {t["id"]: t for t in plan["tasks"]} if plan else {}
+
+    def check(kind, path, expected, root, *, strict=False):
+        nonlocal checked
+        reason = None
+        try:
+            if not expected:
+                reason = "unverified"
+            elif strict:
+                info = path.lstat()
+                if (not path.is_relative_to(root) or path.resolve() != path
+                        or linked(path.parent)
+                        or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                        or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                    reason = "missing_or_moved"
+                else:
+                    with path.open("rb") as stream:
+                        finfo = os.fstat(stream.fileno())
+                        if (not stat.S_ISREG(finfo.st_mode) or finfo.st_nlink != 1
+                                or not os.path.samestat(info, finfo)):
+                            reason = "missing_or_moved"
+                        elif hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+                            reason = "changed"
+                        else:
+                            checked += 1
+            elif not path.resolve().is_relative_to(root) or not path.is_file():
+                reason = "missing_or_moved"
+            else:
+                with path.open("rb") as stream:
+                    if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+                        reason = "changed"
+                    else:
+                        checked += 1
+        except FileNotFoundError:
+            reason = "missing_or_moved"
+        except (OSError, RuntimeError):
+            reason = "unreadable"
+        if reason:
+            issues.append(dict(task=t["id"], kind=kind, path=str(path), reason=reason))
+
+    for t in receipt["tasks"]:
+        status = identity(t)
+        processes[status] += 1
+        if status == "unknown" or (t["ended"] and status == "running"):
+            issues.append(dict(task=t["id"], reason="worker_" + status))
+        if t.get("temp_unverified") or t["state"] in ("cleanup_error", "interrupted"):
+            issues.append(dict(task=t["id"], reason="cleanup_unverified"))
+        if t["ended"] is None:
+            continue
+        for side in ("stdout", "stderr"):
+            if side + "_log" in t:
+                log = Path(t[side + "_log"])
+                check(side, log, t.get(side + "_sha256"), log.parent.parent, strict=True)
+        spec = specs.get(t["id"])
+        if spec:
+            cwd = Path(spec["cwd"])
+            for key, digest in spec.get("inputs", {}).items():
+                check("input", cwd / key, digest, cwd)
+            if t["state"] == "succeeded":
+                if "result" in spec:
+                    if version < 2 and "result_sha256" not in t:
+                        legacy_results.append(t["id"])
+                    else:
+                        check("result", cwd / spec["result"], t.get("result_sha256"), cwd, strict=True)
+                for key in spec["artifacts"]:
+                    check("artifact", cwd / key, t.get("artifact_sha256", {}).get(key), cwd)
+            if t["state"] == "cancelled" and "pid" in t and "checkpoint" in spec and "checkpoint" not in t:
+                issues.append(dict(task=t["id"], kind="checkpoint", reason=t.get("checkpoint_error", "unverified")))
+            elif "checkpoint" in t:
+                check("checkpoint", Path(t["checkpoint"]["path"]), t["checkpoint"]["sha256"], cwd, strict=True)
+    state = receipt["summary"]["state"]
+    if owner == "unknown" or (receipt["summary"]["active"] and owner != "running"):
+        issues.append(dict(reason="supervisor_" + owner))
+    return dict(batch=receipt["batch"], state=state, supervisor=owner, workers=processes,
+                legacy_results_without_digest=legacy_results,
+                files_checked=checked, issues=issues, complete=not issues and not receipt["summary"]["active"])
+
+
+def project(root, name, read_batch):
+    skipped = Counter()
+    rows = {}
+    unknown = []
+    for _, batch, tasks in inventory(root, read_batch, skipped, unknown=unknown):
+        if batch["project"] == name:
+            rows[batch["batch"]] = dict(state=batch["state"], counts=batch["counts"],
+                                        uncollected=batch["uncollected"], started=batch["started"],
+                                        failed=[t["id"] for t in tasks if t["ended"] and t["state"] != "succeeded"],
+                                        pending=[t["id"] for t in tasks if not t["ended"]])
+    return dict(schema="ltr.handoff/1", home=str(root), project=name, batches=rows,
+                unknown=sorted(unknown), skipped=skipped)
+
+
+def reconcile(path, root, read_batch, unique_fields):
+    before = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_fields)
+    require(isinstance(before, dict) and before.get("schema") == "ltr.handoff/1"
+            and before.get("home") == str(root) and isinstance(before.get("project"), str)
+            and isinstance(before.get("batches"), dict) and isinstance(before.get("unknown"), list)
+            and all(isinstance(k, str) for k in before["unknown"]),
+            "use an ltr.handoff/1 file from this LTR_HOME")
+    now = project(root, before["project"], read_batch)
+    old, current = before["batches"], now["batches"]
+    unknown = set(before["unknown"]) | set(now["unknown"])
+    return dict(schema="ltr.reconcile/1", project=before["project"], unknown=sorted(unknown),
+                missing=sorted(old.keys() - current.keys() - unknown),
+                added=sorted(current.keys() - old.keys() - unknown), skipped=now["skipped"],
+                changed={k: v for k, v in current.items() if k in old and old[k] != v})

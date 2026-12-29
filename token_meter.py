@@ -34,18 +34,28 @@ def measure(folder, encoding, line, pending):
         ) as child:
             # On Windows communicate(timeout=...) can block writing stdin before
             # it starts its timed wait. Cover both the write and the computation.
-            guard = threading.Timer(10, child.kill)
+            timed_out = threading.Event()
+            def abort():
+                timed_out.set()
+                try:
+                    child.kill()
+                except OSError:
+                    pass
+            guard = threading.Timer(10, abort)
             try:
                 guard.start()
                 output, _ = child.communicate(payload)
-                if not guard.is_alive():
-                    return None, {}, "tokenizer_timeout"
             finally:
                 guard.cancel()
                 if child.poll() is None:
-                    child.kill()
+                    try:
+                        child.kill()
+                    except OSError:
+                        pass
                 if guard.ident is not None:
                     guard.join()
+            if timed_out.is_set() and child.returncode != 0:
+                return None, {}, "tokenizer_timeout"
             if child.returncode == 0:
                 return json.loads(output)
     except (OSError, RuntimeError, ValueError):
@@ -79,8 +89,6 @@ def count_streams(folder, key, info, encoder):
             return None, "truncated"
         if size > MAX_BYTES:
             return None, "too_large"
-        if size == 0:
-            continue
         path = directory / (stream + ".log")
         entry = path.lstat()
         if (not stat.S_ISREG(entry.st_mode) or entry.st_nlink != 1 or
@@ -88,9 +96,15 @@ def count_streams(folder, key, info, encoder):
                 & stat.FILE_ATTRIBUTE_REPARSE_POINT):
             return None, "invalid_log"
         with path.open("rb") as source:
+            finfo = os.fstat(source.fileno())
+            if not stat.S_ISREG(finfo.st_mode) or finfo.st_nlink != 1 or not os.path.samestat(entry, finfo):
+                return None, "invalid_log"
             raw = source.read(size + 1)
         if len(raw) != size:
             return None, "size_mismatch"
+        digest = info.get(stream + "_sha256")
+        if digest and hashlib.sha256(raw).hexdigest() != digest:
+            return None, "digest_mismatch"
         if b"\0" in raw:
             return None, "binary"
         total += len(encoder.encode_ordinary(raw.decode("utf-8")))
@@ -107,9 +121,20 @@ def worker(encoding, folder):
     reply = len(encoder.encode_ordinary(line)) if line is not None else None
     counts = {}
     if pending:
-        uri = (folder / "state.db").as_uri() + "?mode=ro"
-        with closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
-            rows = list(db.execute("SELECT id,detail FROM task WHERE ended IS NOT NULL"))
+        db_path = folder / "state.db"
+        state_error = None
+        try:
+            finfo, dinfo = folder.lstat(), db_path.lstat()
+            if (not stat.S_ISREG(dinfo.st_mode) or dinfo.st_nlink != 1 or
+                    (finfo.st_file_attributes | dinfo.st_file_attributes)
+                    & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                raise OSError("linked state database")
+            uri = db_path.as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
+                rows = list(db.execute("SELECT id,detail FROM task WHERE ended IS NOT NULL"))
+        except (OSError, sqlite3.Error):
+            state_error = "state_unavailable"
+            rows = []
         for key, detail in rows:
             if key not in pending:
                 continue
@@ -122,7 +147,9 @@ def worker(encoding, folder):
                 counts[key] = None, "invalid_utf8"
             except OSError:
                 counts[key] = None, "log_unavailable"
-    return reply, counts, None if reply is not None else "reply_too_large"
+    else:
+        state_error = None
+    return reply, counts, ("reply_too_large" if reply is None else state_error)
 
 
 if __name__ == "__main__":

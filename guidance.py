@@ -14,6 +14,14 @@ RULES = b"""- Use the `local-task-runner` skill for authorized long-running loca
   and recovery rules."""
 
 
+def remove_empty(path):
+    try:
+        path.rmdir()
+    except OSError as exc:
+        if exc.winerror != 145:  # Rollback must leave unexpected files alone.
+            raise
+
+
 def replace(path, content):
     if content is None:
         path.unlink(missing_ok=True)
@@ -90,7 +98,7 @@ def update(action, rollback):
             raise ValueError(f"missing or outdated global instructions in {path}, run ltr init")
         if not home.exists():
             home.mkdir(parents=True)
-            rollback.callback(home.rmdir)
+            rollback.callback(remove_empty, home)
         if read(path) != before:
             raise ValueError(f"instructions changed during update: {path}")
         replace(path, after)
