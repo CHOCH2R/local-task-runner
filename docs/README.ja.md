@@ -6,7 +6,7 @@
 
 LTR はビルド、テスト、データ処理、シミュレーションを管理します。独立したタスクは並列に実行し、前提条件の検証が済んだ段階で後続の処理を開始します。CLI と Codex スキルは同じローカル記録を参照します。
 
-**[Windows 版をダウンロード · v1.3.1](https://github.com/CHOCH2R/ltr/releases/download/v1.3.1/ltr-1.3.1-windows.zip)** · [リリースノート](https://github.com/CHOCH2R/ltr/releases/latest) · [検証とベンチマーク](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT ライセンス](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[Windows 版をダウンロード · v1.3.2](https://github.com/CHOCH2R/ltr/releases/download/v1.3.2/ltr-1.3.2-windows.zip)** · [リリースノート](https://github.com/CHOCH2R/ltr/releases/latest) · [検証とベンチマーク](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT ライセンス](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
 ![2 件のタスクが同時に始まり、quick は約 1 秒後、slow は約 5 秒後に終了します。](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
@@ -31,10 +31,10 @@ LTR はビルド、テスト、データ処理、シミュレーションを管�
 Git 派なら PowerShell 1 行で完了：
 
 ```powershell
-git clone --depth 1 --branch v1.3.1 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.3.2 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
-現行ソースのインストーラーはユーザーの Codex グローバル指示を自動更新します。 [LTR](../README.md#global-codex-instructions)
+ソースから初めてインストールする場合の既定は Codex です。ホストを選択するには [`install.cmd --host`](../README.md#global-codex-instructions)
 
 既定のインストール先は `%LOCALAPPDATA%\local-task-runner`。**ユーザー PATH** に `bin` を追加し、[Codex ユーザースキルディレクトリ](https://developers.openai.com/codex/skills/)に NTFS ジャンクションを張ります（システム PATH、リポジトリの `AGENTS.md`、`config.toml` は一切変更しません）。別ドライブ（`D:` や `E:`）に置く場合は代わりに以下を実行してください（リポジトリ外の `;`・`%` を含まない新規フォルダーを指定し、今後も同じ `--root` を渡します）：
 
@@ -65,9 +65,9 @@ ltr summary demo-1 --brief
 
 ## コマンドリファレンス
 
-端末には読みやすいテキストを、リダイレクト時には 1 行の JSON を出力します。`--format text` または `--format json` で形式を指定できます。エラーは `stderr` に出力されます。ソースから直接動かす場合は `ltr` を `python -B runner.py` に置き換えてください（既定の状態先は `.ltr`）。
+端末には読みやすいテキストを、リダイレクト時には 1 行の JSON を出力します。`--format text` または `--format json` で形式を指定できます。エラーは `stderr` に出力されます。ソースから直接動かす場合は `ltr` を `python -I -S -B -X utf8 runner.py` に置き換えてください（既定の状態先は `.ltr`）。
 
-[コマンドとフィールドのリファレンス（英語） · 1.3.1](../README.md#command-reference)
+[コマンドとフィールドのリファレンス（英語） · 1.3.2](../README.md#command-reference)
 
 ```powershell
 ltr run demo-3 example.json --brief
@@ -94,6 +94,18 @@ ltr run demo-3 --brief
 | `ltr collect BATCH ID [ID ...]` | 完了済みタスクをアトミックに受領（初回のみ `new:true`）。 |
 | `ltr cancel BATCH (ID ... \| --all)` | 待機中・実行中タスクのキャンセルを要求。最終状態は待機で確認してください。 |
 | `ltr recover BATCH [ID ...]` | 受領せずに全状態と履歴を表示（完了済みが先頭）。 |
+| `ltr validate PLAN` | 計画と入力ファイルを検証 (`inputs`) |
+| `ltr list --active`, `ltr stats` | 実行中のバッチと所要時間を表示 |
+| `ltr gain --batch BATCH` | トークン削減量の推定 |
+| `ltr logs BATCH ID --tail 20` | ログの末尾を表示 |
+| `ltr prune --older-than 30d --dry-run` | 削除対象を事前確認 |
+| `ltr audit BATCH`, `ltr export BATCH --output FILE` | 記録の検証と書き出し |
+| `ltr handoff --project NAME --output FILE`, `ltr reconcile FILE` | プロジェクトの引き継ぎと差分確認 |
+| `ltr cancel BATCH ID --grace 15 --wait` | キャンセルを要求し終了まで待機 * |
+
+\* v1.3.2 · `install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
+
+`limits.json` · 共有リソースの上限を設定 (`cpu_slots`, `memory_mb`, `resources`).
 
 - `run` 以外の終了コード `0` はリクエスト受理のみを意味します。必ず各タスクの `state` を確認してください。
 - `submit --wait` と `wait_any` は `--merge-ms`（既定 `200`）で近接完了をまとめられます。全待機コマンドで `--timeout`（秒）を指定可能（`timed_out:true` はクライアントの待機終了のみ）。
@@ -111,7 +123,7 @@ ltr run demo-3 --brief
 
 ## 実行計画を書く
 
-UTF-8 JSON で保存（または `-` で stdin から渡す）し、依存先を先に記述します。
+UTF-8 JSON で保存するか、`-` で標準入力から渡します。実行順は `after` で指定できます。
 
 ```json
 {

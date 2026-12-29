@@ -1,5 +1,19 @@
 # Local workflow comparison
 
+## Paired local timings
+
+Use a separate source export of [4183d3e](https://github.com/CHOCH2R/ltr/commit/4183d3e1509e0ab1c8c75b096d0d176422921a73) as the baseline. Create a private work directory first. From the candidate checkout on Windows, run
+
+```powershell
+python -S -B bench/paired.py --baseline E:\bench\old --work-dir E:\bench --tasks 256 --reports 16 --runs 3
+python -S -B bench/decisions.py --work-dir E:\bench --seconds 10
+```
+
+In [paired.jsonl](results/paired.jsonl), side 0 is the baseline, side 1 is the checkout, and run 0 is warmup. Each side verifies the same shared file digest and report assertions. The batch report case uses an independent plan without shared inputs. The short workload starts four Python processes with parallelism two and verifies all four acknowledgements.
+
+[decisions.jsonl](results/decisions.jsonl) compares two-second polling, a whole-batch wait, direct background completion events, LTR whole-batch execution and LTR event delivery. A one-second job exits with code 7 while a second job succeeds independently. Exclusive markers detect repeated execution. Times include worker exit, event handling and client startup. Events are local process completions observed by Python. No agent host, account, model or network is needed.
+
+
 Run from the checkout on Windows with 64-bit CPython 3.11+ and Windows PowerShell 5.1. Use a private, writable NTFS directory outside any repository. Each cell gets fresh files and state. Keep the directory private. It can include model responses, shell transcripts, machine paths and logs.
 
 ```powershell

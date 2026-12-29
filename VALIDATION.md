@@ -2,6 +2,22 @@
 
 [English guide](README.md) · [中文指南](docs/README.zh-CN.md) · [v1.1.0](https://github.com/CHOCH2R/ltr/releases/tag/v1.1.0)
 
+## v1.3.2 · paired performance checks
+
+We timed Windows x64 with Python 3.11.9 against [4183d3e](https://github.com/CHOCH2R/ltr/commit/4183d3e1509e0ab1c8c75b096d0d176422921a73). Both checkouts used the same interpreter and flags. Each row shows median elapsed seconds across three runs after one warmup, alternating baseline and candidate order. The measurements preceded the final case-spelling correction for generated paths. These fixtures have no generated paths.
+
+| Local operation | v1.3.1 | v1.3.2 candidate | Speedup |
+|---|---:|---:|---:|
+| Validate 256 tasks sharing one 32 MiB input | 10.2983 | 0.7708 | 13.36× |
+| Check one report in that plan | 10.4992 | 0.8567 | 12.26× |
+| Check 16 reports, separate invocations vs one batch | 12.0821 | 0.8088 | 14.94× |
+| Print CLI version | 0.6670 | 0.1854 | 3.60× |
+| Run four short processes including receipt and collection | 3.0160 | 3.0568 | 0.99× |
+
+Shared input validation now reads one snapshot per plan. Every launch still rechecks its own inputs. The single-report comparison measures a change in scope. The new command checks report requirements without checking unrelated launch conditions. The 16-report comparison includes avoided process starts. Four short tasks were slightly slower. Results depend on input reuse, process startup and machine load. [Raw timings](bench/results/paired.jsonl) · [Reproduction](bench/README.md#paired-local-timings)
+
+A separate [notification probe](bench/results/decisions.jsonl) ran one failing task and one independent ten-second task. From the worker's failure timestamp to observation, the LTR event client took 0.183 s and the whole-batch client took 9.172 s. Direct local process events took 0.028 s. Total time including collection was 13.968 s for LTR events and 11.913 s for the LTR batch. Use early notifications when the next decision can change the work. This single local probe does not measure host-specific agent behavior, billing or model calls.
+
 ## v1.3.1 · Windows workflow comparison
 
 The question was whether an agent needs to keep asking for status. We also wanted to know what a durable receipt costs once a shell script already handles waiting well. We ran the [public harness](bench/README.md) on Windows x64 with Python 3.11.9, Windows PowerShell 5.1 and Codex CLI 0.180.0-alpha.5.1. The model requested for every session was `gpt-6.1-terra` with high effort.

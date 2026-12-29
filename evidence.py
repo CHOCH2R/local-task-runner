@@ -136,7 +136,13 @@ def brief(data):
     checks = data["verification"]["business_checks"]
     result = dict(state=data["state"], active=data["active"], tasks=data["total"], verified=checks.get("passed", 0),
                   seconds=data["resources"]["wall_seconds"])
-    for field in ("collected_now", "duplicate"):
+    for name in ("artifacts", "result"):
+        counts = data["verification"][name]
+        if counts.get("passed"):
+            result[name + "_passed"] = counts["passed"]
+    if checks.get("passed"):
+        result["checks_passed"] = checks["passed"]
+    for field in ("collected_now", "duplicate", "execution", "host_job"):
         if field in data:
             result[field] = data[field]
     for field in ("timed_out", "truncated", "truncated_tasks", "temp_retained", "temp_unverified",
@@ -163,13 +169,12 @@ def identity(record):
         return "unknown"
 
 
-def audit(receipt, version):
+def audit(receipt, version, owner):
     """Report observed differences separately from execution and acceptance."""
     issues = []
     checked = 0
     legacy_results = []
     processes = Counter()
-    owner = identity(receipt["owner"])
     plan = receipt["plan"]
     if plan is None:
         issues.append(dict(reason="legacy_plan_unavailable"))
@@ -215,6 +220,8 @@ def audit(receipt, version):
 
     for t in receipt["tasks"]:
         status = identity(t)
+        if status == "unknown" and t["ended"] and t.get("tree_exited"):
+            status = "exited"
         processes[status] += 1
         if status == "unknown" or (t["ended"] and status == "running"):
             issues.append(dict(task=t["id"], reason="worker_" + status))
@@ -231,7 +238,11 @@ def audit(receipt, version):
             cwd = Path(spec["cwd"])
             for key, digest in spec.get("inputs", {}).items():
                 check("input", cwd / key, digest, cwd)
-            if t["state"] == "succeeded":
+            if t["state"] == "succeeded" or t.get("generated_inputs"):
+                for path in spec.get("_generated", {}):
+                    digest = t.get("generated_inputs", {}).get(path)
+                    check("generated_input", Path(path), digest, Path(path).parent, strict=True)
+            if t["state"] == "succeeded" or "result" in t or "result_sha256" in t:
                 if "result" in spec:
                     if version < 2 and "result_sha256" not in t:
                         legacy_results.append(t["id"])

@@ -6,7 +6,7 @@
 
 LTR управляет сборкой, тестированием, обработкой данных и моделированием. Независимые задачи выполняются параллельно. Зависимые этапы начинаются после успешных проверок. Командная строка и навык Codex используют общий локальный журнал.
 
-**[Скачать для Windows · v1.3.1](https://github.com/CHOCH2R/ltr/releases/download/v1.3.1/ltr-1.3.1-windows.zip)** · [Заметки о выпуске](https://github.com/CHOCH2R/ltr/releases/latest) · [Тесты и проверка](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [Лицензия MIT](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[Скачать для Windows · v1.3.2](https://github.com/CHOCH2R/ltr/releases/download/v1.3.2/ltr-1.3.2-windows.zip)** · [Заметки о выпуске](https://github.com/CHOCH2R/ltr/releases/latest) · [Тесты и проверка](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [Лицензия MIT](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
 ![Обе задачи стартуют вместе. quick завершается примерно через секунду, slow — через пять.](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
@@ -31,10 +31,10 @@ LTR управляет сборкой, тестированием, обрабо�
 Предпочитаете Git? Одна команда в PowerShell:
 
 ```powershell
-git clone --depth 1 --branch v1.3.1 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.3.2 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
-Установщик из текущего исходного кода автоматически обновляет глобальные инструкции Codex для пользователя. [LTR](../README.md#global-codex-instructions)
+При первой установке из исходного кода по умолчанию выбран Codex. Укажите другую среду с помощью [`install.cmd --host`](../README.md#global-codex-instructions)
 
 По умолчанию ставится в `%LOCALAPPDATA%\local-task-runner`, добавляет `bin` в пользовательский `PATH` и создаёт NTFS-junction в [каталоге навыков Codex](https://developers.openai.com/codex/skills/), не трогая системный `PATH`, `AGENTS.md` репозитория и `config.toml`. Нужен другой диск (`D:` или `E:`)? Запустите вместо этого (выберите новую личную папку вне проектов, без `;` и `%`, и передавайте тот же `--root` дальше):
 
@@ -65,9 +65,9 @@ ltr summary demo-1 --brief
 
 ## Справочник команд
 
-В терминале выводится текст, при перенаправлении — одна строка JSON. Формат можно выбрать с помощью `--format text` или `--format json`. Ошибки поступают в `stderr`. Запускаете прямо из исходников? Замените `ltr` на `python -B runner.py` (состояние по умолчанию пишется в `.ltr`).
+В терминале выводится текст, при перенаправлении — одна строка JSON. Формат можно выбрать с помощью `--format text` или `--format json`. Ошибки поступают в `stderr`. Запускаете прямо из исходников? Замените `ltr` на `python -I -S -B -X utf8 runner.py` (состояние по умолчанию пишется в `.ltr`).
 
-[Справочник команд и полей на английском · 1.3.1](../README.md#command-reference)
+[Справочник команд и полей на английском · 1.3.2](../README.md#command-reference)
 
 ```powershell
 ltr run demo-3 example.json --brief
@@ -94,6 +94,18 @@ ltr run demo-3 --brief
 | `ltr collect BATCH ID [ID ...]` | Атомарно подтверждает завершённые задачи (`new:true` только при первом подтверждении). |
 | `ltr cancel BATCH (ID ... \| --all)` | Запрашивает отмену ожидающих или запущенных задач; затем дождитесь финального статуса. |
 | `ltr recover BATCH [ID ...]` | Читает полное состояние и историю без подтверждения (завершённые идут первыми). |
+| `ltr validate PLAN` | Проверить план и входные файлы (`inputs`) |
+| `ltr list --active`, `ltr stats` | Показать активные пакеты и время выполнения |
+| `ltr gain --batch BATCH` | Оценить экономию токенов |
+| `ltr logs BATCH ID --tail 20` | Показать конец журнала |
+| `ltr prune --older-than 30d --dry-run` | Предпросмотр очистки |
+| `ltr audit BATCH`, `ltr export BATCH --output FILE` | Проверить и экспортировать данные |
+| `ltr handoff --project NAME --output FILE`, `ltr reconcile FILE` | Передать проект и сверить изменения |
+| `ltr cancel BATCH ID --grace 15 --wait` | Запросить отмену и дождаться завершения * |
+
+\* v1.3.2 · `install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
+
+`limits.json` · Ограничивает общие ресурсы (`cpu_slots`, `memory_mb`, `resources`).
 
 - Для всех команд кроме `run` код `0` означает только обработку запроса — проверяйте `state` каждой задачи.
 - `submit --wait` и `wait_any` поддерживают `--merge-ms` (по умолчанию `200`); все ожидания принимают `--timeout` в секундах (`timed_out:true` завершает только ожидание клиента).
@@ -111,7 +123,7 @@ ltr run demo-3 --brief
 
 ## Свой план запуска
 
-Сохраните UTF-8 JSON (или передайте `-` через stdin), указывая зависимости раньше зависимых задач:
+Сохраните JSON в UTF-8 или используйте `-` для stdin. Порядок выполнения задаёт `after`.
 
 ```json
 {

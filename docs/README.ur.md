@@ -8,7 +8,7 @@
 
 LTR بلڈ، ٹیسٹ، ڈیٹا پروسیسنگ اور سیمولیشن کا انتظام کرتا ہے۔ آزاد کام متوازی چلتے ہیں۔ اگلے مرحلے کا آغاز مطلوبہ جانچ کامیاب ہونے پر ہوتا ہے۔ CLI اور Codex اسکل ایک ہی مقامی ریکارڈ استعمال کرتے ہیں۔
 
-**[Windows کے لیے ڈاؤن لوڈ کریں · v1.3.1](https://github.com/CHOCH2R/ltr/releases/download/v1.3.1/ltr-1.3.1-windows.zip)** · [ریلیز نوٹس](https://github.com/CHOCH2R/ltr/releases/latest) · [ٹیسٹ اور توثیق](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT لائسنس](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[Windows کے لیے ڈاؤن لوڈ کریں · v1.3.2](https://github.com/CHOCH2R/ltr/releases/download/v1.3.2/ltr-1.3.2-windows.zip)** · [ریلیز نوٹس](https://github.com/CHOCH2R/ltr/releases/latest) · [ٹیسٹ اور توثیق](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT لائسنس](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
 ![دونوں کام ایک ساتھ شروع ہوتے ہیں۔ quick تقریباً 1 سیکنڈ میں اور slow 5 سیکنڈ میں مکمل ہوتا ہے۔](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
@@ -33,10 +33,10 @@ LTR بلڈ، ٹیسٹ، ڈیٹا پروسیسنگ اور سیمولیشن کا �
 Git پسند ہے؟ PowerShell میں ایک ہی کمانڈ:
 
 ```powershell
-git clone --depth 1 --branch v1.3.1 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.3.2 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
-موجودہ سورس کوڈ کا انسٹالر صارف کی عالمی Codex ہدایات خودکار طور پر اپ ڈیٹ کرتا ہے۔ [LTR](../README.md#global-codex-instructions)
+سورس سے پہلی تنصیب میں Codex منتخب ہوتا ہے۔ دوسرا میزبان منتخب کرنے کے لیے استعمال کریں [`install.cmd --host`](../README.md#global-codex-instructions)
 
 ڈیفالٹ طور پر یہ `%LOCALAPPDATA%\local-task-runner` میں انسٹال ہوتا ہے، یوزر `PATH` میں `bin` شامل کرتا ہے اور [Codex یوزر اسکل ڈائریکٹری](https://developers.openai.com/codex/skills/) میں NTFS جنکشن بناتا ہے۔ یہ سسٹم `PATH`، ریپوزٹری کی `AGENTS.md` یا `config.toml` کو نہیں چھیڑتا۔ کسی دوسری ڈرائیو (`D:` یا `E:`) کے لیے ان زپ فولڈر سے نیچے دی گئی کمانڈز چلائیں (پروجیکٹس سے باہر `;` یا `%` کے بغیر نیا پرائیویٹ فولڈر چنیں اور آگے وہی `--root` دیں):
 
@@ -67,9 +67,9 @@ ltr summary demo-1 --brief
 
 ## کمانڈز کا حوالہ
 
-ٹرمینل میں قابلِ مطالعہ متن اور آؤٹ پٹ ری ڈائریکٹ کرنے پر JSON کی ایک سطر ملتی ہے۔ فارمیٹ `--format text` یا `--format json` سے منتخب کریں۔ خرابیاں `stderr` پر آتی ہیں۔ انسٹال کیے بغیر سورس سے چلانے کے لیے `ltr` کی جگہ `python -B runner.py` لکھیں (ڈیفالٹ اسٹیٹ فولڈر `.ltr`)۔
+ٹرمینل میں قابلِ مطالعہ متن اور آؤٹ پٹ ری ڈائریکٹ کرنے پر JSON کی ایک سطر ملتی ہے۔ فارمیٹ `--format text` یا `--format json` سے منتخب کریں۔ خرابیاں `stderr` پر آتی ہیں۔ انسٹال کیے بغیر سورس سے چلانے کے لیے `ltr` کی جگہ `python -I -S -B -X utf8 runner.py` لکھیں (ڈیفالٹ اسٹیٹ فولڈر `.ltr`)۔
 
-[کمانڈز اور فیلڈز کی انگریزی رہنمائی · 1.3.1](../README.md#command-reference)
+[کمانڈز اور فیلڈز کی انگریزی رہنمائی · 1.3.2](../README.md#command-reference)
 
 ```powershell
 ltr run demo-3 example.json --brief
@@ -96,6 +96,18 @@ ltr run demo-3 --brief
 | `ltr collect BATCH ID [ID ...]` | مکمل شدہ نتائج کی ایٹامک تصدیق کرتا ہے۔ صرف پہلی تصدیق پر `new:true` ملتا ہے۔ |
 | `ltr cancel BATCH (ID ... \| --all)` | قطار میں موجود یا جاری ٹاسکس کو منسوخ کرنے کی درخواست دیتا ہے۔ حتمی حالت کے لیے انتظار کریں۔ |
 | `ltr recover BATCH [ID ...]` | تصدیق کیے بغیر مکمل حالت اور تاریخ دکھاتا ہے (مکمل شدہ ٹاسکس پہلے آتے ہیں)۔ |
+| `ltr validate PLAN` | منصوبہ اور ان پٹ فائلیں جانچیں (`inputs`) |
+| `ltr list --active`, `ltr stats` | فعال بیچ اور وقت دیکھیں |
+| `ltr gain --batch BATCH` | ٹوکن کی بچت کا تخمینہ دیکھیں |
+| `ltr logs BATCH ID --tail 20` | لاگ کی آخری سطریں پڑھیں |
+| `ltr prune --older-than 30d --dry-run` | حذف کرنے سے پہلے فہرست دیکھیں |
+| `ltr audit BATCH`, `ltr export BATCH --output FILE` | شواہد جانچیں اور برآمد کریں |
+| `ltr handoff --project NAME --output FILE`, `ltr reconcile FILE` | منصوبہ منتقل کریں اور تبدیلیاں جانچیں |
+| `ltr cancel BATCH ID --grace 15 --wait` | منسوخی کی درخواست کریں اور اختتام کا انتظار کریں * |
+
+\* v1.3.2 · `install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
+
+`limits.json` · مشترکہ وسائل کی حد طے کرتا ہے (`cpu_slots`, `memory_mb`, `resources`).
 
 - `run` کے علاوہ باقی کمانڈز میں ایگزٹ کوڈ `0` کا مطلب درخواست کا پراسیس ہونا ہے — ہر ٹاسک کا `state` لازمی دیکھیں۔
 - `submit --wait` اور `wait_any` میں `--merge-ms` (ڈیفالٹ `200`) قریبی نتائج کو اکٹھا کرتا ہے، اور تمام ویٹ کمانڈز `--timeout` (سیکنڈ) قبول کرتی ہیں۔
@@ -113,7 +125,7 @@ ltr run demo-3 --brief
 
 ## اپنا پلان خود لکھیں
 
-UTF-8 JSON فائل محفوظ کریں (یا stdin کے لیے `-` دیں) اور پہلے پیشگی شرائط والے ٹاسکس درج کریں:
+JSON فائل UTF-8 میں محفوظ کریں یا stdin کے لیے `-` استعمال کریں۔ کام کی ترتیب `after` سے طے ہوتی ہے۔
 
 ```json
 {

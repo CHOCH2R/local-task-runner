@@ -54,6 +54,16 @@ def measure(folder, encoding, line, pending):
                         pass
                 if guard.ident is not None:
                     guard.join()
+            if isinstance(pending, dict):
+                completed = {}
+                for row in output.splitlines(keepends=True):
+                    if not row.endswith(b"\n"):
+                        break  # Incomplete line from a timed-out worker.
+                    key, value = json.loads(row)
+                    if key is None:
+                        return None, completed, value
+                    completed[key] = value
+                return None, completed, "tokenizer_timeout" if timed_out.is_set() else "tokenizer_error"
             if timed_out.is_set() and child.returncode != 0:
                 return None, {}, "tokenizer_timeout"
             if child.returncode == 0:
@@ -114,11 +124,24 @@ def count_streams(folder, key, info, encoder):
 def worker(encoding, folder):
     line, pending = json.load(sys.stdin)
     if not cached(encoding):
+        if isinstance(pending, dict):
+            return None, "cache_missing_or_invalid"
         return None, {}, "cache_missing_or_invalid"
     import tiktoken
 
     encoder = tiktoken.get_encoding(encoding)
     reply = len(encoder.encode_ordinary(line)) if line is not None else None
+    if isinstance(pending, dict):
+        for batch, keys in pending.items():
+            if not re.fullmatch(r"b-[a-z0-9][a-z0-9_-]{0,63}", batch):
+                raise ValueError("invalid batch")
+            print(json.dumps([batch, count_finished(folder / batch, keys, encoder)]), flush=True)
+        return None, None
+    counts, error = count_finished(folder, pending, encoder)
+    return reply, counts, ("reply_too_large" if reply is None else error)
+
+
+def count_finished(folder, pending, encoder):
     counts = {}
     if pending:
         db_path = folder / "state.db"
@@ -149,7 +172,7 @@ def worker(encoding, folder):
                 counts[key] = None, "log_unavailable"
     else:
         state_error = None
-    return reply, counts, ("reply_too_large" if reply is None else state_error)
+    return counts, state_error
 
 
 if __name__ == "__main__":

@@ -4,9 +4,9 @@
 
 **LTR 在 Windows 上调度本地任务，记录执行过程，并在任务结束后返回结果。**
 
-构建、回归测试、数据处理和仿真通常要等几分钟甚至几小时。执行顺序和验收条件确定后，LTR 可以在本地完成调度和等待，Agent 只需在结果影响下一步决策时介入。运行器可单独使用，也可通过 Codex Skill 调用，无需常驻服务、管理员权限、第三方依赖或 API 密钥。
+构建、回归测试、数据处理和仿真通常要等几分钟甚至几小时。执行顺序和验收条件确定后，LTR 可以在本地完成调度和等待，Agent 只需在结果影响下一步决策时介入。运行器可单独使用，也可由 Codex、Antigravity 和 Claude Code 调用，无需常驻服务、管理员权限、第三方依赖或 API 密钥。
 
-**[下载 Windows 安装包 · v1.3.1](https://github.com/CHOCH2R/ltr/releases/download/v1.3.1/ltr-1.3.1-windows.zip)** · [![CI](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml/badge.svg)](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml) · [发行说明](https://github.com/CHOCH2R/ltr/releases/latest) · [实测与对照记录](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT 许可](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[下载 Windows 安装包 · v1.3.2](https://github.com/CHOCH2R/ltr/releases/download/v1.3.2/ltr-1.3.2-windows.zip)** · [![CI](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml/badge.svg)](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml) · [发行说明](https://github.com/CHOCH2R/ltr/releases/latest) · [实测与对照记录](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT 许可](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
 ![两项任务同时启动，quick 约一秒后完成，slow 继续运行到第五秒](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
@@ -51,7 +51,7 @@ Windows 监督进程先将结果写入 SQLite，再通知正在等待的客户�
 
 需要 **64 位 Windows 10/11**、**64 位 CPython 3.11+**（`py -3` 或 `python.exe`）以及本地 NTFS 目录。建议使用长期保留的 Python 解释器安装。各任务可继续使用独立的虚拟环境。
 
-1. 下载并解压 [v1.3.1 Windows ZIP](https://github.com/CHOCH2R/ltr/releases/download/v1.3.1/ltr-1.3.1-windows.zip)，在普通用户账户下双击 **`install.cmd`**。
+1. 下载并解压 [v1.3.2 Windows ZIP](https://github.com/CHOCH2R/ltr/releases/download/v1.3.2/ltr-1.3.2-windows.zip)，在普通用户账户下双击 **`install.cmd`**。
 2. 重启终端和 Codex，在新的 PowerShell 窗口中检查版本与状态目录。
    ```powershell
    ltr --version
@@ -62,16 +62,26 @@ Windows 监督进程先将结果写入 SQLite，再通知正在等待的客户�
 也可以通过 Git 获取指定版本，下载成功后再执行安装程序。
 
 ```powershell
-git clone --depth 1 --branch v1.3.1 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.3.2 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
 默认安装目录为 `%LOCALAPPDATA%\local-task-runner`。安装器将专用的 `bin` 目录追加到当前用户的 `PATH`，并在 [Codex 技能目录](https://developers.openai.com/codex/skills/) 创建 NTFS 目录联接。系统 `PATH`、项目内的 `AGENTS.md` 和 `config.toml` 保持不变。若已有同名命令、技能或非托管目录，安装器会报告冲突。
 
-### Codex 全局指令
+### 按宿主安装与等待
 
-v1.3.1 安装或升级时会自动维护一个 `LTR_START` / `LTR_END` 标记块，引导长任务使用 Skill 并优先整批阻塞等待。新会话读取 `%CODEX_HOME%\AGENTS.md`（默认 `~/.codex/AGENTS.md`），若同目录的 `AGENTS.override.md` 非空则优先使用它。请将 Codex 主目录放在 Git 工作树之外，升级和卸载时沿用原来的主目录。
+首次安装默认选择 Codex。升级时省略 `--host` 会沿用原配置，明确指定则替换原选择。
 
-`ltr init --check` 只检查，`ltr init` 刷新，`ltr init --remove` 移除。省略 `--global` 仍然只操作用户全局指令。安装器的 `check` 也会验证该块，卸载时移除。自定义说明请放在标记之外。标记重复、缺失或嵌套时需先手动修正。
+| 安装命令 | 指令文件 | 等待策略 |
+|---|---|---|
+| `install.cmd --host codex` | `~/.codex/AGENTS.md` | 缺少完成通知时，在一次工具调用内等待 |
+| `install.cmd --host antigravity` | `~/.gemini/GEMINI.md` | 普通任务优先用原生后台通知，需要限额、回收、验收或恢复时使用 LTR |
+| `install.cmd --host claude` | `~/.claude/CLAUDE.md` | 优先用原生后台命令，当前会话禁用后台任务时使用阻塞等待 |
+| `install.cmd --host all` | 上述三处 | 各宿主独立选择 |
+| `install.cmd --host cli` | 无 | 仅安装命令行程序 |
+
+使用 `ltr init --host antigravity --check` 检查指令，去掉 `--check` 可刷新，改成 `--remove` 可移除托管内容。安装器保留已有的手写 LTR 规则。非空的 Codex 覆盖文件可能遮蔽主文件。可用 `CODEX_HOME`、`LTR_GEMINI_HOME`、`CLAUDE_CONFIG_DIR` 指定用户目录，用 `LTR_SKILLS_HOME` 指定 Codex 技能目录，升级和卸载时沿用原路径。
+
+需要提前处理部分结果时，后台运行 `submit --wait`，确认已处理的任务后再后台运行 `wait_any`。只在整批结束时决策则使用 `run --brief`。出现 `host_job` 提示时，宿主结束可能连带终止监督器，尤其要留意 `kill_on_close`。跨会话使用同一 `ltr --home`，源码与安装版的默认目录不同。
 
 如需安装到其他磁盘，首次安装时可在解压目录中执行以下命令。请选择项目目录之外的私有空目录，路径中不能包含 `;` 或 `%`。检查、升级与卸载时沿用相同的 `--root`。
 
@@ -140,7 +150,7 @@ with Result("report.json") as report:
 
 ## 命令速查
 
-直接在终端运行时，命令会显示摘要和表格。通过管道或重定向输出时，默认保留单行 JSON。用 `ltr gain --format json` 可在终端查看机器输出，用 `ltr gain --format text` 可将可读报表重定向到文件。所有公开子命令和 `benchmark.py` 都支持这两个选项。参数或计划错误向标准错误返回含 `error`、`message` 的单行 JSON 并退出 1。帮助、版本和状态目录使用纯文本。从源码目录执行时，把 `ltr` 换成 `python -B runner.py`（注意源码版默认状态库在仓库 `.ltr`，安装版在安装目录的 `state`）。
+直接在终端运行时，命令会显示摘要和表格。通过管道或重定向输出时，默认保留单行 JSON。用 `ltr gain --format json` 可在终端查看机器输出，用 `ltr gain --format text` 可将可读报表重定向到文件。所有公开子命令和 `benchmark.py` 都支持这两个选项。参数或计划错误向标准错误返回含 `error`、`message` 的单行 JSON 并退出 1。帮助、版本和状态目录使用纯文本。从源码目录执行时，把 `ltr` 换成 `python -I -S -B -X utf8 runner.py`（注意源码版默认状态库在仓库 `.ltr`，安装版在安装目录的 `state`）。
 
 
 ### 计划预检与历史管理
@@ -205,7 +215,7 @@ ltr gain --encoding o200k_base --since 7d
 ```
 
 - `gain --batch` 自动采用该批次的计量方式。跨批次查询默认用字节估算；显式指定编码时只纳入使用同一编码的批次。已登记批次不能切换编码，无法从旧版字节数还原原始回复。
-- 每个任务的标准输出、标准错误和每次 CLI 返回的正文分别按普通文本分词。仅保存数字和诊断信息。可选计量子进程会增加延迟，每次限时 10 秒。后台完成的任务可在查询时从保留的日志临时计数，`gain` 不写状态。
+- 每个任务的标准输出、标准错误和每次 CLI 返回的正文分别按普通文本分词。仅保存数字和诊断信息。可选计量子进程会增加延迟，每次限时 10 秒。后台完成的任务可在查询时分组计数，`gain` 默认只读。对已使用相同编码登记的批次，可用 `gain --encoding cl100k_base --cache-counts` 保存成功核验的计数。
 - 缺少有效词表、日志不可读或已截断、含 NUL、无效 UTF-8、单路日志或回包超过 4 MiB 时，可能无法完整计数。查看 `token_errors`、`tracked_complete` 和 `skipped`。缺测时净节省为 `null`。已错过的回包没有保存正文，需使用新批次重新测量。分词数仍不能直接换算为实际账单。
 
 ### 整批执行与中断恢复
@@ -276,7 +286,18 @@ ltr run nightly --brief
 
 ## 编写任务计划
 
-计划采用 UTF-8 JSON 格式，也可用 `-` 从标准输入读取。请将前置任务排在依赖它的任务之前。
+计划采用 UTF-8 JSON 格式，也可用 `-` 从标准输入读取。任务可按任意顺序书写，LTR 会检查未知依赖和依赖环。
+
+[本机对照](../VALIDATION.md)中，256 个任务共用同一份 32 MiB 输入时，计划验证耗时由 10.30 秒降至 0.77 秒。四个短任务的整批耗时基本持平。
+
+v1.3.2 的执行与验收规则如下。
+
+- `execution: replayed` 表示读取终态记录，`rejoined` 表示接入仍在运行的批次。两者都不会启动新任务。改代码后重新执行要换 ID，接续旧批次可省略计划文件。
+- `cancel BATCH ID --grace 15 --wait --timeout 30` 仅等待指定任务结束，不确认结果。退出码 3 表示仍有任务未结束。
+- `audit BATCH --strict` 在证据完整时返回 0，缺失或不一致时返回 1，运行中或归属未确认时返回 3。业务是否成功需另行判断。单批次审计和导出的回复计入 `gain`，跨批次查询不分摊。
+- `validate-result FILE --plan PLAN --task ID` 只读取目标任务的报告约束。`validate-result --plan PLAN --all` 按任务目录逐一检查已声明的报告，遇到首个无效文件就停止。完整的启动预检用 `validate`。托管的 Python 结果报告即使检查失败也会保留指标，任务进入 `invalid_result` 并阻断下游。`verified` 统计通过必需业务检查的任务数，产物和报告的通过数单列。
+- 上游用 `fresh_artifacts: true` 声明生成文件，下游通过 `after` 建立依赖，并在 `inputs` 或可执行文件显式路径中引用。例如 JSON 中的 `.\\build\\sim.exe`。下游可使用为产物新建的目录，启动前复核上游的文件摘要。已有的共享输入在提交时只计算一次摘要，各任务启动前独立复核。
+- 指定 `cpu_slots` 时必须有对应的主机或资源组限额。搜索包含特殊字符的日志时，使用 `logs BATCH ID --match-file needle.txt` 从单行 UTF-8 文件读取原文，避免批处理展开参数。
 
 ```json
 {

@@ -21,7 +21,7 @@ class Installer(unittest.TestCase):
         self.addCleanup(setattr, install, "SKILL", install.SKILL)
         install.SKILL = private / "skills/local-task-runner"
         self.home = private / "codex"
-        self.enterContext(patch.dict(os.environ, CODEX_HOME=str(self.home), PATH=str(install.SYSTEM)))
+        self.enterContext(patch.dict(os.environ, CODEX_HOME=str(self.home), LTR_SKILLS_HOME="", PATH=str(install.SYSTEM)))
         key = "Software\\ltr-test-" + uuid.uuid4().hex
         self.key = winreg.CreateKey(winreg.HKEY_CURRENT_USER, key)
         self.addCleanup(winreg.DeleteKey, winreg.HKEY_CURRENT_USER, key)
@@ -77,6 +77,27 @@ class Installer(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "manifest"):
             install.run("check", self.root, self.key)
         marker.write_bytes(reinstalled)
+        install.run("uninstall", self.root, self.key)
+
+    def test_host_selection(self):
+        gemini, claude = self.home.parent / "gemini", self.home.parent / "claude"
+        self.enterContext(patch.dict(os.environ, LTR_GEMINI_HOME=str(gemini), CLAUDE_CONFIG_DIR=str(claude)))
+        gemini.mkdir()
+        prompt = gemini / "GEMINI.md"
+        raw = b"---\r\ntitle: custom\r\n---\r\nrules"
+        prompt.write_bytes(b"<!-- LTR_START -->\nlegacy\n<!-- LTR_END -->\n" + raw)
+        self.home.mkdir()
+        custom = self.home / "AGENTS.md"
+        custom.write_bytes(b"<!-- LTR_START -->\nlegacy\n<!-- LTR_END -->\nUse ltr run selectively")
+        install.run("install", self.root, self.key, "all")
+        self.assertEqual(custom.read_bytes(), b"Use ltr run selectively")
+        install.run("check", self.root, self.key)
+        self.assertTrue(prompt.read_bytes().startswith(raw))
+        self.assertIn("native background", prompt.read_text())
+        self.assertIn("native shell", (claude / "CLAUDE.md").read_text())
+        install.run("install", self.root, self.key, "cli")
+        self.assertEqual(prompt.read_bytes(), raw)
+        self.assertFalse(os.path.lexists(install.SKILL))
         install.run("uninstall", self.root, self.key)
 
     def test_failed_registration_rolls_back(self):

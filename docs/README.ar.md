@@ -8,7 +8,7 @@
 
 ينظّم LTR عمليات البناء والاختبار ومعالجة البيانات والمحاكاة. تعمل المهام المستقلة بالتوازي وتنتظر المراحل اللاحقة اجتياز الفحوص المطلوبة. تستخدم واجهة الأوامر ومهارة Codex السجل المحلي نفسه.
 
-**[تنزيل لنظام Windows · v1.3.1](https://github.com/CHOCH2R/ltr/releases/download/v1.3.1/ltr-1.3.1-windows.zip)** · [ملاحظات الإصدار](https://github.com/CHOCH2R/ltr/releases/latest) · [نتائج الاختبارات والتحقق](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [رخصة MIT](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[تنزيل لنظام Windows · v1.3.2](https://github.com/CHOCH2R/ltr/releases/download/v1.3.2/ltr-1.3.2-windows.zip)** · [ملاحظات الإصدار](https://github.com/CHOCH2R/ltr/releases/latest) · [نتائج الاختبارات والتحقق](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [رخصة MIT](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
 ![تبدأ المهمتان معًا؛ تنتهي quick بعد ثانية تقريبًا وتواصل slow حتى خمس ثوانٍ.](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
@@ -33,10 +33,10 @@
 تفضّل Git؟ أمر واحد في PowerShell:
 
 ```powershell
-git clone --depth 1 --branch v1.3.1 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.3.2 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
-يحدّث مثبّت المصدر الحالي تعليمات Codex العامة للمستخدم تلقائيًا. [LTR](../README.md#global-codex-instructions)
+عند التثبيت الأول من المصدر يكون Codex هو الخيار الافتراضي. لتحديد بيئة أخرى استخدم [`install.cmd --host`](../README.md#global-codex-instructions)
 
 افتراضيًا يُثبّت في `%LOCALAPPDATA%\local-task-runner`، ويضيف `bin` إلى متغير `PATH` الخاص بـ **المستخدم فقط**، وينشئ وصلة NTFS في [مجلد مهارات مستخدم Codex](https://developers.openai.com/codex/skills/). لا يلمس `PATH` للنظام ولا ملف `AGENTS.md` للمستودع ولا `config.toml`.
 
@@ -69,9 +69,9 @@ ltr summary demo-1 --brief
 
 ## مرجع الأوامر
 
-تعرض الأوامر نصًا في الطرفية وسطر JSON واحدًا عند إعادة توجيه المخرجات. اختر التنسيق باستخدام `--format text` أو `--format json`، وتُرسل أخطاء الطلب إلى `stderr`. عند التشغيل من الشيفرة المصدرية دون تثبيت، استبدل `ltr` بـ `python -B runner.py` (مجلد الحالة الافتراضي يكون `.ltr`).
+تعرض الأوامر نصًا في الطرفية وسطر JSON واحدًا عند إعادة توجيه المخرجات. اختر التنسيق باستخدام `--format text` أو `--format json`، وتُرسل أخطاء الطلب إلى `stderr`. عند التشغيل من الشيفرة المصدرية دون تثبيت، استبدل `ltr` بـ `python -I -S -B -X utf8 runner.py` (مجلد الحالة الافتراضي يكون `.ltr`).
 
-[دليل الأوامر والحقول بالإنجليزية · 1.3.1](../README.md#command-reference)
+[دليل الأوامر والحقول بالإنجليزية · 1.3.2](../README.md#command-reference)
 
 ```powershell
 ltr run demo-3 example.json --brief
@@ -98,6 +98,18 @@ ltr run demo-3 --brief
 | `ltr collect BATCH ID [ID ...]` | تأكيد النتائج المكتملة ذريًا. أول تأكيد فقط يحصل على `new:true`. |
 | `ltr cancel BATCH (ID ... \| --all)` | طلب إلغاء المهام المنتظرة أو الجارية. انتظر بعدها لتأكيد الحالة النهائية. |
 | `ltr recover BATCH [ID ...]` | عرض الحالة الكاملة والتاريخ دون استهلاك. تظهر المهام المنتهية أولًا. |
+| `ltr validate PLAN` | تحقق من الخطة وملفات الإدخال (`inputs`) |
+| `ltr list --active`, `ltr stats` | اعرض الدفعات النشطة وأوقات التنفيذ |
+| `ltr gain --batch BATCH` | قدّر التوفير في الرموز |
+| `ltr logs BATCH ID --tail 20` | اقرأ نهاية السجل |
+| `ltr prune --older-than 30d --dry-run` | عاين الملفات قبل حذفها |
+| `ltr audit BATCH`, `ltr export BATCH --output FILE` | تحقق من الأدلة وصدّرها |
+| `ltr handoff --project NAME --output FILE`, `ltr reconcile FILE` | سلّم المشروع وقارن التغييرات |
+| `ltr cancel BATCH ID --grace 15 --wait` | اطلب الإلغاء وانتظر انتهاء المهمة * |
+
+\* v1.3.2 · `install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
+
+`limits.json` · يحدد الموارد المشتركة (`cpu_slots`, `memory_mb`, `resources`).
 
 - في جميع الأوامر عدا `run`، يعني رمز الخروج `0` أن الطلب عولج — تحقق دائمًا من حقل `state` لكل مهمة.
 - يدعم `submit --wait` و`wait_any` خيار `--merge-ms` (الافتراضي `200`) لدمج الإكمالات المتقاربة، وتقبل جميع أوامر الانتظار `--timeout` بالثواني (`timed_out:true` يوقف انتظار العميل فقط).
@@ -115,7 +127,7 @@ ltr run demo-3 --brief
 
 ## كتابة خطتك الخاصة
 
-احفظ ملف JSON بترميز UTF-8 (أو مرّر `-` لـ stdin)، واذكر المهام المسبقة أولًا:
+احفظ ملف JSON بترميز UTF-8 أو استخدم `-` للإدخال القياسي. يحدد `after` ترتيب التنفيذ.
 
 ```json
 {

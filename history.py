@@ -216,6 +216,31 @@ def group_key(batch, args):
     return project
 
 
+def count_pending(group, encoding, persist, skipped):
+    """Share one bounded tokenizer startup across nearby completed batches."""
+    request = {folder.name: keys for folder, _, _, _, _, keys in group if keys}
+    if request:
+        _, results, error = measure(group[0][0].parent, encoding, "", request)
+    for folder, batch, rows, outputs, calls, keys in group:
+        if keys:
+            counts, reason = results.get(folder.name, ({}, error))
+            for key in keys:
+                outputs[key] = (outputs[key][0], *counts.get(key, (None, reason)))
+            if persist and counts:
+                path = folder / "gain.db"
+                try:
+                    if linked(path) or path.lstat().st_nlink != 1:
+                        raise OSError("invalid meter")
+                    with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=1)) as db, db:
+                        db.executemany("""UPDATE output SET tokens=? WHERE id=? AND encoding=?
+                                          AND tokens IS NULL AND reason IS NULL""",
+                                       [(value, key, encoding) for key, (value, issue) in counts.items()
+                                        if value is not None and not issue])
+                except (OSError, sqlite3.Error):
+                    skipped["cache_write_failed"] += 1
+        yield folder, batch, rows, outputs, calls
+
+
 def gain(batches, args, skipped):
     programs, commands = defaultdict(Counter), defaultdict(Counter)
     encoding = args.encoding
@@ -226,40 +251,64 @@ def gain(batches, args, skipped):
     coverage = Counter()
     comparable = Counter()
     groups = defaultdict(Counter)
-    for folder, batch, rows in batches:
-        path = folder / "gain.db"
-        try:
-            incomplete = os.path.lexists(folder / "gain.incomplete")
-            if incomplete or not path.is_file() or linked(path) or path.lstat().st_nlink != 1:
-                skipped["incomplete" if incomplete else "unmetered"] += 1
-                unmetered_bytes += sum(r.get("stdout_bytes", 0) + r.get("stderr_bytes", 0)
-                                       for r in rows)
-                continue
-            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
-                db.execute("BEGIN")
-                recorded = meter_encoding(db)
-                if args.batch and encoding is None:
-                    encoding = recorded
-                if encoding and recorded != encoding:
-                    skipped["different_encoding"] += 1
+
+    def metered():
+        nonlocal encoding, unmetered_bytes
+        group_rows = []
+        pending_bytes = 0
+        for folder, batch, rows in batches:
+            path = folder / "gain.db"
+            try:
+                incomplete = os.path.lexists(folder / "gain.incomplete")
+                if incomplete or not path.is_file() or linked(path) or path.lstat().st_nlink != 1:
+                    skipped["incomplete" if incomplete else "unmetered"] += 1
+                    unmetered_bytes += sum(r.get("stdout_bytes", 0) + r.get("stderr_bytes", 0)
+                                           for r in rows)
                     continue
-                fields = "tokens,reason" if encoding else "NULL,NULL"
-                outputs = {k: (p, t, e) for k, p, t, e in db.execute(
-                    "SELECT id,program," + fields + " FROM output")}
-                # Keep only command totals in memory. Count polling intervals per
-                # call before summing, since each wait has a separate deadline.
-                interval = (args.poll_seconds or 1) * 1000
-                extra = "sum(tokens),reason" if encoding else "NULL,NULL"
-                group = "command,reason" if encoding else "command"
-                calls = list(db.execute(f"""
-                    SELECT command, count(*), sum(returned), {extra},
-                           sum(CASE WHEN wait_ms > 0 THEN (wait_ms - 1) / ? ELSE 0 END)
-                    FROM call GROUP BY {group}""", (interval,)))
-                if outputs.keys() != {r["id"] for r in rows}:
-                    raise sqlite3.DatabaseError("meter task mismatch")
-        except (OSError, sqlite3.Error):
-            skipped["unreadable_meter"] += 1
-            continue
+                with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+                    db.execute("BEGIN")
+                    recorded = meter_encoding(db)
+                    if args.batch and encoding is None:
+                        encoding = recorded
+                    if encoding and recorded != encoding:
+                        skipped["different_encoding"] += 1
+                        continue
+                    fields = "tokens,reason" if encoding else "NULL,NULL"
+                    outputs = {k: (p, t, e) for k, p, t, e in db.execute(
+                        "SELECT id,program," + fields + " FROM output")}
+                    # Keep only command totals in memory. Count polling intervals per
+                    # call before summing, since each wait has a separate deadline.
+                    interval = (args.poll_seconds or 1) * 1000
+                    extra = "sum(tokens),reason" if encoding else "NULL,NULL"
+                    group = "command,reason" if encoding else "command"
+                    calls = list(db.execute(f"""
+                        SELECT command, count(*), sum(returned), {extra},
+                               sum(CASE WHEN wait_ms > 0 THEN (wait_ms - 1) / ? ELSE 0 END)
+                        FROM call GROUP BY {group}""", (interval,)))
+                    if outputs.keys() != {r["id"] for r in rows}:
+                        raise sqlite3.DatabaseError("meter task mismatch")
+            except (OSError, sqlite3.Error):
+                skipped["unreadable_meter"] += 1
+                continue
+            keys = [r["id"] for r in rows if encoding and r["ended"] is not None
+                    and "stdout_bytes" in r and "stderr_bytes" in r
+                    and outputs[r["id"]][1:] == (None, None)]
+            pending = set(keys)
+            size = sum(r["stdout_bytes"] + r["stderr_bytes"] for r in rows if r["id"] in pending)
+            if group_rows and pending_bytes + size > 4 * 1024 * 1024:
+                yield from count_pending(group_rows, encoding, args.cache_counts, skipped)
+                group_rows.clear()
+                pending_bytes = 0
+            pending_bytes += size
+            group_rows.append((folder, batch, rows, outputs, calls, keys))
+            if len(group_rows) == 16 or not encoding:
+                yield from count_pending(group_rows, encoding, args.cache_counts, skipped)
+                group_rows.clear()
+                pending_bytes = 0
+        if group_rows:
+            yield from count_pending(group_rows, encoding, args.cache_counts, skipped)
+
+    for folder, batch, rows, outputs, calls in metered():
         tracked += 1
         receipt = folder / "receipt.json"
         try:
@@ -282,16 +331,6 @@ def gain(batches, args, skipped):
             skipped["unverified_receipt"] += 1
         bucket = Counter()
         bucket["batches"] += 1
-        if encoding:
-            # A detached supervisor may finish after the last CLI response.
-            # Count those logs on demand, keeping gain read-only.
-            pending = [r["id"] for r in rows if r["ended"] is not None and
-                       "stdout_bytes" in r and "stderr_bytes" in r
-                       and outputs[r["id"]][1:] == (None, None)]
-            if pending:
-                _, counts, error = measure(folder, encoding, "", pending)
-                for key in pending:
-                    outputs[key] = (outputs[key][0], *counts.get(key, (None, error)))
         for row in rows:
             key = row["id"]
             program, tokens, reason = outputs[key]

@@ -1,0 +1,5 @@
+{"mode":"poll","seconds":12.027,"first_error_delay":0.662,"status_queries":7,"completion_events":0}
+{"mode":"barrier","seconds":10.418,"first_error_delay":8.967,"status_queries":0,"completion_events":1}
+{"mode":"native-events","seconds":10.359,"first_error_delay":0.028,"status_queries":0,"completion_events":2}
+{"mode":"ltr-barrier","seconds":11.913,"first_error_delay":9.172,"status_queries":0,"completion_events":1}
+{"mode":"ltr-events","seconds":13.968,"first_error_delay":0.183,"status_queries":0,"completion_events":2}

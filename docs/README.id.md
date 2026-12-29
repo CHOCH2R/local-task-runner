@@ -6,7 +6,7 @@
 
 LTR mengatur kompilasi, pengujian, pemrosesan data, dan simulasi. Tugas independen berjalan paralel. Tahap berikutnya dimulai setelah semua prasyaratnya lulus pemeriksaan. CLI dan keterampilan Codex menggunakan catatan lokal yang sama.
 
-**[Unduh untuk Windows · v1.3.1](https://github.com/CHOCH2R/ltr/releases/download/v1.3.1/ltr-1.3.1-windows.zip)** · [Catatan rilis](https://github.com/CHOCH2R/ltr/releases/latest) · [Hasil pengujian & validasi](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [Lisensi MIT](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[Unduh untuk Windows · v1.3.2](https://github.com/CHOCH2R/ltr/releases/download/v1.3.2/ltr-1.3.2-windows.zip)** · [Catatan rilis](https://github.com/CHOCH2R/ltr/releases/latest) · [Hasil pengujian & validasi](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [Lisensi MIT](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
 ![Kedua tugas mulai bersamaan. quick selesai sekitar 1 detik, slow berlanjut hingga 5 detik.](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
@@ -31,10 +31,10 @@ Membutuhkan **Windows 10/11 (x64)**, **CPython 3.11+ 64-bit** (`py -3` atau `pyt
 Lebih suka Git? Satu baris di PowerShell:
 
 ```powershell
-git clone --depth 1 --branch v1.3.1 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.3.2 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
-Penginstal dari kode sumber saat ini otomatis memperbarui instruksi global Codex milik pengguna. [LTR](../README.md#global-codex-instructions)
+Instalasi pertama dari kode sumber memilih Codex secara bawaan. Untuk memilih host lain, gunakan [`install.cmd --host`](../README.md#global-codex-instructions)
 
 Secara default terpasang di `%LOCALAPPDATA%\local-task-runner`, menambahkan `bin` ke `PATH` **pengguna**, dan membuat NTFS junction di [direktori skill pengguna Codex](https://developers.openai.com/codex/skills/). Tidak menyentuh `PATH` sistem, `AGENTS.md` repositori, maupun `config.toml`.
 
@@ -67,9 +67,9 @@ Kalau keduanya sudah selesai lebih dulu, tunggu pertama langsung mengembalikan k
 
 ## Referensi perintah
 
-Terminal menampilkan teks, sedangkan keluaran yang dialihkan berupa satu baris JSON. Pilih format dengan `--format text` atau `--format json`. Kesalahan dikirim ke `stderr`. Menjalankan langsung dari source checkout? Ganti `ltr` dengan `python -B runner.py` (folder state default berubah ke `.ltr`).
+Terminal menampilkan teks, sedangkan keluaran yang dialihkan berupa satu baris JSON. Pilih format dengan `--format text` atau `--format json`. Kesalahan dikirim ke `stderr`. Menjalankan langsung dari source checkout? Ganti `ltr` dengan `python -I -S -B -X utf8 runner.py` (folder state default berubah ke `.ltr`).
 
-[Referensi perintah dan kolom dalam bahasa Inggris · 1.3.1](../README.md#command-reference)
+[Referensi perintah dan kolom dalam bahasa Inggris · 1.3.2](../README.md#command-reference)
 
 ```powershell
 ltr run demo-3 example.json --brief
@@ -96,6 +96,18 @@ Jika `source_truncated:true` muncul, sebagian log asli telah dibuang. Hasil penc
 | `ltr collect BATCH ID [ID ...]` | Mengonfirmasi hasil selesai secara atomik. Hanya konfirmasi pertama yang mendapat `new:true`. |
 | `ltr cancel BATCH (ID ... \| --all)` | Meminta pembatalan tugas yang mengantre atau berjalan. Lanjutkan menunggu untuk memastikan status akhir. |
 | `ltr recover BATCH [ID ...]` | Membaca status penuh dan riwayat tanpa mengonfirmasi. Tugas selesai muncul lebih dulu. |
+| `ltr validate PLAN` | Validasi rencana dan masukan (`inputs`) |
+| `ltr list --active`, `ltr stats` | Lihat batch aktif dan waktu eksekusi |
+| `ltr gain --batch BATCH` | Perkirakan penghematan token |
+| `ltr logs BATCH ID --tail 20` | Baca bagian akhir log |
+| `ltr prune --older-than 30d --dry-run` | Pratinjau pembersihan |
+| `ltr audit BATCH`, `ltr export BATCH --output FILE` | Periksa dan ekspor bukti |
+| `ltr handoff --project NAME --output FILE`, `ltr reconcile FILE` | Serahkan proyek dan bandingkan perubahan |
+| `ltr cancel BATCH ID --grace 15 --wait` | Minta pembatalan dan tunggu hingga selesai * |
+
+\* v1.3.2 · `install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
+
+`limits.json` · Membatasi sumber daya bersama (`cpu_slots`, `memory_mb`, `resources`).
 
 - Selain `run`, kode keluar `0` berarti permintaan diproses—selalu cek field `state` tiap tugas.
 - `submit --wait` dan `wait_any` mendukung `--merge-ms` (default `200`) untuk menggabungkan hasil yang datang berdekatan; semua perintah tunggu mendukung `--timeout` dalam detik (`timed_out:true` hanya menghentikan penungguan klien).
@@ -113,7 +125,7 @@ Hanya `status` (`"success"`) yang wajib. Path harus relatif, unik, bebas symlink
 
 ## Menulis rencana sendiri
 
-Simpan file UTF-8 JSON (atau gunakan `-` untuk stdin), dan daftarkan tugas prasyarat terlebih dahulu:
+Simpan JSON UTF-8 atau gunakan `-` untuk stdin. `after` menentukan urutan eksekusi.
 
 ```json
 {

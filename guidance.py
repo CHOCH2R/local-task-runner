@@ -1,17 +1,38 @@
-"""Manage the LTR block in the current user's Codex instructions."""
+"""Manage the LTR block in the current user's host instructions."""
 from contextlib import ExitStack
 import os
+import re
 from pathlib import Path
 import stat
 import tempfile
 
 START = b"<!-- LTR_START -->"
 END = b"<!-- LTR_END -->"
-RULES = b"""- Use the `local-task-runner` skill for authorized long-running local commands,
-  parallel workloads and dependent workflows. Skip isolated quick commands.
-  Prefer one blocking `ltr run` over model-driven polling. Wait for intermediate
-  results only when a decision requires them. Follow the skill's verification
-  and recovery rules."""
+RULES = {
+    "codex": b"""- Use the local-task-runner skill for authorized long Windows workflows.
+  Prefer one blocking ltr run --brief when only the final decision matters.
+  Use native notifications when available. Avoid model polling and skip quick commands.""",
+    "antigravity": b"""- Prefer native background tasks and completion notifications for ordinary work.
+  Use local-task-runner only for process cleanup, limits, DAG gates, evidence or recovery.
+  Background ltr run --brief for a final decision. For earlier decisions background
+  ltr submit --wait, collect handled IDs and background ltr wait_any. Never poll.""",
+    "claude": b"""- Prefer native shell tasks for simple work. Use local-task-runner for durable
+  Windows workflows, shared limits, process cleanup, dependency gates or receipts.
+  Use background completion events if enabled, otherwise one blocking wait.
+  Verify task outcomes before retrying or closing the session.""",
+}
+HOSTS = tuple(RULES)
+FILES = dict(codex="AGENTS.md", antigravity="GEMINI.md", claude="CLAUDE.md")
+SEPARATOR = b"<!-- LTR_JOIN -->"
+
+
+def mkdir(path, rollback):
+    if not path.exists():
+        if path.parent == path:
+            raise ValueError(f"missing volume: {path}")
+        mkdir(path.parent, rollback)
+        path.mkdir()
+        rollback.callback(remove_empty, path)
 
 
 def remove_empty(path):
@@ -51,16 +72,17 @@ def read(path):
     return raw
 
 
-def edit(path, raw, remove):
+def edit(path, raw, remove, host="codex"):
     body = raw.removeprefix(b"\xef\xbb\xbf")
     bom = raw[:len(raw) - len(body)]
     newline = b"\r\n" if b"\r\n" in body else b"\n"
-    block = newline.join([START, *RULES.splitlines(), END]) + newline
+    block = newline.join([START, *RULES[host].splitlines(), END]) + newline
     if START not in body and END not in body:
         if remove:
             return raw
-        # Preserve the last line exactly, even if the file lacks a final newline.
-        return raw + block if body.endswith(b"\n") else bom + block + body
+        # Record an added separator so uninstall preserves an unterminated last line.
+        join = newline + SEPARATOR + newline if body and not body.endswith(b"\n") else b""
+        return raw + join + block
     lines = body.splitlines(keepends=True)
     markers = [(i, line.rstrip(b"\r\n")) for i, line in enumerate(lines)
                if START in line or END in line]
@@ -69,46 +91,63 @@ def edit(path, raw, remove):
     first, last = (i for i, _ in markers)
     if any(b"<!--" in line or b"-->" in line for line in lines[first + 1:last]):
         raise ValueError(f"nested comments in LTR block in {path}")
+    if remove and first >= 2 and lines[first - 1].rstrip(b"\r\n") == SEPARATOR:
+        first -= 1
+        if last == len(lines) - 1:
+            lines[first - 1] = lines[first - 1].removesuffix(newline)
     lines[first:last + 1] = [] if remove else [block]
     return bom + b"".join(lines)
 
 
-def codex_home():
-    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
-    if not home.is_absolute() or home.resolve() != home:
-        raise ValueError("use an absolute Codex home without links")
+def home_for(host):
+    env, default = {"codex": ("CODEX_HOME", ".codex"), "antigravity": ("LTR_GEMINI_HOME", ".gemini"),
+                    "claude": ("CLAUDE_CONFIG_DIR", ".claude")}[host]
+    home = Path(os.environ.get(env) or Path.home() / default)
+    if not home.is_absolute():
+        raise ValueError(f"use an absolute {env} directory")
+    home = home.resolve()
     if any(os.path.lexists(parent / ".git") for parent in (home, *home.parents)):
-        raise ValueError("Codex home must be outside Git working trees")
+        raise ValueError(f"{host} home must be outside Git working trees")
     return home
 
 
-def update(action, rollback):
-    home = codex_home()
-    base, override = home / "AGENTS.md", home / "AGENTS.override.md"
-    custom = read(override)
-    active = override if (custom or b"").decode("utf-8-sig").strip() else base
-    changed = []
-    paths = (override, base) if action == "uninstall" else (active,)
+def update(action, rollback, host):
+    home = home_for(host)
+    base = home / FILES[host]
+    paths = [base]
+    changed, notes = [], []
+    if host == "codex":
+        paths.insert(0, home / "AGENTS.override.md")
     for path in paths:
-        before = custom if path == override else read(base)
-        after = edit(path, before or b"", action == "uninstall")
-        if after == (before or b""):
+        before = read(path)
+        raw = before or b""
+        remove = action == "uninstall" or path != base
+        original = edit(path, raw, True, host)
+        after = original
+        if action != "uninstall":
+            if path != base and original.decode("utf-8-sig").strip():
+                notes.append(f"{path} takes precedence over {base}")
+            if not remove:
+                if re.search(rb"\blocal-task-runner\b|\bltr (run|submit)\b", original, re.I):
+                    notes.append(f"Preserved existing user instructions in {path}")
+                else:
+                    after = edit(path, original, False, host)
+        if after == raw:
             continue
         if action == "check":
-            raise ValueError(f"missing or outdated global instructions in {path}, run ltr init")
-        if not home.exists():
-            home.mkdir(parents=True)
-            rollback.callback(remove_empty, home)
+            raise ValueError(f"outdated instructions in {path}, run ltr init --host {host}")
+        mkdir(home, rollback)
         if read(path) != before:
             raise ValueError(f"instructions changed during update: {path}")
         replace(path, after)
         rollback.callback(replace, path, before)
         changed.append(str(path))
-    return dict(path=str(active), changed=changed, installed=action != "uninstall")
+    return dict(path=str(base), changed=changed, notes=notes)
 
 
-def init(action):
+def init(action, host="codex"):
     with ExitStack() as rollback:
-        result = update(action, rollback)
+        items = [update(action, rollback, h) for h in (HOSTS if host == "all" else [host])]
         rollback.pop_all()
-        return result
+        return dict(host=host, path=", ".join(i["path"] for i in items), installed=action != "uninstall",
+                    changed=[p for i in items for p in i["changed"]], notes=[n for i in items for n in i["notes"]])

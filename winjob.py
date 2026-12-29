@@ -97,12 +97,37 @@ def creation_time(handle):
     return values[0].value
 
 
+ticks = api("GetTickCount64", U64)
+in_job = api("IsProcessInJob", BOOL, HANDLE, HANDLE, LPVOID)
+
+
+def host_job():
+    member = BOOL()
+    if not in_job(-1, None, c.byref(member)):
+        return "unknown"
+    if not member.value:
+        return None
+    limits = Limits()
+    if not query_job(None, 9, c.byref(limits), c.sizeof(limits), None):
+        return "unknown"
+    return "kill_on_close" if limits.flags & 0x2000 else "managed"
+
+
 def identity(pid):
     h = open_process(0x101000, False, pid)  # synchronize + query limited information
     if not h and c.get_last_error() == 87:
         return None
+    query_only = not h and c.get_last_error() == 5
+    if query_only:
+        h = open_process(0x1000, False, pid)
+        if not h and c.get_last_error() == 87:
+            return None
     check(h)
     try:
+        if query_only:
+            values = [U64() for _ in range(4)]
+            check(times(h, *(c.byref(x) for x in values)))
+            return None if values[1].value else values[0].value
         return None if wait([h], 0) else creation_time(h)
     finally:
         close(h)
@@ -161,6 +186,9 @@ class Job:
         self.cooperative_exit = False
         env.update(TEMP=str(self.tmp), TMP=str(self.tmp), TMPDIR=str(self.tmp),
                    LTR_CANCEL_FILE=str(self.cancel_file))
+        env.pop("LTR_RESULT_FILE", None)
+        if "result" in task:
+            env["LTR_RESULT_FILE"] = os.path.normpath(os.path.join(task["cwd"], task["result"]))
         env.pop("LTR_CHECKPOINT", None)
         if "checkpoint" in task:
             env["LTR_CHECKPOINT"] = os.path.normpath(os.path.join(task["cwd"], task["checkpoint"]))
@@ -179,7 +207,7 @@ class Job:
             self.tmp.mkdir()
             created_tmp = True
             self.job = check(create_job(None, None))
-            limits = Limits(flags=0x2000 | 0x200, job_memory=task["memory_mb"] * MIB)
+            limits = Limits(flags=0x2000 | 0x200 | 0x400, job_memory=task["memory_mb"] * MIB)
             check(set_job(self.job, 9, c.byref(limits), c.sizeof(limits)))
             self.port = check(create_port(-1, None, 0, 1))
             association = CompletionPort(1, self.port)
@@ -254,6 +282,7 @@ class Job:
                     total += len(chunk)
                     if total > limit and self.overflow == "terminate":
                         self.problem = "log_limit"
+                        check(terminate(self.job, 1))  # Terminate before closing the pipe.
                         break
                     if total > limit - 65536:
                         tail = (tail + chunk)[-65536:]
@@ -345,7 +374,7 @@ class Job:
         code = DWORD()
         check(exit_code(self.process, c.byref(code)))
         # Measure through the guard's observation, not delayed DB writes or pipe cleanup.
-        result = dict(exit_code=code.value, seconds=round(self.elapsed, 3), processes=stats.total,
+        result = dict(tree_exited=True, exit_code=code.value, seconds=round(self.elapsed, 3), processes=stats.total,
                       launched=time.time() - (time.monotonic() - self.started),
                       cpu_ms=round((stats.user + stats.system) / 10000, 2),
                       peak_bytes=self.query(9, Limits).peak_job, **self.logs)

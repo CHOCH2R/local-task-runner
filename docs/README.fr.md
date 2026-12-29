@@ -6,7 +6,7 @@
 
 LTR coordonne les compilations, les tests, les traitements de données et les simulations. Les tâches indépendantes avancent en parallèle. Chaque étape attend la validation de ses prérequis. La ligne de commande et la compétence Codex partagent le même journal local.
 
-**[Télécharger pour Windows · v1.3.1](https://github.com/CHOCH2R/ltr/releases/download/v1.3.1/ltr-1.3.1-windows.zip)** · [Notes de version](https://github.com/CHOCH2R/ltr/releases/latest) · [Tests et validation](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [Licence MIT](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[Télécharger pour Windows · v1.3.2](https://github.com/CHOCH2R/ltr/releases/download/v1.3.2/ltr-1.3.2-windows.zip)** · [Notes de version](https://github.com/CHOCH2R/ltr/releases/latest) · [Tests et validation](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [Licence MIT](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
 ![Les deux tâches démarrent ensemble. quick se termine vers 1 s et slow vers 5 s.](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
@@ -31,10 +31,10 @@ Nécessite **Windows 10/11 (x64)**, **CPython 3.11+ 64 bits** (`py -3` ou `pytho
 Vous préférez Git ? Une seule ligne dans PowerShell :
 
 ```powershell
-git clone --depth 1 --branch v1.3.1 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.3.2 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
-Le programme d’installation du code source actuel met à jour automatiquement les instructions globales de Codex pour votre compte. [LTR](../README.md#global-codex-instructions)
+La première installation depuis les sources sélectionne Codex par défaut. Pour choisir un autre hôte, utilisez [`install.cmd --host`](../README.md#global-codex-instructions)
 
 Par défaut, l’installation se fait dans `%LOCALAPPDATA%\local-task-runner`, ajoute `bin` au `PATH` **utilisateur** et crée une jonction NTFS dans le [dossier de compétences Codex](https://developers.openai.com/codex/skills/) sans toucher au `PATH` système, au fichier `AGENTS.md` du dépôt ni à `config.toml`. Pour un autre lecteur (`D:` ou `E:`), utilisez ces commandes à la place (choisissez un nouveau dossier privé hors projet, sans `;` ni `%`, et réutilisez ce `--root`) :
 
@@ -65,9 +65,9 @@ Si les deux tâches ont déjà fini, le premier appel renvoie les deux résultat
 
 ## Commandes
 
-Le terminal affiche du texte. Une sortie redirigée produit une ligne JSON. Choisissez le format avec `--format text` ou `--format json`. Les erreurs sont envoyées sur `stderr`. Depuis les sources sans installation, remplacez `ltr` par `python -B runner.py` (dossier d’état par défaut : `.ltr`).
+Le terminal affiche du texte. Une sortie redirigée produit une ligne JSON. Choisissez le format avec `--format text` ou `--format json`. Les erreurs sont envoyées sur `stderr`. Depuis les sources sans installation, remplacez `ltr` par `python -I -S -B -X utf8 runner.py` (dossier d’état par défaut : `.ltr`).
 
-[Référence des commandes et des champs en anglais · 1.3.1](../README.md#command-reference)
+[Référence des commandes et des champs en anglais · 1.3.2](../README.md#command-reference)
 
 ```powershell
 ltr run demo-3 example.json --brief
@@ -94,6 +94,18 @@ Si `source_truncated:true` apparaît, il manque une partie du journal d’origin
 | `ltr collect BATCH ID [ID ...]` | Confirme atomiquement les résultats terminés (`new:true` uniquement la première fois). |
 | `ltr cancel BATCH (ID ... \| --all)` | Demande l’annulation des tâches en attente ou en cours. Attendez ensuite l’état final. |
 | `ltr recover BATCH [ID ...]` | Affiche l’état complet sans confirmer (tâches terminées en premier). |
+| `ltr validate PLAN` | Valider le plan et les entrées (`inputs`) |
+| `ltr list --active`, `ltr stats` | Afficher les lots actifs et les durées |
+| `ltr gain --batch BATCH` | Estimer les économies de jetons |
+| `ltr logs BATCH ID --tail 20` | Lire la fin du journal |
+| `ltr prune --older-than 30d --dry-run` | Simuler le nettoyage |
+| `ltr audit BATCH`, `ltr export BATCH --output FILE` | Vérifier et exporter les preuves |
+| `ltr handoff --project NAME --output FILE`, `ltr reconcile FILE` | Transmettre le projet et comparer les changements |
+| `ltr cancel BATCH ID --grace 15 --wait` | Demander l’annulation et attendre la fin * |
+
+\* v1.3.2 · `install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
+
+`limits.json` · Limite les ressources partagées (`cpu_slots`, `memory_mb`, `resources`).
 
 - Hors `run`, le code de sortie `0` confirme le traitement de la requête : vérifiez toujours `state`.
 - `submit --wait` et `wait_any` gèrent `--merge-ms` (200 ms par défaut) ; toutes les attentes acceptent `--timeout` en secondes (`timed_out:true` coupe seulement l’attente client).
@@ -111,7 +123,7 @@ Seul `status` (`"success"`) est requis. Le chemin doit être relatif, unique, sa
 
 ## Écrire votre propre plan
 
-Enregistrez un JSON UTF-8 (ou passez `-` sur stdin) en déclarant les prérequis d’abord :
+Enregistrez un JSON UTF-8 ou utilisez `-` sur stdin. `after` définit l’ordre des tâches.
 
 ```json
 {

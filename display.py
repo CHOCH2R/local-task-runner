@@ -430,6 +430,8 @@ def render(args, data):
     elif cmd == "validate-result":
         lines = ["Valid result" + ("  /  " + data["task"] if data["task"] else ""),
                  f"Reported checks  {data['checks']}"]
+        if data.get("reports"):
+            lines.append(f"Reports  {data['reports']}")
     elif cmd == "schema":
         lines = [f"{args.kind.capitalize()} fields"]
         if args.kind == "plan":
@@ -492,13 +494,18 @@ def render(args, data):
         status = "Installed" if data["installed"] else "Removed"
         if not data["changed"]:
             status = "Up to date" if data["installed"] else "Already absent"
-        lines = [f"Global Codex instructions  /  {status}", *(data["changed"] or [data["path"]])]
+        lines = [f"Global {data['host']} instructions  /  {status}", *(data["changed"] or [data["path"]]), *data["notes"]]
     else:
         lines = workflow(data, cmd == "recover")
         if data.get("receipt_error"):
             lines.append("Receipt failed  " + data["receipt_error"])
         elif data.get("receipt"):
             lines.append("Receipt  " + data["receipt"])
+    if data.get("execution"):
+        state = "Previous result" if data.get("execution") == "replayed" else "Existing batch"
+        lines.insert(0, state + "  |  No new execution. Use a fresh batch ID to rerun.")
+    if data.get("host_job"):
+        lines.insert(0, "Host-managed process  |  Closing the host may interrupt this batch.")
     if cmd != "gain" and data.get("skipped"):
         lines.append("Skipped  " + counts(data["skipped"]))
     return text_report(lines, highlight=cmd == "gain")

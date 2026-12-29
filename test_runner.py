@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent
 
 
 def task(key, code, **settings):
-    return dict(id=key, argv=[sys.executable, "-B", "-c", code], **settings)
+    return dict(id=key, argv=[sys.executable, "-S", "-B", "-c", code], **settings)
 
 
 def sleep(key, seconds, **settings):
@@ -51,7 +51,7 @@ class Integration(unittest.TestCase):
 
     def start(self, cmd, *args, data=None):
         batch = [] if cmd in ("list", "prune", "stats", "validate", "gain", "usage") else ["test"]
-        p = subprocess.Popen([sys.executable, "-B", ROOT / "runner.py", cmd, *batch, *args],
+        p = subprocess.Popen([sys.executable, "-S", "-B", ROOT / "runner.py", cmd, *batch, *args],
                              cwd=self.root, env=self.env, stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         if data:
@@ -173,7 +173,7 @@ class Integration(unittest.TestCase):
             task("skip", "open('oops','w')", after=["failure"]),
             task("digest", "pass", artifacts={"out": "0"*64}, after=["use"]),
             task("missing", "pass", artifacts={"missing": None}),
-            task("ask", "exit(42)", decision_exit=42),
+            task("ask", "raise SystemExit(42)", decision_exit=42),
             task("log", "import sys; sys.stdout.buffer.write(b'x'*2000000)"),
             task("memory", "x=bytearray(160*1024*1024)"),
         ], parallel=3, memory_mb=64, log_mb=1, log_overflow="terminate")
@@ -294,7 +294,7 @@ class Integration(unittest.TestCase):
         # A second, incomplete batch must contribute neither bytes nor replies to the subset.
         gate = task("busy", "import pathlib,time\nwhile not pathlib.Path('release').exists(): time.sleep(.02)",
                     timeout=30)
-        client = subprocess.run([sys.executable, "-B", ROOT / "runner.py", "run", "other", "-",
+        client = subprocess.run([sys.executable, "-S", "-B", ROOT / "runner.py", "run", "other", "-",
                                  "--timeout", "0"], cwd=self.root, env=self.env, capture_output=True,
                                 input=json.dumps(dict(tasks=[gate])).encode(), timeout=15)
         self.assertEqual(client.returncode, 3, client.stderr)
@@ -426,6 +426,32 @@ class Integration(unittest.TestCase):
         path.unlink()
         self.assertEqual(self.run_cli("run", "--brief")["collected_now"], 1)
 
+    def test_generated_dag(self):
+        exe = Path(os.environ["SystemRoot"]) / "System32/whoami.exe"
+        source = ("import shutil,pathlib; pathlib.Path('build').mkdir(); "
+                  f"shutil.copyfile({str(exe)!r},'build/app.exe');open('build/in','w').write('ok')")
+        plan = dict(tasks=[dict(id="run", argv=[r".\APP.exe"], cwd="BUILD", after=["build"], inputs=["IN"]),
+                           task("build", source, artifacts={"build/app.exe": None, "build/in": None},
+                                fresh_artifacts=True)])
+        self.run_cli("validate", "-", data=plan)
+        self.assertEqual(self.run_cli("run", "-", "--brief", data=plan)["state"], "succeeded")
+        self.assertEqual(self.run_cli("run", "-", "--brief", data=plan)["execution"], "replayed")
+        self.assertTrue(self.run_cli("audit", "--strict")["batches"][0]["complete"])
+        (self.root / "build/in").write_text("different")
+        p = self.start("audit", "--strict")
+        out, err = p.communicate(timeout=15)
+        self.assertEqual(p.returncode, 1, err)
+        self.assertIn("generated_input", out)
+
+    def test_failed_check_evidence(self):
+        code = (f"import sys; sys.path.insert(0,{str(ROOT)!r}); from ltr import Result\n"
+                "with Result('report') as r:\n r.metric('rows',42)\n r.check('ready',False)")
+        self.run_cli("run", "-", "--brief", error=True, data=dict(tasks=[
+            task("build", code, result="report", required_checks=["ready"]), task("run", "pass", after=["build"])]))
+        doc = json.loads((self.folder / "receipt.json").read_bytes())
+        self.assertEqual([t["state"] for t in doc["tasks"]], ["invalid_result", "blocked"])
+        self.assertEqual(doc["tasks"][0]["result"]["metrics"], {"rows": 42})
+
     def test_v1_rejoin(self):
         tasks = [task("one", "print(1)", cwd=str(self.root))]
         self.run_cli("run", "-", "--brief", data=dict(tasks=tasks))
@@ -477,7 +503,7 @@ class Integration(unittest.TestCase):
         gain = self.run_cli("gain", "--project", "rtl", "--by-project")
         self.assertEqual(gain["by_command"]["logs"]["calls"], 1)
         self.assertEqual(gain["groups"]["rtl"]["calls"], 2)
-        out = subprocess.check_output([sys.executable, "-B", ROOT / "runner.py", "logs", "test", "read",
+        out = subprocess.check_output([sys.executable, "-S", "-B", ROOT / "runner.py", "logs", "test", "read",
                                        "--format", "text"], cwd=self.root, env=self.env, timeout=15)
         self.assertIn("中文\\u001b[2J", out.decode("utf-8"))
         self.assertTrue(out.endswith(b"\r\n"))
@@ -494,7 +520,9 @@ class Integration(unittest.TestCase):
         while not (self.root / "ready").exists():
             self.assertLess(time.monotonic(), deadline)
             time.sleep(.02)
-        self.run_cli("cancel", "pilot", "--grace", "10")
+        cancel = self.run_cli("cancel", "pilot", "--grace", "10", "--wait")
+        self.assertFalse(cancel["active"])
+        self.assertIsNone(cancel["tasks"][0]["consumed"])
         self.assertEqual(self.run_cli("run", error=True), "")
         tasks = {t["id"]: t for t in self.run_cli("recover")["tasks"]}
         self.assertEqual(tasks["pilot"]["state"], "cancelled")
@@ -648,7 +676,7 @@ class Integration(unittest.TestCase):
         # explain covers all real failure/diagnostic states.
         for st in ("check_unavailable", "disk_limit", "log_limit", "launch_error",
                    "invalid_checkpoint", "unrecovered", "log_error:28"):
-            out = subprocess.check_output([sys.executable, "-B", ROOT / "runner.py", "explain", st],
+            out = subprocess.check_output([sys.executable, "-S", "-B", ROOT / "runner.py", "explain", st],
                                           cwd=self.root, env=self.env, timeout=15)
             self.assertEqual(json.loads(out)["state"], st)
         # launch_error cleans temp/logs and keeps gain tracked_complete, and receipt omits internal grace.
@@ -673,7 +701,7 @@ class Integration(unittest.TestCase):
         corrupt.mkdir()
         (corrupt / "state.db").write_bytes(b"not-sqlite")
         proj_audit = json.loads(subprocess.check_output(
-            [sys.executable, "-B", ROOT / "runner.py", "audit", "--project", "p1", "--all"],
+            [sys.executable, "-S", "-B", ROOT / "runner.py", "audit", "--project", "p1", "--all"],
             cwd=self.root, env=self.env, timeout=15))
         self.assertEqual(proj_audit["unknown"], ["corrupt"])
         self.wait_for_supervisor()

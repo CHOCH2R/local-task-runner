@@ -37,7 +37,7 @@ def artifact_path(value):
     return path
 
 
-def validate(doc, task=None):
+def validate_structure(doc, task=None):
     require(isinstance(doc, dict) and doc.keys() <= RESULT_FIELDS.keys()
             and doc.get("status") == "success", "invalid result status or fields")
     for key in ("metrics", "checks"):
@@ -49,10 +49,7 @@ def validate(doc, task=None):
                         for v in data.values()),
                     "expected flat, finite numeric metrics")
         else:
-            if not all(v is True for v in data.values()):
-                raise CheckFailure("result check failed")
-            if task and not data.keys() >= set(task.get("required_checks", ())):
-                raise CheckFailure("missing required check")
+            require(all(type(v) is bool for v in data.values()), "checks must be booleans")
     outputs = doc.get("artifacts", [])
     require(isinstance(outputs, list), "invalid or undeclared result artifact")
     declared = {artifact_path(k) for k in task.get("artifacts", ())} if task is not None else None
@@ -62,6 +59,16 @@ def validate(doc, task=None):
         require(norm not in seen and (declared is None or norm in declared),
                 "invalid or undeclared result artifact")
         seen.add(norm)
+    return doc
+
+
+def validate(doc, task=None):
+    validate_structure(doc, task)
+    checks = doc.get("checks", {})
+    if not all(checks.values()):
+        raise CheckFailure("result check failed")
+    if task and not checks.keys() >= set(task.get("required_checks", ())):
+        raise CheckFailure("missing required check")
     return doc
 
 
@@ -75,8 +82,13 @@ def read_result_evidence(path, task=None):
                 "result file has multiple hard links or changed")
         raw = stream.read(65537)
     require(len(raw) <= 65536, "result exceeds 64 KiB")
-    report = validate(json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_fields), task)
-    return report, hashlib.sha256(raw).hexdigest()
+    report = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_fields)
+    digest = hashlib.sha256(raw).hexdigest()
+    try:
+        return validate(report, task), digest
+    except CheckFailure as exc:
+        exc.report, exc.digest = report, digest
+        raise
 
 
 def read_result(path, task=None):
@@ -84,7 +96,7 @@ def read_result(path, task=None):
 
 
 class Result:
-    """Publish a fresh report only when the block and all checks succeed."""
+    """Publish valid reports including failed checks. LTR gates downstream work."""
     def __init__(self, path):
         self.path = Path(path)
         self.doc = dict(status="success", checks={}, metrics={}, artifacts=[])
@@ -105,7 +117,10 @@ class Result:
 
     def __exit__(self, exc_type, exc, tb):
         if exc_type is None:
-            raw = json.dumps(validate(self.doc), separators=(",", ":")).encode()
+            raw = json.dumps(validate_structure(self.doc), separators=(",", ":")).encode()
             require(len(raw) <= 65536, "result exceeds 64 KiB")
             with self.path.open("xb") as out:
                 out.write(raw)
+            managed = os.getenv("LTR_RESULT_FILE")
+            if not managed or Path(managed) != self.path.absolute():
+                validate(self.doc)  # Standalone producers still signal failed checks.

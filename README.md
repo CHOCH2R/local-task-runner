@@ -4,9 +4,9 @@
 
 **Run Windows jobs in parallel, wait locally and resume a batch after a disconnect.**
 
-`ltr` runs independent jobs in parallel, starts dependent work when its checks pass, and keeps logs and results on disk. Use it from a shell or as a Codex skill. No service, account, API key, admin rights or third-party packages are required for the runner.
+`ltr` runs independent jobs in parallel, starts dependent work when its checks pass, and keeps logs and results on disk. Use it from a shell, Codex, Antigravity or Claude Code. No service, account, API key, admin rights or third-party packages are required for the runner.
 
-**[Download for Windows · v1.3.1](https://github.com/CHOCH2R/ltr/releases/download/v1.3.1/ltr-1.3.1-windows.zip)** · [![CI](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml/badge.svg)](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml) · [Release notes](https://github.com/CHOCH2R/ltr/releases/latest) · [Benchmarks & Validation](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT License](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[Download for Windows · v1.3.2](https://github.com/CHOCH2R/ltr/releases/download/v1.3.2/ltr-1.3.2-windows.zip)** · [![CI](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml/badge.svg)](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml) · [Release notes](https://github.com/CHOCH2R/ltr/releases/latest) · [Benchmarks & Validation](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT License](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
 ![The quick job finishes after about one second. The slow job continues to five seconds.](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
@@ -60,16 +60,24 @@ Requires **Windows 10/11 (x64)**, **64-bit CPython 3.11+** (`py -3` or `python.e
 To install from Git, use PowerShell to check out the release first.
 
 ```powershell
-git clone --depth 1 --branch v1.3.1 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.3.2 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
 By default, `install.py` installs into `%LOCALAPPDATA%\local-task-runner`, appends `bin` to your **user** `PATH`, and creates an NTFS junction in your [Codex user skills directory](https://developers.openai.com/codex/skills/). It never touches system `PATH`, repository `AGENTS.md`, or `config.toml`.
 
 ### Global Codex instructions
 
-The v1.3.1 installer adds or updates one `LTR_START` / `LTR_END` block during install or upgrade. The block directs long-running local work to the skill and favors blocking waits. New sessions read it from `%CODEX_HOME%\AGENTS.md` (default `~/.codex/AGENTS.md`) or the nonempty global `AGENTS.override.md` when present. Keep this directory outside Git working trees and use the same profile for upgrades and removal.
+LTR v1.3.2 supports `install.cmd --host codex`, `antigravity`, `claude`, `all` or `cli`. The first install defaults to Codex. Omitting the flag on upgrade preserves your selection. An explicit selection replaces it. The CLI-only mode registers no host instructions or skills.
 
-Use `ltr init --check` to verify the block, `ltr init` to refresh it and `ltr init --remove` to remove it. Scope is always global, even without `--global`. The installer also verifies the block on `check` and removes it on uninstall. Keep custom instructions outside the markers. Resolve duplicate, incomplete or nested markers manually.
+| Host | Instructions | When to wait |
+|---|---|---|
+| Codex | `~/.codex/AGENTS.md` | Prefer one blocking call if native completion events are unavailable. |
+| Antigravity | `~/.gemini/GEMINI.md` | Prefer native background commands. Use LTR for shared limits, validation, cleanup and recovery. |
+| Claude Code | `~/.claude/CLAUDE.md` | Prefer native shell jobs when enabled. Use a blocking call if necessary. |
+
+Use `ltr init --host antigravity --check` to inspect instructions, omit `--check` to refresh or use `--remove` to remove the managed block. Handwritten LTR rules take precedence. A user override can hide Codex's main file. The installer registers a common skill under `~/.agents/skills`, `~/.gemini/config/skills` or `~/.claude/skills` for the selected hosts. Profiles can be relocated using `CODEX_HOME`, `LTR_GEMINI_HOME`, `CLAUDE_CONFIG_DIR` and the Codex skill directory via `LTR_SKILLS_HOME`. Keep the same paths on upgrade and removal.
+
+Use a single `ltr --home` across clients. A source checkout and an installed command have separate defaults. A `host_job` warning means host lifetime may constrain the supervisor. Keep the approved hosting session open, especially for `kill_on_close`. Use native background notifications with `submit --wait` and `wait_any` if early results affect decisions. Collect handled IDs before waiting again.
 
 For a custom location, choose a new private directory outside your repositories. Avoid `;` and `%` in the path. Run these commands from the extracted release and keep using the same `--root` for checks, upgrades and removal.
 
@@ -138,7 +146,7 @@ Use `stats` to spot many short single-task batches. `gain` separates generated r
 
 ## Command reference
 
-Commands show readable summaries and tables in a terminal. Pipes and redirected stdout keep the original single-line JSON. Use `ltr gain --format json` for machine output in a terminal or `ltr gain --format text` to save a readable report. The same option works on every public subcommand and on `benchmark.py`. Invalid requests, including argument errors, print one JSON object with `error` and `message` on stderr and exit 1. Help, version and home use plain text. Running straight from a source checkout? Swap `ltr` for `python -B runner.py` (note that source checkouts default to `.ltr` instead of the installed `state` folder).
+Commands show readable summaries and tables in a terminal. Pipes and redirected stdout keep the original single-line JSON. Use `ltr gain --format json` for machine output in a terminal or `ltr gain --format text` to save a readable report. The same option works on every public subcommand and on `benchmark.py`. Invalid requests, including argument errors, print one JSON object with `error` and `message` on stderr and exit 1. Help, version and home use plain text. Running straight from a source checkout? Swap `ltr` for `python -I -S -B -X utf8 runner.py` (note that source checkouts default to `.ltr` instead of the installed `state` folder).
 
 
 ### Run and rejoin a batch
@@ -218,7 +226,7 @@ ltr gain --encoding o200k_base --since 7d
 ```
 
 - `gain --batch` uses the batch encoding. A cross-batch `gain` uses bytes/4 unless you select an encoding, which limits the report to matching batches. An existing batch cannot switch encodings. Historical replies cannot be reconstructed from byte counts.
-- Each complete stdout, stderr and CLI reply is counted separately as ordinary text. Only counts and diagnostics are stored. The optional local helper adds latency and has a 10-second budget per invocation. Detached tasks may be counted on demand from retained logs. Querying `gain` remains read-only.
+- Each complete stdout, stderr and CLI reply is counted separately as ordinary text. Only counts and diagnostics are stored. The optional local helper adds latency and has a 10-second budget per invocation. Detached tasks may be counted on demand from retained logs. `gain` groups pending counts into bounded requests and is read-only by default. Use `gain --encoding cl100k_base --cache-counts` to persist successful counts for batches already using that encoding. Failed checks and raw logs are never cached by this option.
 - A missing or invalid vocabulary, unreadable or truncated logs, NUL bytes, invalid UTF-8, or more than 4 MiB per stream or reply can leave missing counts. Inspect `token_errors`, `tracked_complete` and `skipped`. Missing measurements leave net savings null. Use a fresh batch to retry a missed reply measurement. Tokenization still cannot establish actual billed savings.
 
 ### What success means
@@ -243,9 +251,20 @@ If a task writes a machine-readable JSON report (say `result.json`), declare `"r
 - Caps: 64 KiB max, up to 128 finite numeric `metrics` and 128 boolean `checks` (all `true`), keys 1–64 chars (`a-z`, `A-Z`, `0-9`, `_`, `.`, `-`). Duplicate keys, unknown fields, failed checks, or undeclared artifact names trigger `invalid_result` and block downstream tasks.
 - All plan `artifacts` are still verified independently. Validated snapshots are only returned when you explicitly pass `--results` to `run` or `summary`—only request them where disclosure is appropriate.
 
+### Execution and evidence in v1.3.2
+
+[Local performance checks](VALIDATION.md) timed shared-input and report validation at 12.26–14.94× the earlier speed in three specific cases. Executing four short tasks took about the same time.
+
+- `execution: replayed` means an existing terminal batch was read. `rejoined` means work was active on entry. Neither starts new work. After an edit, run with a fresh ID. Omit the plan to rejoin after a policy change.
+- `cancel BATCH ID --grace 15 --wait --timeout 30` waits only for selected tasks without collecting. Exit 3 means work remains active. Verify terminal states and checkpoints before deleting files.
+- `audit BATCH --strict` exits 1 for missing or inconsistent evidence, 3 for active or uncertain ownership, and 0 for complete coverage. A failed task can have complete evidence. Single-batch audit and export replies count toward gain. Project-wide replies have no single batch owner.
+- `validate-result FILE --plan PLAN --task ID` checks the selected report contract without launch preflight. Use `validate-result --plan PLAN --all` to check every declared report in its task directory. It stops on the first invalid file. Use `validate` for the complete launch plan. A managed Python report with false checks retains metrics and a digest in the receipt, yields `invalid_result` and blocks dependents. `verified` counts tasks passing mandatory checks. `artifacts_passed` and `result_passed` count separate gates.
+- To consume a generated file, use `after`, declare the file in the producer's `artifacts` with `fresh_artifacts: true`, and reference it in the consumer's `inputs` or by explicit executable path, e.g. `.\\build\\sim.exe` in JSON. The consumer may use a directory created for that artifact. Launch checks the producer digest. Existing inputs shared by tasks are hashed once per plan and again before each launch.
+- `cpu_slots` requires an applicable host or group limit. For literal shell-sensitive log filters, use `logs BATCH ID --match-file needle.txt` with one UTF-8 line. For shell-sensitive arguments use the direct Python entry `python -I -S -B -X utf8 .\runner.py` from the checkout or pass the installed `app` directory instead of `runner.py`. Check `--home` before switching.
+
 ## Writing your own plan
 
-Save a UTF-8 JSON file (or pipe JSON with `-`). List prerequisites before dependents. Duplicate JSON fields are rejected. Validation checks current paths and plan constraints, without running commands or predicting the contents of future outputs.
+Save a UTF-8 JSON file (or pipe JSON with `-`). Tasks may appear in either order. Cycles and unknown dependencies are rejected. Duplicate JSON fields are rejected. Validation checks current paths and plan constraints, without running commands or predicting the contents of future outputs.
 
 ```json
 {

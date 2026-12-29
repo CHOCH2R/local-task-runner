@@ -33,7 +33,7 @@ foreach ($stage in (Get-Content -LiteralPath stages.json -Raw | ConvertFrom-Json
             throw "Worker timed out"
         }
         foreach ($side in 'stdout','stderr') {
-            [IO.File]::WriteAllText("$id.$side", $running[$id][$side].Result)
+            [IO.File]::WriteAllText((Join-Path $PWD "$id.$side"), $running[$id][$side].Result)
         }
         if ($job.ExitCode -ne 0) {
             $state = 'failed'

@@ -3,7 +3,9 @@ from collections import Counter
 from contextlib import closing
 import hashlib
 import json
+import msvcrt
 import os
+import stat
 from pathlib import Path
 import re
 import sqlite3
@@ -23,8 +25,21 @@ def units(value):
     return value
 
 
+def local_file(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise ValueError(f"expected a regular coordination file: {path}")
+
+
 def policy(root, unique_fields):
     path = root / "limits.json"
+    local_file(path)
+    local_file(root / "reservations.db")
+    local_file(root / "reservations.lock")
     try:
         settings = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_fields)
     except FileNotFoundError:
@@ -59,6 +74,8 @@ def demand(task, group, limits):
         if not scoped:
             raise ValueError("resource_group missing from limits.json")
         needs.update(scoped)
+    if "cpu_slots" in task and not any(k.split("/")[-1] == "cpu_slots" for k in needs):
+        raise ValueError(f"{task['id']}: cpu_slots requires a host or group cpu_slots limit in limits.json")
     if not isinstance(task.get("resources", {}), dict):
         raise ValueError("resources must map names to quantities")
     for resource, amount in task.get("resources", {}).items():
@@ -91,44 +108,79 @@ class Pool:
     def __init__(self, folder, limits, root=None):
         self.path = (root or folder.parent) / "reservations.db"
         # An opaque per-supervisor namespace prevents collisions across private homes.
-        self.batch = os.urandom(16).hex()
+        self.batch = "v2-" + os.urandom(16).hex()
+        self.lock = None
         self.limits = limits
         self.pid = os.getpid()
         self.born = winjob.identity(self.pid)
         self.held = set()
         self.retired = set()
+        self.contended = False
 
     def acquire(self, key, needs):
         if not needs:
             return True
+        if self.contended:
+            return False
         try:
             return self._reserve(key, needs)
         except sqlite3.OperationalError as exc:
             if not contention(exc):
                 raise
+            self.contended = True
             return False
 
+    def _owner_lock(self, batch):
+        # Only an opaque slot is shared. Windows releases it on process exit.
+        path = self.path.with_suffix(".lock")
+        local_file(path)
+        lock = path.open("a+b" if batch == self.batch else "r+b")
+        try:
+            lock.seek(int(batch[3:10], 16))
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            return lock
+        except BaseException:
+            lock.close()
+            raise
+
+    def _alive(self, batch, pid, born):
+        try:
+            return winjob.identity(pid) == born
+        except PermissionError:
+            if not re.fullmatch("v2-[a-f0-9]{32}", batch):
+                return True
+            try:
+                self._owner_lock(batch).close()
+            except OSError:
+                return True
+            return False
+
+    def close(self):
+        if self.lock is not None:
+            self.lock.close()
+            self.lock = None
+
     def _reserve(self, key, needs):
-        with closing(sqlite3.connect(self.path, timeout=0)) as db, db:
+        local_file(self.path)
+        with closing(sqlite3.connect(self.path, timeout=0.05)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("""CREATE TABLE IF NOT EXISTS lease (
                 batch TEXT, task TEXT, pid INTEGER, born INTEGER, demand TEXT,
                 PRIMARY KEY(batch, task))""")
             used = Counter()
             alive = {}
-            for pid, born, request in list(db.execute("SELECT pid,born,demand FROM lease")):
-                owner = pid, born
+            for batch, pid, born, request in list(db.execute("SELECT batch,pid,born,demand FROM lease")):
+                owner = batch, pid, born
                 if owner not in alive:
-                    try:
-                        alive[owner] = winjob.identity(pid) == born
-                    except PermissionError:
-                        alive[owner] = True
+                    alive[owner] = self._alive(*owner)
                     if not alive[owner]:
-                        db.execute("DELETE FROM lease WHERE pid=? AND born=?", owner)
+                        db.execute("DELETE FROM lease WHERE batch=? AND pid=? AND born=?", owner)
                 if alive[owner]:
                     used.update(json.loads(request))
             if any(used[k] + n > self.limits.get(k, 1) for k, n in needs.items()):
                 return False
+            if self.lock is None:
+                self.lock = self._owner_lock(self.batch)
             db.execute("INSERT INTO lease VALUES (?,?,?,?,?)",
                        (self.batch, self._task(key), self.pid, self.born, json.dumps(needs)))
         self.held.add(key)
@@ -146,6 +198,7 @@ class Pool:
         if not self.retired:
             return
         try:
+            local_file(self.path)
             with closing(sqlite3.connect(self.path, timeout=0)) as db, db:
                 db.executemany("DELETE FROM lease WHERE batch=? AND task=? AND pid=? AND born=?",
                                [(self.batch, self._task(k), self.pid, self.born) for k in self.retired])
@@ -155,6 +208,8 @@ class Pool:
             return  # Still reserved. On supervisor exit, the next claimant reaps it.
         self.held.difference_update(self.retired)
         self.retired.clear()
+        if not self.held:
+            self.close()
 
 
 def contention(exc):
