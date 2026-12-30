@@ -1,0 +1,36 @@
+{"command": "list --limit 5", "pair": 0, "side": 0, "seconds": 0.74854, "size": 1386, "same_output": true}
+{"command": "list --limit 5", "pair": 0, "side": 1, "seconds": 0.74941, "size": 1386, "same_output": true}
+{"command": "list --limit 5", "pair": 1, "side": 1, "seconds": 0.78113, "size": 1386, "same_output": true}
+{"command": "list --limit 5", "pair": 1, "side": 0, "seconds": 0.75758, "size": 1386, "same_output": true}
+{"command": "list --limit 5", "pair": 2, "side": 0, "seconds": 0.71542, "size": 1386, "same_output": true}
+{"command": "list --limit 5", "pair": 2, "side": 1, "seconds": 0.75685, "size": 1386, "same_output": true}
+{"command": "stats", "pair": 0, "side": 0, "seconds": 1.68542, "size": 763, "same_output": true}
+{"command": "stats", "pair": 0, "side": 1, "seconds": 0.92091, "size": 763, "same_output": true}
+{"command": "stats", "pair": 1, "side": 1, "seconds": 0.85228, "size": 763, "same_output": true}
+{"command": "stats", "pair": 1, "side": 0, "seconds": 1.62946, "size": 763, "same_output": true}
+{"command": "stats", "pair": 2, "side": 0, "seconds": 1.71796, "size": 763, "same_output": true}
+{"command": "stats", "pair": 2, "side": 1, "seconds": 0.79449, "size": 763, "same_output": true}
+{"command": "gain", "pair": 0, "side": 0, "seconds": 2.9247, "size": 3513, "same_output": true}
+{"command": "gain", "pair": 0, "side": 1, "seconds": 1.30986, "size": 3513, "same_output": true}
+{"command": "gain", "pair": 1, "side": 1, "seconds": 1.37824, "size": 3513, "same_output": true}
+{"command": "gain", "pair": 1, "side": 0, "seconds": 2.99678, "size": 3513, "same_output": true}
+{"command": "gain", "pair": 2, "side": 0, "seconds": 2.91637, "size": 3513, "same_output": true}
+{"command": "gain", "pair": 2, "side": 1, "seconds": 1.27815, "size": 3513, "same_output": true}
+{"command": "--home", "pair": 0, "side": 0, "seconds": 0.28935, "size": 39, "same_output": true}
+{"command": "--home", "pair": 0, "side": 1, "seconds": 0.13418, "size": 39, "same_output": true}
+{"command": "--home", "pair": 1, "side": 1, "seconds": 0.13312, "size": 39, "same_output": true}
+{"command": "--home", "pair": 1, "side": 0, "seconds": 0.28918, "size": 39, "same_output": true}
+{"command": "--home", "pair": 2, "side": 0, "seconds": 0.36039, "size": 39, "same_output": true}
+{"command": "--home", "pair": 2, "side": 1, "seconds": 0.15283, "size": 39, "same_output": true}
+{"command": "stats --daily --by-project", "pair": 0, "side": 0, "seconds": 1.64033, "size": 15998, "same_output": true}
+{"command": "stats --daily --by-project", "pair": 0, "side": 1, "seconds": 0.90971, "size": 15998, "same_output": true}
+{"command": "stats --daily --by-project", "pair": 1, "side": 1, "seconds": 0.89061, "size": 15998, "same_output": true}
+{"command": "stats --daily --by-project", "pair": 1, "side": 0, "seconds": 1.70656, "size": 15998, "same_output": true}
+{"command": "stats --daily --by-project", "pair": 2, "side": 0, "seconds": 1.72755, "size": 15998, "same_output": true}
+{"command": "stats --daily --by-project", "pair": 2, "side": 1, "seconds": 0.94432, "size": 15998, "same_output": true}
+{"command": "gain --since 7d", "pair": 0, "side": 0, "seconds": 3.28748, "size": 3533, "same_output": true}
+{"command": "gain --since 7d", "pair": 0, "side": 1, "seconds": 1.33898, "size": 3533, "same_output": true}
+{"command": "gain --since 7d", "pair": 1, "side": 1, "seconds": 1.37851, "size": 3533, "same_output": true}
+{"command": "gain --since 7d", "pair": 1, "side": 0, "seconds": 2.93004, "size": 3533, "same_output": true}
+{"command": "gain --since 7d", "pair": 2, "side": 0, "seconds": 3.01366, "size": 3533, "same_output": true}
+{"command": "gain --since 7d", "pair": 2, "side": 1, "seconds": 1.28714, "size": 3533, "same_output": true}

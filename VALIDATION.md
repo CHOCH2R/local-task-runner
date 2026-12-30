@@ -2,6 +2,36 @@
 
 [English guide](README.md) · [中文指南](docs/README.zh-CN.md) · [v1.1.0](https://github.com/CHOCH2R/ltr/releases/tag/v1.1.0)
 
+## Core contracts and command latency
+
+Compared with [8ae74b4](https://github.com/CHOCH2R/ltr/commit/8ae74b40e08e5097785268ddd4ab3e10ab142d5d) on Windows x64 with CPython 3.11.9. Each row shows the median of three timings per side, alternating order by pair. Ratios divide baseline median by candidate median. Timings include a fresh `python -I -S -B runner.py` process, command handling and reply delivery. They exclude the installed launcher and model time. The local machine was also running integration tests during part of the comparison. Small differences should be treated as noise.
+
+| CLI scenario | Baseline (s) | Candidate (s) | Ratio |
+|---|---:|---:|---:|
+| Single empty Python worker via `exec` | 0.82876 | 0.83438 | 0.99× |
+| Root failure with 255 descendants | 3.95199 | 1.01115 | 3.91× |
+| `summary --brief` for 256 tasks | 0.31867 | 0.30581 | 1.04× |
+| Shared-input `audit --strict` | 42.77140 | 0.63668 | 67.18× |
+
+[Driver](bench/commands.py) · [Paired observations](bench/results/commands.jsonl) · [Regression contracts](docs/contracts.md)
+
+The audit fixture has 256 real readers of one 256 MiB file. The measured command rechecks 512 logs and 256 input bindings. Within one audit it now reads the shared file once, reducing input hashing from 64 GiB to 256 MiB. The workload setup and launch-time digest checks are outside the audit timing. After timing, changing one input byte and one log produced all 257 expected findings and exit 1 on both versions. The ratio depends on how much input data tasks share.
+
+The blocked DAG runs only its failing root. Both versions acknowledge 256 terminal results. The candidate commits newly blocked descendants with the root. In a separate local observation of 255 related tasks plus an independent peer, a SQLite reader sampled 0 then 255 terminal related rows on failure. When a leaf was also explicitly cancelled, the samples were 1 then 255. The peer succeeded in both cases.
+
+### Read-only command sample
+
+| CLI scenario | Baseline (s) | Candidate (s) | Ratio |
+|---|---:|---:|---:|
+| `list --limit 5` | 0.74854 | 0.75685 | 0.99× |
+| `stats` | 1.68542 | 0.85228 | 1.98× |
+| `gain` | 2.92470 | 1.30986 | 2.23× |
+| `--home` | 0.28935 | 0.13418 | 2.16× |
+| `stats --daily --by-project` | 1.70656 | 0.90971 | 1.88× |
+| `gain --since 7d` | 3.01366 | 1.33898 | 2.25× |
+
+[Timing records](bench/results/history.jsonl) cover one local history with 1,576 batch directories. Both source clients read the same state directory, using default JSON through a pipe. All six replies for each command matched byte for byte. The records omit paths, digests and reply content. To repeat on your own stable history, alternate the two clients with the same absolute `LTR_HOME`, compare stdout and time the entire process. History sizes, storage and time windows vary. The reports still scan the directories. No permanent index or service was added.
+
 ## v1.3.4 rebuild · agent planning cost
 
 Can an agent set up a gated batch without reading LTR source? We ran the same rejection workload with the [original v1.3.4 payload](https://github.com/CHOCH2R/ltr/commit/bccdcbe44e1e840691f4722f7be54b9ba5371140) and the revised candidate. Both used a local copy of the real installer payload, a matching project Skill, and a prompt explicitly naming the tool and Skill location. The agent chose its own invocation. Each session used gpt-6.1-terra high to process two 12-million-row shards, find the invalid row in a validator with exit code zero, and prevent publication.

@@ -351,6 +351,41 @@ def count_pending(group, encoding, persist, skipped):
         yield folder, batch, rows, outputs, calls
 
 
+def read_meter(folder, batch, rows, args):
+    """Read one matching meter. The aggregator alone updates totals and token caches."""
+    path = folder / "gain.db"
+    encoding = args.encoding
+    try:
+        incomplete = os.path.lexists(folder / "gain.incomplete")
+        if incomplete or not path.is_file() or linked(path) or path.lstat().st_nlink != 1:
+            return dict(meter_error="incomplete" if incomplete else "unmetered")
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=3)) as db:
+            db.execute("BEGIN")
+            recorded = meter_encoding(db)
+            if args.batch and encoding is None:
+                encoding = recorded
+            if encoding and recorded != encoding:
+                return dict(meter_error="different_encoding")
+            fields = "tokens,reason" if encoding else "NULL,NULL"
+            outputs = {k: (p, t, e) for k, p, t, e in db.execute(
+                "SELECT id,program," + fields + " FROM output")}
+            # Keep only command totals in memory. Count polling intervals per
+            # call before summing, since each wait has a separate deadline.
+            interval = (args.poll_seconds or 1) * 1000
+            extra = "sum(tokens),reason" if encoding else "NULL,NULL"
+            group = "command,reason" if encoding else "command"
+            calls = list(db.execute(f"""
+                SELECT command, count(*), sum(returned), {extra},
+                       sum(CASE WHEN wait_ms > 0 THEN (wait_ms - 1) / ? ELSE 0 END)
+                FROM call GROUP BY {group}""", (interval,)))
+            if outputs.keys() != {r["id"] for r in rows}:
+                raise sqlite3.DatabaseError("meter task mismatch")
+    except (OSError, sqlite3.Error):
+        return dict(meter_error="unreadable_meter", meter_encoding=encoding)
+    binding = (batch["receipt_digest"], batch["receipt_size"]) if "receipt_digest" in batch else None
+    return dict(meter=(encoding, outputs, calls), receipt_status=receipt_status(folder, binding))
+
+
 def gain(batches, args, skipped):
     programs, commands = defaultdict(Counter), defaultdict(Counter)
     encoding = args.encoding
@@ -367,39 +402,14 @@ def gain(batches, args, skipped):
         group_rows = []
         pending_bytes = 0
         for folder, batch, rows in batches:
-            path = folder / "gain.db"
-            try:
-                incomplete = os.path.lexists(folder / "gain.incomplete")
-                if incomplete or not path.is_file() or linked(path) or path.lstat().st_nlink != 1:
-                    skipped["incomplete" if incomplete else "unmetered"] += 1
-                    unmetered_bytes += sum(r.get("stdout_bytes", 0) + r.get("stderr_bytes", 0)
-                                           for r in rows)
-                    continue
-                with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=3)) as db:
-                    db.execute("BEGIN")
-                    recorded = meter_encoding(db)
-                    if args.batch and encoding is None:
-                        encoding = recorded
-                    if encoding and recorded != encoding:
-                        skipped["different_encoding"] += 1
-                        continue
-                    fields = "tokens,reason" if encoding else "NULL,NULL"
-                    outputs = {k: (p, t, e) for k, p, t, e in db.execute(
-                        "SELECT id,program," + fields + " FROM output")}
-                    # Keep only command totals in memory. Count polling intervals per
-                    # call before summing, since each wait has a separate deadline.
-                    interval = (args.poll_seconds or 1) * 1000
-                    extra = "sum(tokens),reason" if encoding else "NULL,NULL"
-                    group = "command,reason" if encoding else "command"
-                    calls = list(db.execute(f"""
-                        SELECT command, count(*), sum(returned), {extra},
-                               sum(CASE WHEN wait_ms > 0 THEN (wait_ms - 1) / ? ELSE 0 END)
-                        FROM call GROUP BY {group}""", (interval,)))
-                    if outputs.keys() != {r["id"] for r in rows}:
-                        raise sqlite3.DatabaseError("meter task mismatch")
-            except (OSError, sqlite3.Error):
-                skipped["unreadable_meter"] += 1
+            if "meter_error" in batch:
+                reason = batch["meter_error"]
+                encoding = batch.get("meter_encoding", encoding)
+                skipped[reason] += 1
+                if reason in ("incomplete", "unmetered"):
+                    unmetered_bytes += sum(r.get("stdout_bytes", 0) + r.get("stderr_bytes", 0) for r in rows)
                 continue
+            encoding, outputs, calls = batch.pop("meter")
             keys = [r["id"] for r in rows if encoding and r["ended"] is not None
                     and "stdout_bytes" in r and "stderr_bytes" in r
                     and outputs[r["id"]][1:] == (None, None)]
@@ -420,10 +430,9 @@ def gain(batches, args, skipped):
 
     for folder, batch, rows, outputs, calls in metered():
         tracked += 1
-        binding = (batch["receipt_digest"], batch["receipt_size"]) if "receipt_digest" in batch else None
-        status = receipt_status(folder, binding)
+        status = batch["receipt_status"]
         if status == "verified":
-            receipt_bytes += binding[1]
+            receipt_bytes += batch["receipt_size"]
             receipts += 1
         elif status != "not_requested":
             skipped["unverified_receipt"] += 1
@@ -538,45 +547,63 @@ def gain(batches, args, skipped):
     return result
 
 
-def list_batches(root, args, read_batch):
-    # Each reader owns its SQLite connections and counters. Only summaries
-    # cross threads. Keep writes, pruning and evidence audits sequential.
-    def partition(folders):
-        skipped = Counter()
-        pending = []
-        rows = [b for _, b, _ in scan(folders, read_batch, skipped, pending=pending)
-                if (not args.project or b["project"] == args.project) and (not args.active or b["active"])]
-        return rows, skipped, pending
+def report_batches(root, args, read_batch, skipped, pending, cutoff):
+    """Bound read-ahead and preserve filesystem order for deterministic aggregation."""
+    batch = getattr(args, "batch", None)
+    folders = [root / ("b-" + batch)] if batch else list(root.glob("b-*"))
 
-    folders = list(root.glob("b-*"))
+    def partition(chunk):
+        excluded, registering, items = Counter(), [], []
+        for folder, summary, rows in scan(chunk, read_batch, excluded, cutoff,
+                                          explicit=bool(batch), pending=registering):
+            if args.project and summary["project"] != args.project:
+                continue
+            if args.command == "list":
+                if args.active and not summary["active"]:
+                    continue
+                rows = None
+            elif args.command == "gain":
+                summary.update(read_meter(folder, summary, rows, args))
+            items.append((folder, summary, rows))
+        return items, excluded, registering
+
+    def merge(partitions):
+        for items, excluded, registering in partitions:
+            skipped.update(excluded)
+            pending.extend(registering)
+            yield from items
+
     if len(folders) < 32:
-        items, skipped, pending = partition(folders)
+        yield from merge([partition(folders)])
     else:
         from concurrent.futures import ThreadPoolExecutor
-        items, skipped, pending = [], Counter(), []
         with ThreadPoolExecutor(max_workers=4) as pool:
-            for rows, excluded, registering in pool.map(partition, (folders[i::4] for i in range(4))):
-                items.extend(rows)
-                skipped.update(excluded)
-                pending.extend(registering)
-    items.sort(key=lambda b: (b["started"] or 0, b["batch"]), reverse=True)
-    result = dict(batches=items[:args.limit], total=len(items), skipped=skipped)
-    if pending:
-        result["pending_registration"] = sorted(pending)[:args.limit]
-    return result
+            if args.command == "list":
+                # Listing sorts compact summaries, so each reader can take a full stripe.
+                yield from merge(pool.map(partition, (folders[i::4] for i in range(4))))
+            else:
+                for start in range(0, len(folders), 64):
+                    chunks = (folders[i:i + 8] for i in range(start, min(start + 64, len(folders)), 8))
+                    yield from merge(pool.map(partition, chunks))
 
 
 def history(root, args, read_batch):
     skipped = Counter()
-    if args.command == "gain":
-        read_batch = partial(read_batch, metering=True)
-    elif args.command == "list":
-        return list_batches(root, args, partial(read_batch, listing=True))
+    pending = []
     since = getattr(args, "since", None)
     cutoff = time.time() - since if since is not None else None
-    batches = inventory(root, read_batch, skipped, getattr(args, "batch", None), cutoff)
-    if getattr(args, "project", None):
-        batches = (item for item in batches if item[1]["project"] == args.project)
+    if args.command == "prune":
+        batches = inventory(root, read_batch, skipped)
+    else:
+        reader = partial(read_batch, report=args.command)
+        batches = report_batches(root, args, reader, skipped, pending, cutoff)
+    if args.command == "list":
+        items = [batch for _, batch, _ in batches]
+        items.sort(key=lambda b: (b["started"] or 0, b["batch"]), reverse=True)
+        result = dict(batches=items[:args.limit], total=len(items), skipped=skipped)
+        if pending:
+            result["pending_registration"] = sorted(pending)[:args.limit]
+        return result
     if args.command == "gain":
         return gain(batches, args, skipped)
     if args.command == "prune":

@@ -241,50 +241,89 @@ def audit(receipt, version, owner, receipt_state, pruned):
     if plan is None:
         issues.append(dict(reason="legacy_plan_unavailable"))
     specs = {t["id"]: t for t in plan["tasks"]} if plan else {}
+    # Each unique input path is one observation per audit. Compare that
+    # observation to every task binding. Never cache observations across scans.
+    inputs = {}
 
-
-    def check(kind, path, expected, root, *, strict=False):
-        # Generated inputs may be hard-linked cache entries. The launch
-        # contract binds their resolved path and bytes, not link count.
+    def observe(kind, path, root, strict):
+        # Generated inputs may be hard-linked cache entries. Other private
+        # evidence files require one link. Never mix the two policies.
         single = kind != "generated_input"
-        nonlocal checked
-        reason = None
         try:
-            if not expected:
-                reason = "unverified"
-            elif strict:
+            if strict:
                 info = path.lstat()
                 if (not path.is_relative_to(root) or path.resolve() != path
                         or linked(path.parent)
                         or not stat.S_ISREG(info.st_mode) or (single and info.st_nlink != 1)
                         or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
-                    reason = "missing_or_moved"
-                else:
-                    with path.open("rb") as stream:
-                        finfo = os.fstat(stream.fileno())
-                        if (not stat.S_ISREG(finfo.st_mode) or (single and finfo.st_nlink != 1)
-                                or not os.path.samestat(info, finfo)):
-                            reason = "missing_or_moved"
-                        elif hashlib.file_digest(stream, "sha256").hexdigest() != expected:
-                            reason = "changed"
-                        else:
-                            checked += 1
+                    return None, "missing_or_moved"
             elif not path.resolve().is_relative_to(root) or not path.is_file():
-                reason = "missing_or_moved"
-            else:
-                with path.open("rb") as stream:
-                    if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
-                        reason = "changed"
-                    else:
-                        checked += 1
+                return None, "missing_or_moved"
+            with path.open("rb") as stream:
+                before = os.fstat(stream.fileno())
+                if not stat.S_ISREG(before.st_mode) or (strict and (
+                        (single and before.st_nlink != 1) or not os.path.samestat(info, before))):
+                    return None, "missing_or_moved"
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                after = os.fstat(stream.fileno())
+                if before.st_size != after.st_size or before.st_mtime_ns != after.st_mtime_ns:
+                    return None, "changed"
+                return digest, None
         except FileNotFoundError:
-            reason = "missing_or_moved"
+            return None, "missing_or_moved"
         except (OSError, RuntimeError):
-            reason = "unreadable"
+            return None, "unreadable"
+
+    def mismatch(observation, expected):
+        actual, reason = observation
+        return reason or ("changed" if actual != expected else None)
+
+    def check(kind, path, expected, root, *, strict=False):
+        nonlocal checked
+        if not expected:
+            reason = "unverified"
+        elif kind in ("input", "generated_input"):
+            # Literal spelling preserves case-sensitive Windows directories.
+            key = kind, str(path), str(root)
+            if key not in inputs:
+                inputs[key] = observe(kind, path, root, strict)
+            reason = mismatch(inputs[key], expected)
+        else:
+            reason = mismatch(observe(kind, path, root, strict), expected)
         if reason:
             issues.append(dict(task=t["id"], kind=kind, path=str(path), reason=reason))
+        else:
+            checked += 1
 
-    for t in receipt["tasks"]:
+    def read_logs(task):
+        count, errors = 0, []
+        for side in ("stdout", "stderr"):
+            if task["ended"] is None or side + "_log" not in task:
+                continue
+            log = Path(task[side + "_log"])
+            stamp = pruned.get((task["id"], side))
+            if stamp is not None:
+                errors.append(dict(task=task["id"], kind=side, path=str(log), pruned_at=stamp,
+                                   reason="reappeared_after_prune" if os.path.lexists(log) else "pruned"))
+                continue
+            expected = task.get(side + "_sha256")
+            reason = mismatch(observe(side, log, log.parent.parent, True), expected) if expected else "unverified"
+            if reason:
+                errors.append(dict(task=task["id"], kind=side, path=str(log), reason=reason))
+            else:
+                count += 1
+        return count, errors
+
+    tasks = receipt["tasks"]
+    # Only independent stream reads run concurrently. Keep issue ordering,
+    # process checks, and shared input comparisons in the calling thread.
+    if sum("stdout_log" in task for task in tasks) >= 16:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            logs = list(pool.map(read_logs, tasks))
+    else:
+        logs = map(read_logs, tasks)
+    for t, (log_count, log_errors) in zip(tasks, logs):
         status = identity(t)
         if status == "unknown" and t["ended"] and t.get("tree_exited"):
             status = "exited"
@@ -295,15 +334,8 @@ def audit(receipt, version, owner, receipt_state, pruned):
             issues.append(dict(task=t["id"], reason="cleanup_unverified"))
         if t["ended"] is None:
             continue
-        for side in ("stdout", "stderr"):
-            if side + "_log" in t:
-                log = Path(t[side + "_log"])
-                stamp = pruned.get((t["id"], side))
-                if stamp is not None:
-                    issues.append(dict(task=t["id"], kind=side, path=str(log), pruned_at=stamp,
-                                       reason="reappeared_after_prune" if os.path.lexists(log) else "pruned"))
-                else:
-                    check(side, log, t.get(side + "_sha256"), log.parent.parent, strict=True)
+        checked += log_count
+        issues.extend(log_errors)
         spec = specs.get(t["id"])
         if spec:
             cwd = Path(spec["cwd"])

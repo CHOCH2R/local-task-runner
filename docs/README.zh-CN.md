@@ -142,6 +142,8 @@ ltr collect demo-2 slow
 
 ## 简短回复与持久证据
 
+[核心契约与组合回归](https://github.com/CHOCH2R/ltr/blob/main/docs/contracts.md)列出了每个状态能证明什么，以及对应的回归用例。一次审计中，同批任务若以相同路径和规则引用同一输入，只读取一次内容，逐项比对预期摘要。`files_checked` 统计核对通过的项数。下次审计会重新读取，启动前也仍会逐任务复查。
+
 ```powershell
 ltr run demo-3 example.json --brief
 ltr audit demo-3

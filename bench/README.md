@@ -1,5 +1,15 @@
 # Local workflow comparison
 
+## CLI contracts and latency
+
+Use a clean checkout of `8ae74b4` as the baseline. Supply a private NTFS work directory with at least 512 MiB free beyond the configured reserve. The driver launches real Windows processes. It writes a 256 MiB dataset, runs 256 readers and retains the isolated workspace and `results.jsonl` for inspection.
+
+```powershell
+python -I -S -B bench/commands.py --baseline E:\bench\old --work-dir E:\bench
+```
+
+Side 0 is the baseline and side 1 is the working tree. Each of three pairs alternates order. The timer includes interpreter startup, the CLI, any workers and delivery. The fixture build is outside the timer. The two clients inspect the same baseline batch for `summary` and `audit`. The `exec` and failed DAG cases get fresh IDs. The driver checks outcomes, receipt contents and the number of file comparisons. Run the [contract tests](../docs/contracts.md) as well to verify rejection and recovery paths.
+
 ## v1.3.4 comparisons
 
 Use a clean v1.3.2 source export at `E:\bench\old` and a private writable directory on NTFS. Run from the current checkout with 64-bit Windows Python 3.11 or newer. Do not enable Python optimization. The scorers use assertions.

@@ -135,6 +135,8 @@ A single wait can return both results. Resubmitting the same normalized plan und
 
 ## Short replies and durable evidence
 
+See the [execution and delivery contracts](https://github.com/CHOCH2R/ltr/blob/main/docs/contracts.md) for what each status proves and the regression tests that cover it. An audit reads shared inputs once per identical path and policy within a batch. It checks every expected digest and reads the files again on the next audit.
+
 ```powershell
 ltr run demo-3 example.json --brief
 ltr audit demo-3

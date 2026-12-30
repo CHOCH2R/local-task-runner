@@ -9,16 +9,36 @@ if __name__ == "__main__" and sys.argv[1:] == ["--version"]:
     print("ltr " + VERSION)
     sys.exit(0)
 
-import argparse
-from collections import Counter
-from concurrent.futures import Future
-from contextlib import closing, contextmanager
-import hashlib
 import json
-import math
-import msvcrt
 import os
 from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+INSTALLED = Path(__file__).name == "__main__.py"
+
+
+def default_home():
+    if "LTR_HOME" in os.environ:
+        return Path(os.environ["LTR_HOME"])
+    if not INSTALLED:
+        return HERE / ".ltr"
+    marker = HERE.parent / ".local-task-runner.json"
+    config = json.loads(marker.read_bytes()) if marker.exists() else {}
+    return Path(config.get("state_dir") or HERE.parent / "state")
+
+
+ROOT = default_home()
+if __name__ == "__main__" and sys.argv[1:] == ["--home"] and ROOT.is_absolute():
+    sys.stdout.reconfigure(encoding="utf-8")
+    print(ROOT.resolve())
+    sys.exit(0)
+
+import argparse
+from collections import Counter
+from contextlib import closing, contextmanager
+import hashlib
+import math
+import msvcrt
 import shutil
 import sqlite3
 import stat
@@ -42,21 +62,6 @@ from token_meter import ENCODINGS
 from plans import (PLAN_KEYS, TASK_KEYS, check_fresh_outputs, command_plan, input_digest, name,
                    plan, positive, report_path, report_tasks)
 
-HERE = Path(__file__).resolve().parent
-INSTALLED = Path(__file__).name == "__main__.py"
-
-
-def default_home():
-    if "LTR_HOME" in os.environ:
-        return Path(os.environ["LTR_HOME"])
-    if not INSTALLED:
-        return HERE / ".ltr"
-    marker = HERE.parent / ".local-task-runner.json"
-    config = json.loads(marker.read_bytes()) if marker.exists() else {}
-    return Path(config.get("state_dir") or HERE.parent / "state")
-
-
-ROOT = default_home()
 ACTIVE = ("queued", "running", "checking")
 EVIDENCE = ("exit_code", "artifacts", "result", "business_checks")
 CHECK_SLOTS = 2
@@ -348,6 +353,7 @@ class Check(threading.Thread):
         self.tmp = tmp
         self.outcome = outcome
         self.stop = threading.Event()
+        from concurrent.futures import Future
         self.result = Future()
         self.deadline = time.monotonic() + task.get("check_timeout", 3600)
 
@@ -470,6 +476,36 @@ def supervise(folder, lease):
         except OSError:
             return True
 
+    def write_terminal(key, outcome, detail):
+        if tasks[key].get("_bound"):
+            detail["generated_inputs"] = tasks[key]["_bound"]
+        detail["verification"] = verification(tasks[key], outcome, detail)
+        if detail["verification"]["artifacts"] == "passed":
+            task = tasks[key]
+            fresh = task.get("fresh_artifacts", False) or (
+                "result" in task and all(Path(k) == Path(task["result"]) for k in task["artifacts"]))
+            detail["artifact_policy"] = dict(fresh=fresh, digest=all(task["artifacts"].values()))
+        detail.pop("checks_failed", None)
+        db.execute("UPDATE task SET state=?,detail=?,ended=? WHERE id=?",
+                   (outcome, json.dumps(detail), time.time(), key))
+
+    def block_dependents(terminal):
+        # Tasks are topologically ordered. Descendants of a failed task have
+        # never been admitted, so they own no probes, processes or leases.
+        for key, task in tasks.items():
+            if state[key] != "queued" or not any(dep in terminal for dep in task["after"]):
+                continue
+            detail = {}
+            if db.execute("SELECT cancelled FROM task WHERE id=?", (key,)).fetchone()[0]:
+                outcome = "cancelled"
+            elif time.monotonic() >= queue_deadlines.get(key, math.inf):
+                outcome = "queue_timeout"
+                detail["queue_seconds"] = round(time.monotonic() - started, 3)
+            else:
+                outcome = "blocked"
+            write_terminal(key, outcome, detail)
+            terminal[key] = outcome
+
     def finish(key, outcome, **detail):
         if key in probes:
             probes.pop(key).stop.set()
@@ -492,22 +528,15 @@ def supervise(folder, lease):
                                       "checks_failed", "error", "input", "artifact", "artifact_sha256", "artifact_errors"):
                             detail.pop(field, None)
                     outcome = "cancelled"
-            if tasks[key].get("_bound"):
-                detail["generated_inputs"] = tasks[key]["_bound"]
-            detail["verification"] = verification(tasks[key], outcome, detail)
-            if detail["verification"]["artifacts"] == "passed":
-                task = tasks[key]
-                fresh = task.get("fresh_artifacts", False) or (
-                    "result" in task and all(Path(k) == Path(task["result"]) for k in task["artifacts"]))
-                detail["artifact_policy"] = dict(fresh=fresh, digest=all(task["artifacts"].values()))
-            detail.pop("checks_failed", None)
-            db.execute("UPDATE task SET state=?,detail=?,ended=? WHERE id=?",
-                       (outcome, json.dumps(detail), time.time(), key))
-            if all(k == key or s not in ACTIVE for k, s in state.items()):
+            write_terminal(key, outcome, detail)
+            terminal = {key: outcome}
+            if outcome != "succeeded":
+                block_dependents(terminal)
+            if all(k in terminal or s not in ACTIVE for k, s in state.items()):
                 db.execute("UPDATE owner SET wall_seconds=?", (time.monotonic() - started,))
         if outcome == "succeeded":
             produced[key] = detail.get("artifact_sha256", {})
-        state[key] = outcome
+        state.update(terminal)
         pool.release(key)
         win.check(win.signal(wake))
 
@@ -659,11 +688,7 @@ def supervise(folder, lease):
             if time.monotonic() >= deadline:
                 finish(key, "queue_timeout", queue_seconds=round(time.monotonic() - started, 3))
                 continue
-            deps = [state[d] for d in task["after"]]
-            if any(s not in (*ACTIVE, "succeeded") for s in deps):
-                finish(key, "blocked")
-                continue
-            if any(s in ACTIVE for s in deps):
+            if any(state[d] != "succeeded" for d in task["after"]):
                 continue
             if key not in probes:
                 if len(jobs) + len(probes) >= spec["parallel"]:
@@ -817,12 +842,19 @@ def owner_alive(db, folder):
             return False
 
 
-def task_info(r, folder, alive, include_results=False, full=False):
-    key = r["id"]
+def unpack_task(r, alive):
     item = dict(r)
     detail = json.loads(item.pop("detail"))
     require(isinstance(detail, dict) and item.keys().isdisjoint(detail), "invalid task detail")
     item.update(detail)
+    if alive is None and r["ended"] is None:
+        item["owner_unverified"] = True
+    return item
+
+
+def task_info(r, folder, alive, include_results=False, full=False):
+    key = r["id"]
+    item = unpack_task(r, alive)
     hashes = item.pop("input_hashes", None)
     if hashes:
         item["inputs"] = json.loads(hashes)
@@ -840,8 +872,6 @@ def task_info(r, folder, alive, include_results=False, full=False):
     if "pid" in item:
         for stream in ("stdout", "stderr"):
             item[stream + "_log"] = str(folder / ("t-" + key) / (stream + ".log"))
-    if alive is None and r["ended"] is None:
-        item["owner_unverified"] = True
     item.pop("grace", None)
     item["cancelled"] = int(bool(r["cancelled"]))
     return item
@@ -1190,7 +1220,7 @@ def operate(folder, args, context):
         db.close()
 
 
-def read_batch(folder, cutoff=None, *, full=False, metering=False, listing=False):
+def read_batch(folder, cutoff=None, *, full=False, report=None):
     with closing(connect(folder, readonly=True)) as db:
         db.execute("BEGIN")
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='registering'").fetchone():
@@ -1205,23 +1235,28 @@ def read_batch(folder, cutoff=None, *, full=False, metering=False, listing=False
                                     and started > 0), "invalid registration time")
         if cutoff is not None and (started is None or started < cutoff):
             return None
-        fields = ("id,state,ended,received,consumed,detail" if listing else "*")
+        fields = "id,state,ended,received,consumed,detail" if report == "list" else "*"
         rows = list(db.execute(f"SELECT {fields} FROM task ORDER BY rowid"))
         require(rows, "incomplete batch")
         active = any(r["ended"] is None for r in rows)
         alive = owner_alive(db, folder) if active else True
-        if listing:
+        if report is None:
+            tasks = [task_info(r, folder, alive, include_results=full, full=full) for r in rows]
+        else:
+            # Inventory consumers need measurements and status only. Validate
+            # legacy input JSON, but don't retain manifests or build log paths.
             tasks = []
             for row in rows:
-                item = dict(row)
-                detail = json.loads(item.pop("detail"))
-                require(isinstance(detail, dict) and item.keys().isdisjoint(detail), "invalid task detail")
-                item.update(detail)
-                if alive is None and row["ended"] is None:
-                    item["owner_unverified"] = True
+                item = unpack_task(row, alive)
+                if report != "list":
+                    require("cancelled" in item, "invalid task record")
+                    hashes = item.pop("input_hashes", None)
+                    if hashes:
+                        json.loads(hashes)
+                    for field in ("result", "artifact_sha256", "artifact_errors", "generated_inputs",
+                                  "checkpoint", "artifact", "input"):
+                        item.pop(field, None)
                 tasks.append(item)
-        else:
-            tasks = [task_info(r, folder, alive, include_results=full, full=full) for r in rows]
         for task in tasks:
             name(task["id"])
             require(isinstance(task["state"], str) and
@@ -1240,7 +1275,7 @@ def read_batch(folder, cutoff=None, *, full=False, metering=False, listing=False
             return evidence.snapshot(db, folder, owner, summary, tasks), version
         # Do not change the immutable summary serialized in old receipts.
         summary.update(decision_flags(summary["counts"], tasks))
-        if metering:
+        if report == "gain":
             binding = receipt_binding(db)
             if binding:
                 summary.update(receipt_digest=binding[0], receipt_size=binding[1])

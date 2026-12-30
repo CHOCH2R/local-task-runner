@@ -1,5 +1,6 @@
 """Integration checks against real Windows processes. Run with python -B -m unittest."""
 import concurrent.futures
+from contextlib import closing
 import hashlib
 import json
 import os
@@ -347,6 +348,13 @@ class Integration(unittest.TestCase):
         self.assertIsNone(gain["saved_tokens"])
         self.assertFalse(cache.exists())
         self.assertEqual(self.run_cli("gain")["method"], "bytes/4")
+        # A readable encoding header does not make damaged call data usable.
+        with closing(sqlite3.connect(self.folder / "gain.db")) as db:
+            db.execute("DROP TABLE call")
+        damaged = self.run_cli("gain", "--batch", "test")
+        self.assertEqual(damaged["method"], "o200k_base")
+        self.assertEqual(damaged["skipped"]["unreadable_meter"], 1)
+        self.assertIsNone(damaged["returned_tokens"])
 
     def test_prune_preserves_uncollected_logs_and_ledger(self):
         tasks = [task("keep", "print(123)")]
@@ -561,7 +569,15 @@ class Integration(unittest.TestCase):
         self.assertEqual(wrong.returncode, 1)
         self.assertIn(b"--expect-plan", wrong.stderr)
         self.assertEqual(self.run_cli("summary")["uncollected"], 2)
-        events = self.run_cli("wait_any", "--brief", "--collect")
+        plan_id = json.loads(out)["plan_id"]
+        self.assertIn("unexpected plan", self.run_cli("collect", "a", "--expect-plan", "wrong", error=True))
+        with closing(sqlite3.connect(self.folder / "state.db")) as db:
+            self.assertEqual(db.execute("SELECT count(received),count(consumed) FROM task").fetchone(), (0, 0))
+        events = json.loads(subprocess.check_output(
+            [sys.executable, "-S", "-B", ROOT / "runner.py", "wait_any", "test",
+             "--expect-plan", plan_id, "--brief", "--collect"], cwd=self.folder, env=self.env, timeout=15))
+        self.assertEqual(events["plan_id"], plan_id)
+        self.assertTrue(events["cwd_changed"])
         self.assertEqual(events["collected_now"], 2)
         self.assertEqual([t["state"] for t in events["tasks"]], ["failed", "blocked"])
         self.assertNotIn("inputs", events["tasks"][0])
@@ -582,6 +598,10 @@ class Integration(unittest.TestCase):
         self.assertEqual(listing["skipped"], {"unmanaged": 32, "registration_pending": 1})
         self.assertEqual(listing["pending_registration"], ["pending"])
         self.assertEqual([b["batch"] for b in listing["batches"]], ["test"])
+        for cmd in ("stats", "gain"):
+            report = self.run_cli(cmd, "--project", "demo", "--by-project")
+            self.assertEqual(report["skipped"], listing["skipped"])
+            self.assertEqual(report["groups"]["demo"]["batches"], 1)
         with self.assertRaisesRegex(ValueError, "registration"):
             runner.receipt(self.root / "b-pending", audit=True)
 
@@ -600,7 +620,8 @@ class Integration(unittest.TestCase):
 
     def test_paged_events(self):
         self.submit([task("root", "raise SystemExit(1)")] +
-                    [task(f"t{i:063}", "pass", after=["root"]) for i in range(42)])
+                    [task(f"t{i:063}", "pass", after=["root" if i < 21 else f"t{i-21:063}"])
+                     for i in range(42)])
         self.wait_for_supervisor()
         first = self.run_cli("wait_any", "--brief", "--collect", "--limit", "4")
         self.assertTrue(first["more"])
@@ -626,6 +647,7 @@ class Integration(unittest.TestCase):
         self.assertFalse(page["more"])
         self.assertEqual(len(seen), len(set(seen)))
         self.assertEqual(len(seen), 43)
+        self.assertEqual(self.run_cli("summary")["counts"], {"failed": 1, "blocked": 42})
         totals = self.run_cli("collect", *seen, "--counts-only")
         self.assertEqual((totals["collected_now"], totals["already_collected"]), (0, 43))
         self.assertTrue(self.wait()["drained"])
@@ -660,6 +682,35 @@ class Integration(unittest.TestCase):
         self.assertEqual([t["state"] for t in doc["tasks"]], ["invalid_result", "blocked"])
         self.assertEqual(doc["tasks"][0]["result"]["metrics"], {"rows": 42})
         self.assertEqual(doc["tasks"][0]["result"]["status"], "failed")
+
+    def test_decision_failure_replay_and_shared_input(self):
+        src = self.root / "shared"
+        src.write_bytes(b"v1")
+        code = ("open('gate','w').write('{\"status\":\"failed\",\"checks\":{\"ok\":false}}'); "
+                "raise SystemExit(42)")
+        plan = dict(tasks=[task("gate", code, inputs=["shared"], result="gate", required_checks=["ok"],
+                                decision_exit=42), task("peer", "pass", inputs=["shared"]),
+                           task("publish", "open('sent','x')", after=["gate", "peer"])])
+        self.run_cli("run", "-", "--brief", data=plan, error=True)
+        self.wait_for_supervisor()
+        self.assertFalse((self.root / "sent").exists())
+        summary = self.run_cli("summary", "--brief")
+        self.assertEqual(summary["counts"], {"needs_input": 1, "succeeded": 1, "blocked": 1})
+        replay = self.start("run", "--brief")
+        out, err = replay.communicate(timeout=15)
+        self.assertEqual(replay.returncode, 1, err)
+        replayed = json.loads(out)
+        self.assertEqual((replayed["execution"], replayed["collected_now"]), ("replayed", 0))
+        for report in (summary, replayed, self.wait()):
+            self.assertTrue(report["needs_input"] and report["has_failure"] and report["has_failed_checks"])
+        self.assertEqual(self.run_cli("audit", "--strict")["batches"][0]["files_checked"], 7)
+        stamp = src.stat().st_mtime_ns
+        src.write_bytes(b"v2")
+        os.utime(src, ns=(stamp, stamp))
+        audit = self.run_cli("audit")["batches"][0]
+        self.assertFalse(audit["complete"])
+        self.assertCountEqual([(i["task"], i["reason"]) for i in audit["issues"]],
+                              [("gate", "changed"), ("peer", "changed")])
 
     def test_process_gate_and_failure_evidence(self):
         tasks = []
@@ -872,6 +923,8 @@ class Integration(unittest.TestCase):
         self.assertEqual((rows["root"]["state"], rows["root"]["exit_code"]), ("cancelled", 0))
         self.assertEqual(rows["publish"]["state"], "blocked")
         self.assertFalse((self.root / "sent").exists())
+        self.assertTrue(self.wait()["drained"])
+        self.assertEqual(self.run_cli("summary")["counts"], {"cancelled": 1, "blocked": 1})
 
     def test_cancel_timeout(self):
         self.submit([dict(self.tree(), checkpoint="missing.bin"), sleep("timeout", 4, timeout=1),
