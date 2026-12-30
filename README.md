@@ -6,9 +6,11 @@
 
 `ltr` runs independent jobs in parallel, starts dependent work when its checks pass, and keeps logs and results on disk. Use it from a shell, Codex, Antigravity or Claude Code. No service, account, API key, admin rights or third-party packages are required for the runner.
 
-**[Download for Windows · v1.3.4](https://github.com/CHOCH2R/ltr/releases/download/v1.3.4/ltr-1.3.4-windows.zip)** · [![CI](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml/badge.svg)](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml) · [Release notes](https://github.com/CHOCH2R/ltr/releases/latest) · [Benchmarks & Validation](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT License](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[Download for Windows · v1.4.0](https://github.com/CHOCH2R/ltr/releases/download/v1.4.0/ltr-1.4.0-windows.zip)** · [![CI](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml/badge.svg)](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml) · [Release notes](https://github.com/CHOCH2R/ltr/releases/latest) · [Benchmarks & Validation](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT License](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
-**v1.3.4 planning trial.** In three sessions per version with the same 24-million-row workload, median total usage dropped from 190,662 to 133,552 tokens. Two revised sessions used `exec --stages` without writing a plan. [Results, failures and limits](https://github.com/CHOCH2R/ltr/blob/v1.3.4/VALIDATION.md).
+**New in v1.4.0** · Send multiple checks through one `ltr query` process. [Windows measurements](https://github.com/CHOCH2R/ltr/blob/v1.4.0/VALIDATION.md) cover both individual commands and a stream of 256 reports.
+
+**v1.3.4 planning trial.** In three sessions per version with the same 24-million-row workload, median total usage dropped from 190,662 to 133,552 tokens. Two revised sessions used `exec --stages` without writing a plan. [Results, failures and limits](https://github.com/CHOCH2R/ltr/blob/v1.4.0/VALIDATION.md).
 
 ![The quick job finishes after about one second. The slow job continues to five seconds.](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
@@ -29,13 +31,13 @@ The Windows supervisor records outcomes in SQLite before signaling a waiting cli
 | Media conversion and batch exports | Which outputs are missing or invalid? |
 | FPGA and digital design | Which simulation failed, and may synthesis start under the shared license limit? |
 
-A quiet command can cost more tokens through LTR. [Measurements and limits](https://github.com/CHOCH2R/ltr/blob/v1.3.4/VALIDATION.md) separate generated replies from actual model usage.
+A quiet command can cost more tokens through LTR. [Measurements and limits](https://github.com/CHOCH2R/ltr/blob/v1.4.0/VALIDATION.md) separate generated replies from actual model usage.
 
 ## What we measured
 
 **Can a client disconnect without repeating work?** We terminated two waiting clients during a 120-million-row CSV job, once while writing compressed data and once while checking it. Four worker identities matched the final receipt. The full job took 232 seconds from first worker start to last worker finish. All six checks passed. In a separate project, a direct pytest run and a rejoined LTR batch passed the same 626 test cases across 12 modules.
 
-**Does waiting locally reduce model usage?** In [18 Codex sessions](https://github.com/CHOCH2R/ltr/blob/v1.3.4/VALIDATION.md), each interface ran three clean and three faulty 24-million-row jobs. In faulty runs a validator exited zero with a failed check. Every interface blocked publication and every agent reported the correct row.
+**Does waiting locally reduce model usage?** In [18 Codex sessions](https://github.com/CHOCH2R/ltr/blob/v1.4.0/VALIDATION.md), each interface ran three clean and three faulty 24-million-row jobs. In faulty runs a validator exited zero with a failed check. Every interface blocked publication and every agent reported the correct row.
 
 | Interface | Correct | Status queries | Shell commands | Total tokens | Excluding cached input |
 |---|---:|---:|---:|---:|---:|
@@ -45,7 +47,7 @@ A quiet command can cost more tokens through LTR. [Measurements and limits](http
 
 LTR used **24.1% fewer total tokens** than the immediate-return interface and **2.8% more** than the custom blocking script. Both blocking interfaces avoided explicit status queries. PowerShell returned a smaller summary. LTR also kept the batch ledger, dependency decisions, process identities and receipts available after disconnects.
 
-The model was `gpt-6.1-terra` at high effort. Total usage includes cached input. These are repeated measurements of two workloads with prepared plans. They cannot predict billing or prove general superiority. [Protocol](https://github.com/CHOCH2R/ltr/blob/v1.3.4/bench/README.md) · [Measurements](https://github.com/CHOCH2R/ltr/blob/v1.3.4/bench/results/pipeline.jsonl) · [Recovery checks](https://github.com/CHOCH2R/ltr/blob/v1.3.4/bench/results/recovery.jsonl)
+The model was `gpt-6.1-terra` at high effort. Total usage includes cached input. These are repeated measurements of two workloads with prepared plans. They cannot predict billing or prove general superiority. [Protocol](https://github.com/CHOCH2R/ltr/blob/v1.4.0/bench/README.md) · [Measurements](https://github.com/CHOCH2R/ltr/blob/v1.4.0/bench/results/pipeline.jsonl) · [Recovery checks](https://github.com/CHOCH2R/ltr/blob/v1.4.0/bench/results/recovery.jsonl)
 
 ## Install for the current user
 
@@ -62,7 +64,7 @@ Requires **Windows 10/11 (x64)**, **64-bit CPython 3.11+** (`py -3` or `python.e
 To install from Git, use PowerShell to check out the release first.
 
 ```powershell
-git clone --depth 1 --branch v1.3.4 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.4.0 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
 By default, `install.py` installs into `%LOCALAPPDATA%\local-task-runner`, appends `bin` to your **user** `PATH`, and creates an NTFS junction in your [Codex user skills directory](https://developers.openai.com/codex/skills/). Only selected host profiles are updated. Keep them separate from projects. System `PATH` and `config.toml` remain untouched.
@@ -71,7 +73,7 @@ By default, `install.py` installs into `%LOCALAPPDATA%\local-task-runner`, appen
 
 The installer builds `bin\ltr.exe` with the Windows .NET Framework compiler and retires the old batch launcher. Arguments pass directly to Python after your shell processes them. Use a file for complex scripts. Without the compiler, use the checkout. `.\install.cmd --state-dir E:\jobs\state` persists a default without moving old batches. `--home-dir` takes precedence over `LTR_HOME`, then the installed default.
 
-LTR v1.3.4 supports `.\install.cmd --host codex`, `antigravity`, `claude`, `all` or `cli`. The first install defaults to Codex. Omitting the flag on upgrade preserves your selection. An explicit selection replaces it. The CLI-only mode registers no host instructions or skills.
+LTR v1.4.0 supports `.\install.cmd --host codex`, `antigravity`, `claude`, `all` or `cli`. The first install defaults to Codex. Omitting the flag on upgrade preserves your selection. An explicit selection replaces it. The CLI-only mode registers no host instructions or skills.
 
 | Host | Instructions | When to wait |
 |---|---|---|
@@ -300,9 +302,9 @@ If a task writes a machine-readable JSON report (say `result.json`), declare `"r
 - Caps: 64 KiB max, up to 128 finite numeric `metrics` and 128 boolean `checks` (all `true`), keys 1–64 chars (`a-z`, `A-Z`, `0-9`, `_`, `.`, `-`). Duplicate keys, unknown fields, failed checks, or undeclared artifact names trigger `invalid_result` and block downstream tasks.
 - All plan `artifacts` are still verified independently. Use `run --results` or `summary --results` for successful tasks. Use `recover BATCH ID --results` for one saved report, including failure evidence.
 
-### Execution and evidence in v1.3.4
+### Execution and evidence in v1.4.0
 
-The [v1.3.2 vs v1.3.1 validation timings](https://github.com/CHOCH2R/ltr/blob/v1.3.4/VALIDATION.md) are historical. See the separate v1.3.4 measurements for event reply sizes and elapsed time, including slower cases.
+The [v1.3.2 vs v1.3.1 validation timings](https://github.com/CHOCH2R/ltr/blob/v1.4.0/VALIDATION.md) are historical. See the separate v1.3.4 measurements for event reply sizes and elapsed time, including slower cases.
 
 - `execution: submitted` means a new batch was registered. Compare `project` when set and `plan_id` (the first 12 hex digits of the plan fingerprint). `cwd_changed:true` means the caller is outside the original submission directory. The field is absent for a match and null for older records. A plan may use several task directories.
 

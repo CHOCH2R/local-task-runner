@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.4.0] - 2026-12-30
+
+### Added
+
+- Pipe UTF-8 JSON argument arrays into `ltr query` to run multiple independent checks in one process. Each line gets a reply, including invalid requests. Later requests continue after an error.
+- Document [execution and delivery contracts](docs/contracts.md) with regression cases for cancellation, replay, evidence and event acknowledgement.
+
+### Changed
+
+- Load command-specific modules and argument parsers on demand. See the [installed CLI measurements](VALIDATION.md) for individual launches and streamed requests.
+- Commit newly blocked descendants with the failing prerequisite. Preserve pending cancellations, queue deadlines and independent branches.
+- Reuse shared input reads within a single audit while checking every binding. Bound parallel log verification and reduce repeated work in history reports.
+
 ## [1.3.4] - 2026-12-29
 
 ### Added
@@ -67,5 +80,6 @@ See [measured outcomes and limitations](VALIDATION.md) including the agent plann
 - Declare a matching host or group limit for `cpu_slots`. Previously this request could have no effect. Remove duplicate input aliases and resolve collisions between artifacts, reports and checkpoints before submitting.
 - Rejoin existing work without the plan file. A fresh execution needs a fresh batch ID. Use strict audit for evidence coverage and check task outcomes separately.
 
+[1.4.0]: https://github.com/CHOCH2R/ltr/compare/v1.3.4...v1.4.0
 [1.3.4]: https://github.com/CHOCH2R/ltr/compare/v1.3.2...v1.3.4
 [1.3.2]: https://github.com/CHOCH2R/ltr/compare/v1.3.1...v1.3.2

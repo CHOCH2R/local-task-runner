@@ -6,7 +6,9 @@
 
 构建、回归测试、数据处理和仿真通常要等几分钟甚至几小时。执行顺序和验收条件确定后，LTR 可以在本地完成调度和等待，Agent 只需在结果影响下一步决策时介入。运行器可单独使用，也可由 Codex、Antigravity 和 Claude Code 调用，无需常驻服务、管理员权限、第三方依赖或 API 密钥。
 
-**[下载 Windows 安装包 · v1.3.4](https://github.com/CHOCH2R/ltr/releases/download/v1.3.4/ltr-1.3.4-windows.zip)** · [![CI](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml/badge.svg)](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml) · [发行说明](https://github.com/CHOCH2R/ltr/releases/latest) · [实测与对照记录](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT 许可](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[下载 Windows 安装包 · v1.4.0](https://github.com/CHOCH2R/ltr/releases/download/v1.4.0/ltr-1.4.0-windows.zip)** · [![CI](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml/badge.svg)](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml) · [发行说明](https://github.com/CHOCH2R/ltr/releases/latest) · [实测与对照记录](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT 许可](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+
+**v1.4.0 新增批量查询**　多份报告可以交给同一个 `ltr query` 进程逐条校验。[Windows 实测](../VALIDATION.md)分别列出了单条命令耗时和连续校验 256 份报告的总耗时。
 
 **v1.3.4 编排成本实测**　同一项 2,400 万行数据校验任务，修订前后各运行 3 次，总 Token 中位数从 190,662 降至 133,552。新版有两次直接使用 `exec --stages`，无需编写计划文件。[实验数据、失败样本与适用范围](../VALIDATION.md)。
 
@@ -53,7 +55,7 @@ Windows 监督进程先将结果写入 SQLite，再通知正在等待的客户�
 
 需要 **64 位 Windows 10/11**、**64 位 CPython 3.11+**（`py -3` 或 `python.exe`）以及本地 NTFS 目录。建议使用长期保留的 Python 解释器安装。各任务可继续使用独立的虚拟环境。
 
-1. 下载并解压 [v1.3.4 Windows ZIP](https://github.com/CHOCH2R/ltr/releases/download/v1.3.4/ltr-1.3.4-windows.zip)。在解压目录打开 PowerShell，以普通用户身份执行 `.\install.cmd`。
+1. 下载并解压 [v1.4.0 Windows ZIP](https://github.com/CHOCH2R/ltr/releases/download/v1.4.0/ltr-1.4.0-windows.zip)。在解压目录打开 PowerShell，以普通用户身份执行 `.\install.cmd`。
 2. 重启终端和 Codex，在新的 PowerShell 窗口中检查版本与状态目录。
    ```powershell
    ltr --version
@@ -64,7 +66,7 @@ Windows 监督进程先将结果写入 SQLite，再通知正在等待的客户�
 也可以通过 Git 获取指定版本，下载成功后再执行安装程序。
 
 ```powershell
-git clone --depth 1 --branch v1.3.4 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.4.0 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
 默认安装目录为 `%LOCALAPPDATA%\local-task-runner`。安装器将专用的 `bin` 目录追加到当前用户的 `PATH`，并在 [Codex 技能目录](https://developers.openai.com/codex/skills/) 创建 NTFS 目录联接。仅更新选中的宿主配置，请将配置目录与项目分开。系统 `PATH` 和 `config.toml` 保持不变。若已有同名命令、技能或非托管目录，安装器会报告冲突。
@@ -341,7 +343,7 @@ ltr run nightly --brief
 
 [验证记录](../VALIDATION.md)分别列出了 v1.3.2 与 v1.3.1 的计划校验对照，以及 v1.3.4 的事件回复体积与耗时。部分短任务的耗时有所增加。
 
-v1.3.4 的执行与验收规则如下。
+v1.4.0 的执行与验收规则如下。
 
 - `execution: submitted` 表示刚登记新批次。请核对项目名和 `plan_id`（计划指纹前 12 位）。`cwd_changed:true` 表示当前目录与最初提交目录不同，相同时省略，历史记录无法判断时为 `null`。各任务可有自己的工作目录。
 

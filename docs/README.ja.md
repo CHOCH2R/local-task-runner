@@ -6,7 +6,7 @@
 
 LTR はビルド、テスト、データ処理、シミュレーションを管理します。独立したタスクは並列に実行し、前提条件の検証が済んだ段階で後続の処理を開始します。CLI と Codex スキルは同じローカル記録を参照します。
 
-**[Windows 版をダウンロード · v1.3.4](https://github.com/CHOCH2R/ltr/releases/download/v1.3.4/ltr-1.3.4-windows.zip)** · [リリースノート](https://github.com/CHOCH2R/ltr/releases/latest) · [検証とベンチマーク](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT ライセンス](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[Windows 版をダウンロード · v1.4.0](https://github.com/CHOCH2R/ltr/releases/download/v1.4.0/ltr-1.4.0-windows.zip)** · [リリースノート](https://github.com/CHOCH2R/ltr/releases/latest) · [検証とベンチマーク](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT ライセンス](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
 ![2 件のタスクが同時に始まり、quick は約 1 秒後、slow は約 5 秒後に終了します。](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
@@ -31,7 +31,7 @@ LTR はビルド、テスト、データ処理、シミュレーションを管�
 Git 派なら PowerShell 1 行で完了：
 
 ```powershell
-git clone --depth 1 --branch v1.3.4 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.4.0 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
 ソースから初めてインストールする場合の既定は Codex です。ホストを選択するには [`.\install.cmd --host`](../README.md#global-codex-instructions)
@@ -45,7 +45,7 @@ python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 
 ## 二つのタスクの並列実行
 
-**クイックガイド** · [v1.3.4](../README.md#command-reference)
+**クイックガイド** · [v1.4.0](../README.md#command-reference)
 
 途中経過の受け取りは、プロセスが維持される環境でのみ使います。不明な場合は `ltr run demo-1 example.json --brief` を終了まで実行してください。
 
@@ -73,7 +73,7 @@ ltr summary demo-1 --brief
 
 端末には読みやすいテキストを、リダイレクト時には 1 行の JSON を出力します。`--format text` または `--format json` で形式を指定できます。エラーは `stderr` に出力されます。ソースから直接動かす場合は `ltr` を `python -I -S -B -X utf8 runner.py` に置き換えてください（既定の状態先は `.ltr`）。
 
-[コマンドとフィールドのリファレンス（英語） · 1.3.4](../README.md#command-reference)
+[コマンドとフィールドのリファレンス（英語） · 1.4.0](../README.md#command-reference)
 
 ```powershell
 ltr run demo-3 example.json --brief
@@ -109,7 +109,7 @@ ltr run demo-3 --brief
 | `ltr handoff --project NAME --output FILE`, `ltr reconcile FILE` | プロジェクトの引き継ぎと差分確認 |
 | `ltr cancel BATCH ID --grace 15 --wait` | キャンセルを要求し終了まで待機 * |
 
-\* v1.3.4 · `.\install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
+\* v1.4.0 · `.\install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
 
 `limits.json` · 共有リソースの上限を設定 (`cpu_slots`, `memory_mb`, `resources`).
 

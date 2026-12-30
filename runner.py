@@ -1,7 +1,7 @@
 """Local Task Runner for Windows. Supervise one batch of commands per ID."""
 import sys
 
-VERSION = "1.3.4"
+VERSION = "1.4.0"
 
 if sys.platform != "win32" or sys.version_info < (3, 11) or sys.maxsize <= 2**32:
     sys.exit("Local Task Runner requires Windows and 64-bit Python 3.11+")
