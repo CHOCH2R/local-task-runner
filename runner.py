@@ -1,7 +1,8 @@
 """Local Task Runner for Windows. Supervise one batch of commands per ID."""
 import sys
 
-VERSION = "1.4.0"
+VERSION = "1.4.1"
+PLAN_SCHEMA = "ltr.plan/1"
 
 if sys.platform != "win32" or sys.version_info < (3, 11) or sys.maxsize <= 2**32:
     sys.exit("Local Task Runner requires Windows and 64-bit Python 3.11+")
@@ -50,10 +51,10 @@ import winjob as win
 import coordination
 import evidence
 from ltr import (RESULT_KEY, RESULT_FIELDS, CheckFailure, artifact_path, read_result,
-                 read_result_evidence, require, unique_fields)
+                 read_result_evidence, require, unique_fields, read_shard, shard_file, shard_order)
 from history import RegistrationPending, prune_records, receipt_status, age, check_encoding, history, meter_warning, record_usage, start_meter
 from token_meter import ENCODINGS, database_uri
-from plans import (PLAN_FIELDS, TASK_FIELDS, check_fresh_outputs, command_plan, input_digest, name,
+from plans import (PLAN_FIELDS, TASK_FIELDS, check_fresh_outputs, command_plan, expand, input_digest, name,
                    plan, positive, report_path, report_tasks)
 
 ACTIVE = ("queued", "running", "checking")
@@ -61,18 +62,18 @@ EVIDENCE = ("exit_code", "artifacts", "result", "business_checks")
 CHECK_SLOTS = 2
 
 
-def preflight(task, stop=None):
+def preflight(task, stop=None, measurement=None):
     """Check mutable launch conditions, separately from the idempotent plan hash."""
     for path, digest in task.get("_bound", {}).items():
         file = Path(path)
         try:
-            if file.resolve() != file or input_digest(file.parent, file.name, stop) != digest:
+            if input_digest(file.parent, file.name, stop, generated=True, measurement=measurement) != digest:
                 return "input_changed", dict(error="generated_input_changed", input=path)
         except (ValueError, OSError, RuntimeError):
             return "input_changed", dict(error="generated_input_unavailable", input=path)
     for path, expected in task.get("inputs", {}).items():
         try:
-            if input_digest(Path(task["cwd"]), path, stop) != expected:
+            if input_digest(Path(task["cwd"]), path, stop, measurement=measurement) != expected:
                 return "input_changed", dict(error="input_digest_mismatch", input=path)
         except (ValueError, OSError, RuntimeError):
             return "input_changed", dict(error="input_unavailable", input=path)
@@ -88,7 +89,7 @@ def regular_file(path, *, must_exist=True, message="expected a regular file"):
             and not info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT, message)
 
 
-def connect(folder, *, readonly=False):
+def connect(folder, *, readonly=False, committed=False):
     path = folder / "state.db"
     db = sqlite3.connect(database_uri(path) if readonly else path, uri=readonly,
                          timeout=3 if readonly else 15, isolation_level=None)
@@ -96,6 +97,13 @@ def connect(folder, *, readonly=False):
     if not readonly:
         db.execute("PRAGMA synchronous=FULL")
     db.execute("PRAGMA temp_store=MEMORY")
+    if committed:
+        try:
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='registering'").fetchone():
+                raise RegistrationPending("batch registration has not committed")
+        except BaseException:
+            db.close()
+            raise
     return db
 
 
@@ -105,8 +113,8 @@ def event(folder, kind):
 
 
 @contextmanager
-def closing_event(folder):
-    handle = event(folder, "result")
+def closing_event(folder, kind="result"):
+    handle = event(folder, kind)
     try:
         yield handle
     finally:
@@ -145,11 +153,36 @@ class BatchConflict(ValueError):
                          requested_plan_id=requested[:12], new_execution_requires_new_id=True)
 
 
-def submit(folder, spec, source_sha256, encoding=None, *, context):
+def kernel_digest():
+    """Identify the code implementing the execution and evidence contracts."""
+    digest = hashlib.sha256()
+    for module in ("runner", "winjob", "coordination", "plans", "ltr", "evidence", "history", "token_meter"):
+        path = Path(__file__) if module == "runner" else HERE / (module + ".py")
+        digest.update(module.encode() + b"\0" + hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).digest())
+    return digest.hexdigest()
+
+
+def validate_outputs(spec):
+    for task in spec["tasks"]:
+        error = check_fresh_outputs(task)
+        if error:
+            raise ValueError(f"{task['id']}: {error[1]['error']}")
+
+
+def submit(folder, spec, source_sha256, encoding=None, *, context, audit=False):
     import subprocess
 
     raw = json.dumps(spec, sort_keys=True).encode()
     fingerprint = hashlib.sha256(raw).hexdigest()
+    audit_requested = audit
+    if audit and not folder.exists():
+        try:
+            validate_outputs(spec)
+        except ValueError:
+            if not folder.exists():
+                raise
+        else:
+            audit = False  # Already validated before publishing the registration.
     prepare_batch(folder)
     with closing(connect(folder, readonly=True)) as probe:
         probe.execute("SELECT count(*) FROM sqlite_master").fetchone()
@@ -187,10 +220,16 @@ def submit(folder, spec, source_sha256, encoding=None, *, context):
             active = db.execute("SELECT 1 FROM task WHERE ended IS NULL LIMIT 1").fetchone()
             context.update(submission_context(db))
             return dict(duplicate=True, pid=old["pid"], execution="rejoined" if active else "replayed")
+        if audit:
+            validate_outputs(spec)
         db.execute("DROP TABLE IF EXISTS registering")
-        db.execute("CREATE TABLE context (host_job TEXT, checks_required INTEGER, cwd_digest TEXT, submitted_from TEXT)")
-        db.execute("INSERT INTO context VALUES (?,?,?,?)", (win.host_job() or "none",
-                   sum(bool(t.get("required_checks")) for t in spec["tasks"]), cwd_digest(), str(Path.cwd())))
+        db.execute("""CREATE TABLE context (host_job TEXT, checks_required INTEGER, cwd_digest TEXT,
+                    submitted_from TEXT, monitor INTEGER)""")
+        db.execute("INSERT INTO context VALUES (?,?,?,?,?)", (win.host_job() or "none",
+                   sum(bool(t.get("required_checks")) for t in spec["tasks"]), cwd_digest(), str(Path.cwd()),
+                   any(t.get("stall_warn") for t in spec["tasks"])))
+        if audit_requested:
+            request_audit(db)
         db.execute("""CREATE TABLE task (
             id TEXT PRIMARY KEY, state TEXT, detail TEXT DEFAULT '{}',
             cancelled INTEGER DEFAULT 0, ended REAL, received REAL, consumed REAL,
@@ -199,6 +238,10 @@ def submit(folder, spec, source_sha256, encoding=None, *, context):
                        [(t["id"], json.dumps(t["inputs"]) if "inputs" in t else None)
                         for t in spec["tasks"]])
         evidence.register(db, spec, source_sha256)
+        db.execute("CREATE TABLE runtime (submitter TEXT, supervisor TEXT, plan_schema TEXT, "
+                   "kernel_sha256 TEXT, receipt_schema TEXT, result_schema TEXT)")
+        db.execute("INSERT INTO runtime VALUES (?,NULL,?,?,?,?)",
+                   (VERSION, PLAN_SCHEMA, kernel_digest(), "ltr.receipt/1", "ltr.result/1"))
         temp = folder / "tmp"
         temp.mkdir(exist_ok=True)
         env = dict(os.environ, TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp))
@@ -288,6 +331,60 @@ def remove_readonly(func, path, error):
     func(path)
 
 
+def bind_shards(spec, folder, previous):
+    sharded = [t for t in spec["tasks"] if "shards" in t]
+    require(not previous or sharded, "--resume-from requires tasks with shards")
+    if not previous:
+        return
+    old = folder.parent / ("b-" + previous)
+    require(old != folder and old.resolve() == old, "resume under a new ID from a local batch")
+    regular_file(old / "state.db", message="unknown resume batch")
+    with closing(connect(old, readonly=True, committed=True)) as db:
+        db.execute("BEGIN")
+        context = submission_context(db)
+        require(context["identity"].get("project") == spec.get("project") and
+                not context["identity"].get("cwd_changed"), "resume from the original project and directory")
+        if db.execute("SELECT 1 FROM task WHERE ended IS NULL").fetchone():
+            require(owner_alive(db, old) is False, "resume source still active or unverified")
+        for task in sharded:
+            row = db.execute("SELECT detail FROM task WHERE id=?", (task["id"],)).fetchone()
+            require(row, "resume task missing")
+            detail = json.loads(row["detail"])
+            if "pid" not in detail and not os.path.lexists(old / ("t-" + task["id"]) / "shards"):
+                continue  # No prior worker or shard files to reuse.
+            if not detail.get("tree_exited"):
+                require(detail.get("pid") and detail.get("born") and
+                        win.identity(detail["pid"]) != detail["born"], "previous worker exit unconfirmed")
+            task["_resume"] = dict(batch=previous, plan_id=context["identity"]["plan_id"],
+                                   contract=detail.get("shard_contract"), pinned=detail.get("shard_commits"))
+
+
+def shard_contract(task):
+    # A new batch may extend the graph. Each shard separately binds its parents.
+    fields = ("id", "argv", "env", "cwd", "inputs", "_bound")
+    return evidence.fingerprint({k: task[k] for k in fields if k in task})
+
+
+def check_shards(task, root, stop):
+    commits, files, missing = {}, {}, []
+    contract = shard_contract(task)
+    files["index.json"] = shard_file(root / "index.json", stop=stop)
+    for key in shard_order(task["shards"]):
+        if stop.is_set():
+            raise ValueError("shard check stopped")
+        prefix = "s-" + key
+        try:
+            parents = {k: commits[k] for k in task["shards"][key]}
+            digest, members = read_shard(root / prefix, key, contract, parents, stop=stop)
+        except (OSError, ValueError, TypeError, KeyError):
+            missing.append(key)
+            continue
+        commits[key] = digest
+        files[prefix + "/commit.json"] = digest
+        files.update({prefix + "/" + name: value for name, value in members.items()})
+    return dict(shard_commits=commits, shard_files=files, pending_shards=missing)
+
+
 def finalize(task, tmp, result, stop):
     """Only the supervisor commits results. A late worker cannot change a terminal state."""
     import shutil
@@ -329,6 +426,14 @@ def finalize(task, tmp, result, stop):
     if result == "succeeded" and not stop.is_set():
         if not check_artifacts(task, stop, detail):
             result = "invalid_artifact"
+    if "shards" in task and not stop.is_set():
+        try:
+            detail.update(check_shards(task, tmp.parent / "shards", stop))
+        except (OSError, ValueError, RuntimeError):
+            detail.update(shard_commits={}, pending_shards=list(task["shards"]))
+        if detail["pending_shards"] and result == "succeeded":
+            result = "invalid_artifact"
+            detail["error"] = "unverified_shard: " + detail["pending_shards"][0]
     if "result" in task and result != "cancelled" and not stop.is_set():
         # Report evidence survives a producer raising after publication. Never
         # promote process or artifact failure to success based on a report.
@@ -337,14 +442,28 @@ def finalize(task, tmp, result, stop):
         except (ValueError, OSError, RuntimeError, OverflowError) as exc:
             if isinstance(exc, CheckFailure):
                 detail.update(checks_failed=True, result=exc.report, result_sha256=exc.digest)
+                if not set(task.get("required_checks", ())) <= exc.report.get("checks", {}).keys():
+                    detail["result_evidence"] = "missing_checks"
             else:
                 detail["result_evidence"] = "not_produced" if isinstance(exc, FileNotFoundError) else "unrecorded"
+            if hasattr(exc, "rejected"):
+                try:
+                    with (tmp.parent / "rejected.result").open("xb") as rejected:
+                        rejected.write(exc.rejected)
+                        rejected.flush()
+                        os.fsync(rejected.fileno())
+                except OSError:
+                    pass  # Keep unrecorded. Strict audit will withhold acknowledgement.
+                else:
+                    detail.update(result_evidence="rejected", rejected_sha256=hashlib.sha256(exc.rejected).hexdigest())
             if isinstance(exc, FileNotFoundError):
                 message = "result_not_produced"
+            elif isinstance(exc, json.JSONDecodeError):
+                message = f"result: invalid JSON at line {exc.lineno}, column {exc.colno}"
             else:
                 message = str(exc) if type(exc) in (ValueError, CheckFailure) else "unreadable_or_invalid_json"
             if result == "succeeded":
-                result = "invalid_result"
+                result = "check_failed" if detail.get("checks_failed") and "result_evidence" not in detail else "invalid_result"
                 detail["error"] = message
             else:
                 detail["result_error"] = message
@@ -362,7 +481,9 @@ class Check(threading.Thread):
         self.stop = threading.Event()
         from concurrent.futures import Future
         self.result = Future()
-        self.deadline = time.monotonic() + task.get("check_timeout", 3600)
+        self.started = time.monotonic()
+        self.measurement = {}
+        self.deadline = self.started + task.get("check_timeout", 3600)
 
     def unavailable(self, reason):
         if self.outcome is None:
@@ -384,7 +505,8 @@ class Check(threading.Thread):
     def run(self):
         try:
             if self.outcome is None:
-                result, detail = preflight(self.task, self.stop) or (None, {})
+                result, detail = preflight(self.task, self.stop, self.measurement) or (None, {})
+                self.measurement["preflight_seconds"] = round(time.monotonic() - self.started, 6)
             else:
                 result, detail = finalize(self.task, self.tmp, self.outcome, self.stop)
             if time.monotonic() >= self.deadline:
@@ -421,12 +543,13 @@ def verification(task, state, detail):
     report = checks = "unverified" if "result" in task else "not_declared"
     if state == "invalid_artifact":
         artifacts = "failed"
-    elif task["artifacts"] and code == 0 and state in ("succeeded", "invalid_result"):
+    elif task["artifacts"] and code == 0 and state in ("succeeded", "check_failed", "invalid_result"):
         artifacts = "passed"
-    if state == "invalid_result" or detail.get("checks_failed"):
+    if detail.get("checks_failed"):
+        report = "failed" if detail.get("result_evidence") == "missing_checks" else "passed"
+        checks = "failed"
+    elif state == "invalid_result" or detail.get("result_evidence"):
         report = "failed"
-        if detail.get("checks_failed"):
-            checks = "failed"
     elif state == "succeeded" and "result" in detail:
         report = "passed"
         checks = "not_declared"
@@ -451,19 +574,26 @@ def supervise(folder, lease):
                 and owner["fingerprint"] == hashlib.sha256(raw).hexdigest(), "invalid owner")
         lease.seek(0)
         msvcrt.locking(lease.fileno(), msvcrt.LK_NBLCK, 1)
+        runtime = dict(db.execute("SELECT * FROM runtime").fetchone())
+        if "kernel_sha256" in runtime:
+            require(runtime["kernel_sha256"] == kernel_digest(), "runner changed during registration")
+        db.execute("UPDATE runtime SET supervisor=?", (VERSION,))
         db.execute("PRAGMA user_version=2")  # Successful reports bind their exact source bytes.
     wake = event(folder, "result")
+    observer = event(folder, "observer")
     control = event(folder, "control")
     tasks = {t["id"]: t for t in spec["tasks"]}
     pool = coordination.Pool(folder, spec.get("_limits", {}), Path(spec.get("_resource_root", folder.parent)))
     demands = {k: coordination.demand(t, spec.get("resource_group"), pool.limits) | coordination.output_locks(t)
                for k, t in tasks.items()}
+    reservations = {k: coordination.reservation(t) for k, t in tasks.items()}
     produced = {}
     state = dict.fromkeys(tasks, "queued")
     jobs = {}
     checks = {}
     workers = []
     probes = {}
+    measurements = {}
     probe_workers = []
     started = time.monotonic() - (win.ticks() / 1000 - owner["start_tick"])
     stalled_since = None
@@ -473,6 +603,8 @@ def supervise(folder, lease):
     directories = {cwd: Path(cwd) for cwd in {t["cwd"] for t in tasks.values()}}
     volumes = {key: directories[t["cwd"]] for key, t in tasks.items()}
     reserve = spec["reserve_mb"] * win.MIB
+    min_free = pool.limits.get("min_free_mb", 0)
+    last_reasons = {}
     low_since = {}
     next_sample = 0
 
@@ -485,9 +617,21 @@ def supervise(folder, lease):
         except OSError:
             return True
 
-    def write_terminal(key, outcome, detail):
+    def bind_detail(key, detail):
+        if key in measurements:
+            detail.update(measurements[key])
+        if "conditions" in tasks[key]:
+            detail["conditions"] = tasks[key]["conditions"]
         if tasks[key].get("_bound"):
             detail["generated_inputs"] = tasks[key]["_bound"]
+        if "shards" in tasks[key]:
+            detail["shard_contract"] = shard_contract(tasks[key])
+            prior = tasks[key].get("_resume")
+            if prior and prior["contract"] != detail["shard_contract"]:
+                detail["reuse_skipped"] = "shard_contract_changed"
+
+    def write_terminal(key, outcome, detail):
+        bind_detail(key, detail)
         detail["verification"] = verification(tasks[key], outcome, detail)
         if detail["verification"]["artifacts"] == "passed":
             task = tasks[key]
@@ -548,6 +692,7 @@ def supervise(folder, lease):
         state.update(terminal)
         pool.release(key)
         win.check(win.signal(wake))
+        win.signal(observer)
 
     def reconcile_checks():
         nonlocal stalled_since
@@ -593,12 +738,51 @@ def supervise(folder, lease):
             finish(key, result, **stats, **detail)
             del checks[key]
 
+    activity = {}
+
+    def sample_progress():
+        for key, job in jobs.items():
+            task = tasks[key]
+            if not task.get("stall_warn") or job.deadline is not None or win.wait([job.process], 0):
+                continue
+            paths = [*task["artifacts"], *task.get("watch", [])]
+            paths += [task[k] for k in ("checkpoint", "result") if k in task]
+            stamps = []
+            for path in paths:
+                try:
+                    info = (Path(task["cwd"]) / path).lstat()
+                    stamps.append((info.st_size, info.st_mtime_ns))
+                except OSError:
+                    stamps.append(None)
+            last, previous, warned = activity.get(key, (job.started, stamps, False))
+            last = max(last, job.last_output_tick) if stamps == previous else now
+            quiet = now - last >= task["stall_warn"]
+            activity[key] = last, stamps, quiet
+            if quiet == warned:
+                continue
+            detail = json.loads(db.execute("SELECT detail FROM task WHERE id=?", (key,)).fetchone()[0])
+            if quiet:
+                try:
+                    accounting = job.query(1, win.Accounting)
+                    peak = job.query(9, win.Limits).peak_job
+                except OSError:
+                    activity.pop(key)
+                    continue
+                detail["stall_warning"] = dict(idle_seconds=int(now - last), peak_bytes=peak,
+                                               cpu_ms=(accounting.user + accounting.system) // 10000,
+                                               at_tick=win.ticks())
+            else:
+                detail.pop("stall_warning", None)
+            db.execute("UPDATE task SET detail=? WHERE id=?", (json.dumps(detail), key))
+            win.signal(observer)
+            win.signal(wake)
+
     def supervise_running():
         for key, job in list(jobs.items()):
             try:
                 if job.deadline is None:
                     reason = None
-                    if not win.wait([job.process], 0):
+                    if not job.reason and not win.wait([job.process], 0):
                         if key in cancelled and grace[key] <= time.monotonic():
                             reason = "cancelled"
                         elif low or volumes[key] in full:
@@ -619,15 +803,21 @@ def supervise(folder, lease):
                 if stats is None:
                     continue
             except OSError as exc:
+                try:
+                    partial = job.exit_evidence()
+                except OSError:
+                    partial = {}
                 job.close()
                 del jobs[key]
-                finish(key, "cleanup_error", pid=job.pid, born=job.created,
+                finish(key, "cleanup_error", pid=job.pid, born=job.created, **partial,
                        error="timeout" if isinstance(exc, TimeoutError)
                        else getattr(exc, "winerror", None) or exc.errno)
                 continue
             job.close()
             del jobs[key]
-            stats.update(pid=job.pid, born=job.created, queue_seconds=job.queue_seconds)
+            stats.update(pid=job.pid, born=job.created, queue_seconds=job.queue_seconds,
+                         launch_tick=win.ticks() / 1000 - (time.monotonic() - job.started))
+            bind_detail(key, stats)
             result = outcome(tasks[key], job, stats["exit_code"])
             state[key] = "checking"
             with db:
@@ -649,7 +839,22 @@ def supervise(folder, lease):
                 return "queue_timeout", dict(queue_seconds=round(now - started, 3))
             dest = folder / ("t-" + key)
             try:
+                if "shards" in task:
+                    contract = shard_contract(task)
+                    old = task.get("_resume")
+                    if old and old["contract"] != contract:
+                        old = None  # New batch, new binding: recompute every shard.
+                    directory = dest / "shards"
+                    previous = folder.parent / ("b-" + old["batch"]) / dest.name / "shards" if old else None
+                    cfg = dict(graph=task["shards"], contract=contract, pinned=old["pinned"] if old else None,
+                               previous=str(previous) if old else None)
+                    raw = evidence.encode(cfg)
+                    if len(raw) > 1048576:
+                        return "launch_error", dict(error="shard graph exceeds 1 MiB")
                 dest.mkdir()
+                if "shards" in task:
+                    directory.mkdir()
+                    (directory / "index.json").write_bytes(raw)
             except OSError as exc:
                 return "launch_error", dict(error=getattr(exc, "winerror", None) or exc.errno)
             try:
@@ -670,7 +875,9 @@ def supervise(folder, lease):
             else:
                 job.queue_seconds = round(job.started - started, 3)
                 jobs[key] = job
-                detail = dict(pid=job.pid, born=job.created, queue_seconds=job.queue_seconds)
+                detail = dict(pid=job.pid, born=job.created, queue_seconds=job.queue_seconds,
+                              launch_tick=win.ticks() / 1000 - (time.monotonic() - job.started))
+                bind_detail(key, detail)
                 db.execute("UPDATE task SET state='running',detail=? WHERE id=?",
                            (json.dumps(detail), key))
                 return
@@ -687,6 +894,8 @@ def supervise(folder, lease):
             probe_stalled_since = None
         elif probe_stalled_since is None:
             probe_stalled_since = time.monotonic()
+        used = sum(reservations[k] for k in (*jobs, *probes))
+        low_memory = min_free and coordination.available_mb() < min_free
         for key, task in tasks.items():
             if state[key] != "queued":
                 continue
@@ -699,36 +908,46 @@ def supervise(folder, lease):
                 continue
             if any(state[d] != "succeeded" for d in task["after"]):
                 continue
-            if key not in probes:
+            if key in probes:
+                probe = probes[key]
+                if probe.overdue():
+                    used -= reservations[key]
+                    finish(key, "check_timeout", error="preflight_timeout")
+                    continue
+                if not probe.result.done():
+                    if now - probe.started >= 1:
+                        pool.reasons[key] = "preflight"
+                    continue
+                result, detail = probe.result.result()
+                measurements[key] = probe.measurement
+                if result:
+                    used -= reservations[key]
+                    finish(key, result, **detail)
+                    continue
+            else:
+                if low_memory:
+                    pool.reasons[key] = "min_free_mb"
+                    continue
                 if len(jobs) + len(probes) >= spec["parallel"]:
                     continue
-                used = sum(tasks[k]["memory_mb"] for k in (*jobs, *probes))
-                if used + task["memory_mb"] > spec["memory_mb"]:
+                if used + reservations[key] > spec["memory_mb"]:
                     continue
             if low or volumes[key] in full:
                 # Allow active temp cleanup and one fresh sample before failing a ready task.
                 if (checks or not sampled or now - low_since[volumes[key]] < 1
                         or any(volumes[k] == volumes[key] or low for k in jobs)):
                     continue
+                if not (below_reserve(folder) or below_reserve(volumes[key])):
+                    next_sample = 0
+                    return
                 finish(key, "disk_limit")
                 continue
             if stalled_since is not None:
                 if time.monotonic() - stalled_since >= 1:
                     finish(key, "check_unavailable", error="check_workers_unavailable")
                 continue
-            # File probes run outside both the launch transaction and the scheduler.
-            # Keep reservations until checking ends, including any preflight wait.
             if key in probes:
-                probe = probes[key]
-                if probe.overdue():
-                    finish(key, "check_timeout", error="preflight_timeout")
-                    continue
-                if not probe.result.done():
-                    continue
-                result, detail = probes.pop(key).result.result()
-                if result:
-                    finish(key, result, **detail)
-                    continue
+                probes.pop(key)
             else:
                 if "_generated" in task:
                     bound = {}
@@ -748,16 +967,24 @@ def supervise(folder, lease):
                     continue
                 if not pool.acquire(key, demands[key]):
                     continue
+                used += reservations[key]
                 if needed:
                     probe = Check(folder, task, None, None)
                     try:
                         probe.start()
                     except (RuntimeError, OSError):
+                        used -= reservations[key]
                         finish(key, "check_unavailable", error="preflight_start_error")
                         continue
                     probes[key] = probe
                     probe_workers.append(probe)
                     continue
+            if min_free and coordination.available_mb() < min_free:
+                pool.release(key)
+                used -= reservations[key]
+                pool.reasons[key] = "min_free_mb"
+                low_memory = True
+                continue
             # Timer-driven sampling must never authorize a launch on stale
             # space data. Retry admission after a transient dip.
             if (not sampled or time.monotonic() >= next_sample) and (
@@ -768,9 +995,11 @@ def supervise(folder, lease):
                 return
             error = launch_ready(key, task, deadline)
             if error:
+                used -= reservations[key]
                 finish(key, error[0], **error[1])
                 continue
             state[key] = "running"
+            win.signal(observer)
 
     def wait_for_event():
         running = [j.process for j in jobs.values() if j.deadline is None]
@@ -812,15 +1041,29 @@ def supervise(folder, lease):
                     else:
                         low_since.pop(directory, None)
                 next_sample = now + 1
+                sample_progress()
             supervise_running()
             reconcile_checks()
             dispatch_ready()
+            # Publish only transitions, never a heartbeat write per queued task.
+            for key in [k for k in pool.waiting if state[k] != "queued"]:
+                pool.release(key)
+            if pool.reasons != last_reasons:
+                with db:
+                    db.execute("BEGIN IMMEDIATE")
+                    for key in last_reasons.keys() | pool.reasons.keys():
+                        reason = pool.reasons.get(key)
+                        if state[key] == "queued" and reason != last_reasons.get(key):
+                            db.execute("UPDATE task SET detail=? WHERE id=?",
+                                       (json.dumps({"waiting_for": reason} if reason else {}), key))
+                last_reasons = pool.reasons.copy()
             if jobs or checks or "queued" in state.values():
                 wait_for_event()
     finally:
         for job in jobs.values():
             job.close()
         win.close(wake)
+        win.close(observer)
         win.close(control)
         db.close()
         try:
@@ -875,7 +1118,11 @@ def task_info(r, folder, alive, include_results=False, full=False):
         item["verification"] = dict.fromkeys(EVIDENCE, status)
         if "exit_code" in item:
             item["verification"]["exit_code"] = "passed" if item["exit_code"] == 0 else "failed"
+    if "shard_commits" in item:
+        item["completed_shards"] = len(item["shard_commits"])
     if not full:
+        item.pop("shard_commits", None)
+        item.pop("shard_files", None)
         for field in ("stdout_sha256", "stderr_sha256", "artifact_sha256", "artifact_errors", "result_sha256"):
             item.pop(field, None)
     if not include_results:
@@ -928,7 +1175,7 @@ def interrupt_unfinished(db, folder):
 
 
 def snapshot(db, folder, command, ids, *, include_results=False, grace=0, collect=False,
-             brief=False, limit=None, observed=None):
+             brief=False, limit=None, observed=None, observe=False, audited=False):
     # Decide selection and acknowledgement from small rows. Fetch large
     # details only for candidate events, never for the run acknowledgement.
     headers = "id,state,ended,received,consumed"
@@ -938,15 +1185,27 @@ def snapshot(db, folder, command, ids, *, include_results=False, grace=0, collec
         # Input manifests are only returned by recover and receipts.
         fields = headers + ",detail,cancelled"
     query = f"SELECT {fields} FROM task ORDER BY ended IS NULL, ended, rowid"
+    if observe:
+        db.execute("BEGIN")
     rows = list(db.execute(query))
     require(ids <= {r["id"] for r in rows}, "unknown task")
     alive = owner_alive(db, folder) if any(r["ended"] is None for r in rows) else True
+    # A dead supervisor only authorizes a state transition in a mutating command.
+    unrecovered = observe and alive is False
+    if unrecovered:
+        alive = None
     write = command in ("run", "collect", "cancel") or alive is False or (
         command == "wait_any" and any(r["ended"] and not r["consumed"] and (collect or not r["received"])
                                       and (not ids or r["id"] in ids) for r in rows))
     with db:
-        if write or (lazy and command == "recover"):
-            db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+        if write:
+            db.execute("BEGIN IMMEDIATE")
+            if audited:
+                db.execute("UPDATE audit_policy SET completed=1 WHERE completed=0")
+            elif command in ("run", "collect") or collect:
+                # A different client may have upgraded the policy while we waited.
+                require(audit_status(db) is not False,
+                        f"verification required before acknowledgement. Use ltr run {folder.name[2:]} --brief --audit")
             if alive is False:
                 interrupt_unfinished(db, folder)
             rows = list(db.execute(query))
@@ -976,6 +1235,8 @@ def snapshot(db, folder, command, ids, *, include_results=False, grace=0, collec
                 # immutable, but another collector can advance delivery times.
                 r = dict(detail) | dict(r) if command == "wait_any" and not write else detail
             item = task_info(r, folder, alive, include_results, full=command == "recover" and include_results)
+            if unrecovered and r["ended"] is None:
+                item["owner_exited"] = True
             item_brief = None
             if brief:
                 item_brief = evidence.event_task(item)
@@ -1011,7 +1272,7 @@ def decision_flags(counts, rows):
     for row in rows:
         if row.get("verification", {}).get("business_checks") == "failed":
             flags.update(has_failed_checks=True, has_failure=True)
-        if row.get("result_evidence") in ("not_produced", "unrecorded"):
+        if row.get("result_evidence") in ("not_produced", "unrecorded", "rejected", "missing_checks"):
             flags["has_result_error"] = True
     if "needs_input" in counts:
         flags["needs_input"] = True
@@ -1022,7 +1283,9 @@ def decision_flags(counts, rows):
 
 def batch_status(rows, active):
     counts = Counter(r["state"] for r in rows)
-    if any(r.get("owner_unverified") for r in rows):
+    if any(r.get("owner_exited") for r in rows):
+        state = "unrecovered"
+    elif any(r.get("owner_unverified") for r in rows):
         state = "owner_unverified"
     else:
         state = "running" if active else terminal_state(counts)
@@ -1054,12 +1317,13 @@ def summarize(db, rows, active):
     failed = [r for r in rows if r["ended"] and r["state"] != "succeeded"]
     summary = batch_status(rows, active)
     summary.update(decision_flags(summary["counts"], rows))
+    summary.update(evidence.decisions(rows))
     policies = [r.get("artifact_policy") for r in rows if r["verification"]["artifacts"] == "passed"]
     if policies:
         summary["artifacts_fresh"] = None if None in policies else sum(p["fresh"] for p in policies)
         if any(p and p["digest"] for p in policies):
             summary["artifacts_pinned"] = sum(bool(p and p["digest"]) for p in policies)
-    elapsed = (None if summary["state"] == "owner_unverified"
+    elapsed = (None if summary["state"] in ("owner_unverified", "unrecovered")
                else batch_elapsed(owner, active, None if active else max(r["ended"] for r in rows)))
     resources = dict(wall_seconds=round(elapsed, 3) if elapsed is not None else None,
                      cpu_ms=round(sum(r.get("cpu_ms", 0) for r in rows), 2),
@@ -1089,6 +1353,27 @@ def summarize(db, rows, active):
             summary["truncated_omitted"] = summary["truncated"] - 8
         summary["truncated_tasks"] = [r["id"] for r in rows
                                       if r.get("stdout_truncated") or r.get("stderr_truncated")][:8]
+    if failures:
+        root = failures[0]
+        if root.get("temp_unverified") or root["state"] in ("interrupted", "cleanup_error"):
+            summary["next_action"] = "inspect BATCH"
+            summary["action_reason"] = "verify_cleanup"
+        elif root["state"] == "needs_input":
+            summary["next_action"] = f"recover BATCH {root['id']} --results"
+            summary["action_reason"] = "decision_required"
+        elif root.get("result_error") or root["state"] in ("invalid_result", "check_failed"):
+            summary["action_reason"] = root["state"]
+            summary["next_action"] = f"recover BATCH {root['id']} --results"
+        elif root["state"] == "input_changed":
+            summary["next_action"] = "inspect BATCH --verify-inputs"
+        elif root["state"] == "queue_timeout":
+            summary["next_action"] = "resources"
+        elif root.get("pid") and (root.get("stderr_bytes") or root.get("stdout_bytes")):
+            stream = " --stderr" if root.get("stderr_bytes") else ""
+            summary["next_action"] = f"logs BATCH {root['id']}{stream} --tail 10"
+        else:
+            summary["next_action"] = f"recover BATCH {root['id']}"
+        summary["retry"] = "review_first"
     summary.update(pending=pending[:8], resources=resources,
                    failures=[{k: r[k] for k in fields if k in r} for r in failures[:8]],
                    failures_omitted=max(0, len(failures) - 8))
@@ -1099,17 +1384,30 @@ def workflow(db, folder, args, handle):
     was_active = db.execute("SELECT 1 FROM task WHERE ended IS NULL LIMIT 1").fetchone()
     timeout = args.timeout if args.command == "run" else 0
     deadline = time.monotonic() + timeout if timeout is not None else math.inf
+    warned = {}
     while True:
+        if getattr(args, "monitor", False):
+            for key, raw in db.execute("SELECT id,detail FROM task WHERE state='running'"):
+                warning = json.loads(raw).get("stall_warning")
+                if warning and warned.get(key) != warning["at_tick"]:
+                    warned[key] = warning["at_tick"]
+                    print(json.dumps(dict(batch=args.batch, task=key, event="stall_warning", **warning)),
+                          file=sys.stderr, flush=True)
         remaining = deadline - time.monotonic()
         if (remaining <= 0 or not db.execute("SELECT 1 FROM task WHERE ended IS NULL LIMIT 1").fetchone()
                 or not owner_alive(db, folder)):
-            rows, active, *_ = snapshot(db, folder, "summary", set(), include_results=args.results)
+            rows, active, *_ = snapshot(db, folder, "summary", set(), include_results=True,
+                                        observe=args.command == "summary")
             if remaining <= 0 or not active or any(r.get("owner_unverified") for r in rows):
                 break
         # Recheck even if a concurrent client consumed the notification.
         win.wait([handle], math.ceil(min(remaining, 2) * 1000))
 
     data = summarize(db, rows, active)
+    if getattr(args, "quick", False) and len(rows) == 1:
+        for key in ("exit_code", "peak_bytes"):
+            if key in rows[0]:
+                data[key] = rows[0][key]
     if args.command == "run" and args.file is None:
         data["execution"] = "rejoined" if was_active else "replayed"
     if args.results:
@@ -1117,19 +1415,38 @@ def workflow(db, folder, args, handle):
                            if r["state"] == "succeeded" and "result" in r}
     if args.command == "run":
         if not active:
-            if args.receipt or args.brief:
+            if args.receipt or args.brief or args.audit:
                 try:
                     data["receipt_bytes"] = evidence.publish(db, folder, receipt(folder))
                     data["receipt"] = "receipt.json"
                 except (OSError, ValueError, sqlite3.Error) as exc:
                     data.update(receipt_error=type(exc).__name__, collected_now=0)
                     return data
+            if args.audit:
+                checked = receipt(folder, audit=True)
+                data["audit"] = "passed" if checked["strict_complete"] else "failed"
+                if data["audit"] == "failed":
+                    data.update(collected_now=0, audit_issues=len(checked["issues"]) + checked["missing_result_digests"],
+                                next_action="audit BATCH --strict")
+                    return data
             # All rows are terminal. Use the same atomic acknowledgement as collect.
-            ack, *_ = snapshot(db, folder, "run", set())
+            ack, *_ = snapshot(db, folder, "run", set(), audited=args.audit_required)
             data.update(collected_now=sum(r["new"] for r in ack), uncollected=0)
         elif data["state"] != "owner_unverified":
             data["timed_out"] = True
     return data
+
+
+def request_audit(db):
+    # This separate policy also works for older ledgers without a context table.
+    db.execute("CREATE TABLE audit_policy (completed INTEGER NOT NULL)")
+    db.execute("INSERT INTO audit_policy VALUES (0)")
+
+
+def audit_status(db):
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit_policy'").fetchone():
+        return bool(db.execute("SELECT completed FROM audit_policy").fetchone()[0])
+    return None
 
 
 def submission_context(db):
@@ -1140,6 +1457,9 @@ def submission_context(db):
         context = dict(db.execute("SELECT * FROM context").fetchone())
     else:
         context = dict(host_job="unknown", checks_required=None)
+    completed = audit_status(db)
+    if completed is not None:
+        context.update(audit_requested=True, audit_completed=completed)
     identity = dict(plan_id=owner["fingerprint"][:12])
     if owner.get("project"):
         identity["project"] = owner["project"]
@@ -1152,12 +1472,10 @@ def submission_context(db):
 
 def operate(folder, args, context):
     regular_file(folder / "state.db", message="unknown batch")
-    db = connect(folder)
     cmd = args.command
+    db = connect(folder, readonly=cmd in ("summary", "recover"), committed=True)
     handle = event(folder, "control" if cmd == "cancel" else "result")
     try:
-        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='registering'").fetchone():
-            raise RegistrationPending("batch registration has not committed")
         context.update(submission_context(db))
         identity = context["identity"]
         expected = getattr(args, "expect_plan", None)
@@ -1165,6 +1483,24 @@ def operate(folder, args, context):
         if identity.get("cwd_changed") and cmd in ("run", "collect", "cancel", "wait_any"):
             require(expected, "different submission directory. Verify summary BATCH --brief, "
                     "then use --expect-plan PLAN_ID with run BATCH, wait_any, collect or cancel")
+        if cmd == "run":
+            if args.audit and not context.get("audit_requested"):
+                with db:
+                    db.execute("BEGIN IMMEDIATE")
+                    if db.execute("SELECT 1 FROM task WHERE consumed IS NULL LIMIT 1").fetchone():
+                        if audit_status(db) is None:
+                            request_audit(db)
+                        context["audit_requested"] = True
+            args.audit_required = bool(context.get("audit_requested"))
+            args.audit = args.audit or args.audit_required
+            if "monitor" in context:
+                args.monitor = context["monitor"]
+            elif args.file is None and db.execute("SELECT 1 FROM sqlite_master WHERE name='provenance'").fetchone():
+                args.monitor = any(t.get("stall_warn") for t in
+                                   json.loads(db.execute("SELECT plan FROM provenance").fetchone()[0])["tasks"])
+        if cmd != "run" and context.get("audit_requested") and not context["audit_completed"]:
+            require(cmd != "collect" and not (cmd == "wait_any" and args.collect),
+                    f"verification required before acknowledgement. Use ltr run {args.batch} --brief --audit")
         if cmd in ("run", "summary"):
             return workflow(db, folder, args, handle)
         if cmd == "collect" and args.counts_only:
@@ -1175,7 +1511,8 @@ def operate(folder, args, context):
         if cmd != "wait_any":
             rows, active, batch_active, uncertain, more = snapshot(
                 db, folder, cmd, set(args.ids), grace=getattr(args, "grace", 0),
-                include_results=cmd == "recover" and args.results, brief=cmd == "collect" and args.brief)
+                include_results=cmd == "recover" and args.results, brief=cmd == "collect" and args.brief,
+                observe=cmd == "recover")
             if cmd == "cancel":
                 win.check(win.signal(handle))
                 if args.wait:
@@ -1194,6 +1531,8 @@ def operate(folder, args, context):
                 response["active"] = active
             if uncertain:
                 response["owner_unverified"] = True
+                if any(t.get("owner_exited") for t in rows):
+                    response["owner_exited"] = True
             return response
         deadline = time.monotonic() + args.timeout if args.timeout is not None else math.inf
         selection = set(args.ids)
@@ -1249,7 +1588,7 @@ def operate(folder, args, context):
         db.close()
 
 
-def read_batch(folder, cutoff=None, *, full=False, report=None):
+def read_batch(folder, cutoff=None, *, full=False, report=None, project=None):
     with closing(connect(folder, readonly=True)) as db:
         db.execute("BEGIN")
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='registering'").fetchone():
@@ -1259,12 +1598,14 @@ def read_batch(folder, cutoff=None, *, full=False, report=None):
         owner = db.execute("SELECT * FROM owner").fetchone()
         require(owner, "missing owner")
         owner = dict(owner)
+        if project and owner.get("project") != project:
+            return {"project": owner.get("project")}, []
         started = owner.get("started")
         require(started is None or (type(started) in (int, float) and math.isfinite(started)
                                     and started > 0), "invalid registration time")
         if cutoff is not None and (started is None or started < cutoff):
             return None
-        fields = "id,state,ended,received,consumed,detail" if report == "list" else "*"
+        fields = "id,state,ended,received,consumed,detail" if report in ("list", "ps", "archive", "storage", "seal") else "*"
         rows = list(db.execute(f"SELECT {fields} FROM task ORDER BY rowid"))
         require(rows, "incomplete batch")
         active = any(r["ended"] is None for r in rows)
@@ -1277,7 +1618,12 @@ def read_batch(folder, cutoff=None, *, full=False, report=None):
             tasks = []
             for row in rows:
                 item = unpack_task(row, alive)
-                if report != "list":
+                if report == "compare":
+                    inputs = item.pop("input_hashes", None)
+                    generated = item.pop("generated_inputs", None)
+                    if inputs or generated:
+                        item["input_id"] = evidence.fingerprint([json.loads(inputs) if inputs else {}, generated])[:12]
+                elif report not in ("list", "ps", "archive", "storage", "seal"):
                     require("cancelled" in item, "invalid task record")
                     hashes = item.pop("input_hashes", None)
                     if hashes:
@@ -1312,6 +1658,10 @@ def read_batch(folder, cutoff=None, *, full=False, report=None):
             return snapshot, version
         # Do not change the immutable summary serialized in old receipts.
         summary.update(decision_flags(summary["counts"], tasks))
+        if report == "ps":
+            summary["supervisor_pid"] = owner["pid"]
+            summary["waiting_for"] = {t["id"]: t["waiting_for"] for t in tasks if t["state"] == "queued" and t.get("waiting_for")}
+            summary["stalled"] = [t["id"] for t in tasks if t.get("stall_warning")]
         if report == "gain":
             binding = receipt_binding(db)
             if binding:
@@ -1327,9 +1677,15 @@ def read_batch(folder, cutoff=None, *, full=False, report=None):
         return summary, tasks
 
 
-def load_plan(file):
+def declarations(file, args):
     raw = sys.stdin.buffer.read() if file == "-" else Path(file).read_bytes()
-    return plan(json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_fields), ROOT.resolve()), hashlib.sha256(raw).hexdigest()
+    data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_fields)
+    return expand(data, args.param, args.matrix), hashlib.sha256(raw).hexdigest()
+
+
+def load_plan(args):
+    data, source = declarations(args.file, args)
+    return plan(data, ROOT.resolve()), source
 
 
 def receipt_binding(db):
@@ -1340,14 +1696,14 @@ def receipt_binding(db):
             return tuple(saved[0])
 
 
-def receipt(folder, *, audit=False):
+def receipt(folder, *, audit=False, mapping=None):
     require(folder.resolve() == folder, "batch directory cannot be a link")
     regular_file(folder / "state.db", message="unknown batch")
     if not audit:
         return read_batch(folder, full=True)[0]
     report, version, owner, binding, pruned = read_batch(folder, full=True, report="audit")
     status = receipt_status(folder, binding)
-    return evidence.audit(report, version, owner, status, pruned)
+    return evidence.audit(report, version, owner, status, pruned, mapping)
 
 
 def report_command(args):
@@ -1359,15 +1715,15 @@ def report_command(args):
                     task_required=["id", "argv"], batch_rules=PLAN_FIELDS, task_rules=TASK_FIELDS,
                     tasks="1..256, any order", parallel="1..32", id_pattern="[a-z0-9][a-z0-9_-]{0,63}",
                     paths="input and output paths inside task cwd. SHA-256 is 64 lowercase hex digits",
-                    timeouts="integer seconds 1..31536000", identity="normalized plan, bound inputs and limits policy",
+                    timeouts="integer seconds 1..31536000. Task timeout also accepts null to disable the deadline", identity="normalized plan, bound inputs and limits policy",
                     normalized_only="_limits and _resource_root derive from host configuration; _generated binds prerequisites",
                     example={"parallel": 2, "tasks": [
                         dict(id="build", argv=["python", "build.py"], artifacts={"out": None}, fresh_artifacts=True),
                         dict(id="test", argv=["python", "test.py"], after=["build"], inputs=["out"],
                              result="check.json", required_checks=["ready"])]})
     if cmd == "normalize":
-        spec, source = load_plan(args.file)
-        return dict(schema="ltr.plan/1", source_sha256=source, fingerprint=evidence.fingerprint(spec),
+        spec, source = load_plan(args)
+        return dict(schema=PLAN_SCHEMA, source_sha256=source, fingerprint=evidence.fingerprint(spec),
                     plan=evidence.public_plan(spec))
     if cmd == "validate-result":
         if args.all:
@@ -1376,8 +1732,7 @@ def report_command(args):
             require(args.file and bool(args.plan) == bool(args.task), "supply FILE and optionally --plan and --task together")
         task = None
         if args.plan:
-            raw = sys.stdin.buffer.read() if args.plan == "-" else Path(args.plan).read_bytes()
-            data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_fields)
+            data, _ = declarations(args.plan, args)
             require(isinstance(data, dict) and isinstance(data.get("tasks"), list), "expected plan tasks")
             if args.all:
                 reports = checks = 0
@@ -1410,9 +1765,10 @@ def report_command(args):
         return report
     if cmd == "export":
         return evidence.write(args.output, receipt(root / ("b-" + args.batch)))
+    mapping = evidence.relocation(args.map_root)
     if args.batch:
         require(not args.all and not args.project, "use a batch ID or --project NAME --all")
-        audits = [receipt(root / ("b-" + args.batch), audit=True)]
+        audits = [receipt(root / ("b-" + args.batch), audit=True, mapping=mapping)]
         return dict(schema="ltr.audit/1", batches=audits, skipped={})
     require(args.all and args.project, "use a batch ID or --project NAME --all")
     project = evidence.project(root, args.project, read_batch)
@@ -1422,7 +1778,7 @@ def report_command(args):
     pending = skipped.pop("registration_pending", 0)
     for k in project["batches"]:
         try:
-            audits.append(receipt(root / ("b-" + k), audit=True))
+            audits.append(receipt(root / ("b-" + k), audit=True, mapping=mapping))
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, sqlite3.Error):
             unknown.append(k)
             skipped["unreadable"] += 1
@@ -1444,7 +1800,7 @@ def fail(exc, **info):
     sys.exit(json.dumps(dict(error=type(exc).__name__, message=str(exc), **info), separators=(",", ":")))
 
 
-CLI_ERRORS = (ValueError, KeyError, TypeError, OSError, sqlite3.Error, RuntimeError)
+CLI_ERRORS = (OverflowError, ValueError, KeyError, TypeError, OSError, sqlite3.Error, RuntimeError)
 if __name__ == "__main__" and sys.argv[1:2] == ["_run"]:
     try:
         run_supervisor()
@@ -1470,6 +1826,16 @@ def meter_reply(folder, command, line, wait_ms):
 
 
 COMMANDS = {
+    "go": "Run a command with soft memory reservation and no default runtime deadline",
+    "ps": "List active and recent batches with shared resource occupancy",
+    "capabilities": "Show version, features and active limits",
+    "resources": "Inspect shared leases and queue tickets",
+    "inspect": "Read one batch without acknowledgement or state changes",
+    "seal": "Check project closure and record or verify a byte manifest",
+    "events": "Stream terminal task events as JSON Lines without acknowledging them",
+    "compare": "Rank saved task metrics across experiments",
+    "storage": "Measure project log and ledger space",
+    "archive": "Export terminal evidence and verified logs to a fresh ZIP",
     "host": "Inspect the current host job before choosing a wait mode",
     "init": "Manage global host instructions",
     "normalize": "Show normalized plan metadata and fingerprints",
@@ -1497,9 +1863,16 @@ COMMANDS = {
     "recover": "Inspect task state and evidence without collecting",
     "query": "Read independent JSON argument arrays from stdin, one per line",
 }
-QUERIES = {"host", "schema", "explain", "normalize", "validate", "validate-result",
+QUERIES = {"ps", "capabilities", "resources", "inspect", "compare", "storage", "host", "schema", "explain", "normalize", "validate", "validate-result",
            "list", "stats", "gain", "summary", "recover", "logs", "audit"}
 EXIT_HELP = "Exit 0 on success, 1 on error or a rejected gate, 3 when unresolved."
+
+
+def duration_seconds(text):
+    import re
+    match = re.fullmatch(r"([0-9]+)([smh]?)", text)
+    require(match, "expected a duration such as 30s, 15m or 2h")
+    return int(match[1]) * {"": 1, "s": 1, "m": 60, "h": 3600}[match[2]]
 
 
 def configure(p, cmd):
@@ -1510,9 +1883,67 @@ def configure(p, cmd):
                     "PowerShell: use ConvertTo-Json -Compress -InputObject $argv. At EOF exit 1 if any request failed, "
                     "else 3 if unresolved, else 0. Commands: " + ", ".join(sorted(QUERIES)))
         return
-    p.epilog = EXIT_HELP
+    p.epilog = EXIT_HELP + " Durations accept seconds or suffixes s, m, h (e.g. 15m)."
+    if cmd == "events":
+        p.add_argument("batch", type=name)
+        p.add_argument("--timeout", type=duration_seconds, help="stop observing after N seconds without stopping work")
+        p.add_argument("--live", action="store_true", help="skip existing completions and warnings")
+        p.add_argument("--task", type=name, help="observe only this task")
+        p.add_argument("--once", action="store_true", help="return after the first event, including stall warnings")
+        return
     display.add_format(p)
-    if cmd in ("list", "stats", "gain"):
+    if cmd == "seal":
+        p.add_argument("--project", type=name, required=True)
+        p.add_argument("--batch", type=name, action="append", help="seal only named batches (repeatable)")
+        p.add_argument("--extend", type=Path, help="reverify an earlier manifest and add named batches")
+        p.add_argument("--record-failure", action="append", metavar="ID[=REPAIR]",
+                       help="document a rejected report or partial shard, optionally linking a successful batch")
+        mode = p.add_mutually_exclusive_group()
+        mode.add_argument("--output", type=Path, help="publish a new JSON manifest outside the state directory")
+        mode.add_argument("--verify", type=Path, help="compare a saved seal with current files")
+        return
+    if cmd in ("run", "submit"):
+        p.add_argument("--resume-from", type=name, metavar="OLD_BATCH",
+                       help="recover matching committed shards into a new batch with an explicit plan")
+    if cmd == "ps":
+        p.add_argument("--project", type=name)
+        p.add_argument("--limit", type=int, default=5, help="recent terminal batches in addition to active work")
+        p.add_argument("--process", help="also observe an external process image")
+        return
+    if cmd in ("run", "exec", "go"):
+        p.add_argument("--audit", action="store_true",
+                       help="validate, publish and strictly recheck evidence before acknowledging results")
+    if cmd in ("validate", "normalize", "validate-result", "submit", "run"):
+        p.add_argument("--param", action="append", metavar="NAME=VALUE", help="bind a template parameter (repeatable)")
+        p.add_argument("--matrix", metavar="NAME=A,B", help="expand independent copies of a task graph")
+    if cmd in ("inspect", "audit"):
+        p.add_argument("--map-root", metavar="OLD=NEW", help="verify relocated files under an absolute replacement root")
+    if cmd == "inspect":
+        p.add_argument("batch", type=name)
+        p.add_argument("--notify-after", type=duration_seconds, metavar="SECONDS",
+                       help="return on completion or elapsed runtime, without cancelling. Keep the original call alive")
+        p.add_argument("--task", type=name, help="watch this worker from launch. Required for multi-task notifications")
+        p.add_argument("--verify-inputs", action="store_true", help="rehash all bound inputs")
+        return
+    if cmd == "resources":
+        p.add_argument("--process", help="also list observed PIDs for an image such as vivado.exe")
+        return
+    if cmd == "capabilities":
+        return
+    if cmd in ("storage", "archive", "compare"):
+        p.add_argument("--project", type=name, required=True)
+        if cmd == "archive":
+            p.add_argument("--output", type=Path, required=True)
+        if cmd == "compare":
+            p.add_argument("--sort", metavar="METRIC", help="numeric metric, highest first")
+            p.add_argument("--ascending", action="store_true")
+            p.add_argument("--where", action="append", metavar="METRIC>=N", help="numeric constraint (repeatable)")
+            p.add_argument("--baseline", type=name, help="include differences from matching task IDs")
+            p.add_argument("--task", type=name)
+            p.add_argument("--limit", type=int, default=20)
+            p.add_argument("--csv", type=Path, help="write ranked rows to a fresh CSV")
+        return
+    if cmd in ("list", "stats", "gain", "prune"):
         p.add_argument("--project", type=name, help="filter by project ID")
     if cmd in ("stats", "gain"):
         p.add_argument("--daily", action="store_true", help="group by UTC registration date")
@@ -1580,29 +2011,51 @@ def configure(p, cmd):
         p.add_argument("--poll-seconds", type=int, help="hypothetical polling interval, requires --tokens-per-poll")
         p.add_argument("--tokens-per-poll", type=int, help="cost of each hypothetical poll, requires --poll-seconds")
     elif cmd == "prune":
+        p.add_argument("--successful-only", action="store_true", help="retain logs of unsuccessful batches")
+        p.add_argument("--details", action="store_true", help="list each eligible log and its size")
         p.add_argument("--older-than", type=age, required=True, metavar="AGE", help="time since the latest completion or acknowledgement, e.g. 30d")
         p.add_argument("--dry-run", action="store_true", help="preview only, even with --logs-only")
         p.add_argument("--logs-only", action="store_true", help="delete eligible stdout and stderr logs")
-    elif cmd == "exec":
-        p.usage = "%(prog)s BATCH [options] -- PROGRAM [ARG ...]"
+    elif cmd in ("exec", "go"):
+        p.usage = "%(prog)s " + ("[BATCH]" if cmd == "go" else "BATCH") + " [options] -- PROGRAM [ARG ...]"
+        p.set_defaults(quick=cmd == "go")
+        if cmd == "go":
+            p.set_defaults(format="json")
+        p.add_argument("--gpu", action="store_true", help="reserve the cooperative gpu lock")
+        p.add_argument("--threads", type=int, help="set OMP, MKL, OpenBLAS and NumExpr thread counts")
+        p.add_argument("--stall-warn", type=duration_seconds, help="warn after inactivity, e.g. 15m. Never terminates a worker")
+        p.add_argument("--watch", action="append", help="also track a relative progress file (repeatable)")
         p.epilog = ("Stages form one gated plan. Each group waits for every task in the preceding group. "
                     "Every task must exit zero and pass all specified checks and artifact requirements. "
                     "Use cmd.exe /d /c npm test for batch scripts or pwsh -NoProfile -File script.ps1. "
-                    "Use run BATCH --brief to rejoin. " + EXIT_HELP)
+                    "Rejoin with run BATCH --brief. Required audits persist. Durations accept s, m, h. " + EXIT_HELP)
         p.add_argument("--stages", help='space-separated stages, comma-separated IDs, e.g. "a,b check". '
                                         'Only --stages expands {id}. Quote "{id}" in PowerShell')
         p.add_argument("--project", type=name)
         p.add_argument("--parallel", type=int, help="concurrency limit. Budget 2048 MiB per worker with --memory-mb")
         p.add_argument("--memory-mb", type=int, help="total memory budget in MiB (default 4096)")
-        p.add_argument("--task-timeout", type=int, help="worker runtime limit in seconds")
+        memory = p.add_mutually_exclusive_group()
+        memory.add_argument("--task-memory-mb", "--hard-memory-mb", type=int, help="hard Job memory cap and reservation in MiB")
+        memory.add_argument("--reserve-memory-mb", type=int, help="schedule by estimated MiB without a Job memory cap")
+        p.add_argument("--queue-timeout", type=duration_seconds, help="seconds from registration to launch")
+        p.add_argument("--exclusive", action="append", type=name, help="shared lock ID (repeatable)")
+        p.add_argument("--exclusive-cwd", action="store_true")
+        p.add_argument("--resource", action="append", metavar="NAME=N", help="units from limits.json (repeatable)")
+        p.add_argument("--resource-group", type=name)
+        p.add_argument("--cpu-slots", "--slots", type=int)
+        p.add_argument("--input", action="append", dest="inputs", help="bind a relative input (repeatable)")
+        p.add_argument("--input-manifest", action="append", dest="input_manifests", help="bind a SHA256SUMS list and its files")
+        timer = p.add_mutually_exclusive_group()
+        timer.add_argument("--task-timeout", type=duration_seconds, help="terminate the worker tree after N seconds (go defaults to unlimited, exec to 86400)")
+        timer.add_argument("--no-task-timeout", action="store_true", help="disable the worker runtime deadline")
         p.add_argument("--cwd", help="working directory for all workers")
         p.add_argument("--artifact", action="append", help="require a fresh nonempty file (repeatable)")
         p.add_argument("--result", help="fresh JSON report path per task")
         p.add_argument("--check", action="append", help="required true check in --result (repeatable)")
-        p.add_argument("batch", type=name)
+        p.add_argument("batch", type=name, nargs="?" if cmd == "go" else None)
         p.add_argument("--brief", action="store_true", default=True, help=argparse.SUPPRESS)
         p.set_defaults(results=False, receipt=False, file="<argv>", encoding=None)
-        p.add_argument("--timeout", type=int, help="client wait only. A host that closes the job on return can stop the batch")
+        p.add_argument("--timeout", type=duration_seconds, help="client wait only. A host that closes the job on return can stop the batch")
     elif cmd != "host":
         p.add_argument("batch")
         if cmd in ("run", "wait_any", "collect", "cancel"):
@@ -1620,7 +2073,7 @@ def configure(p, cmd):
             if cmd == "run":
                 p.add_argument("--receipt", choices=["auto"], help="save terminal evidence under the batch directory")
                 p.add_argument("file", nargs="?", help="plan or - for stdin; omit to join an existing batch")
-                p.add_argument("--timeout", type=int, help="limit the client wait in seconds")
+                p.add_argument("--timeout", type=duration_seconds, help="limit the client wait in seconds")
         elif cmd == "submit":
             p.add_argument("file", help="UTF-8 JSON plan or - for stdin")
             p.add_argument("--wait", action="store_true", help="also wait for the first event")
@@ -1629,8 +2082,8 @@ def configure(p, cmd):
             p.add_argument("--brief", action="store_true", help="summarize the full selection without bulk task details")
             p.add_argument("--all", action="store_true", help="cancel the entire batch")
             p.add_argument("--wait", action="store_true", help="wait for selected tasks to stop without collecting")
-            p.add_argument("--timeout", type=int, help="limit --wait in seconds")
-            p.add_argument("--grace", type=int, default=0, help="seconds to allow a cooperative checkpoint")
+            p.add_argument("--timeout", type=duration_seconds, help="limit --wait in seconds")
+            p.add_argument("--grace", type=duration_seconds, default=0, help="seconds to allow a cooperative checkpoint")
             p.add_argument("ids", nargs="*", metavar="ID", help="task IDs unless using --all")
         else:
             p.add_argument("ids", nargs="+" if cmd == "collect" else "*", metavar="ID",
@@ -1641,7 +2094,7 @@ def configure(p, cmd):
             p.add_argument("--brief", action="store_true", help="omit bulk evidence; recover by task ID")
             p.add_argument("--collect", action="store_true", help="acknowledge returned events atomically")
             p.add_argument("--limit", type=int, help="maximum events per page, 1..256 (brief/collect default 16)")
-            p.add_argument("--timeout", type=int, help="client wait only. A host that closes the job on return can stop the batch")
+            p.add_argument("--timeout", type=duration_seconds, help="client wait only. A host that closes the job on return can stop the batch")
             p.add_argument("--merge-ms", type=int, default=200, help="group completions within N ms (default 200)")
 
 
@@ -1666,6 +2119,8 @@ def query(options):
                 parser.set_defaults(command=cmd)
                 parsers[cmd] = parser
             args = parsers[cmd].parse_args(argv[1:])
+            require(getattr(args, "notify_after", None) is None, "query cannot wait for reminders")
+            require(not getattr(args, "csv", None), "query cannot write CSV")
             require(args.format != "text", "query requires JSON output")
             require(not getattr(args, "cache_counts", False), "query does not support gain --cache-counts")
             if options.status:
@@ -1710,16 +2165,18 @@ def main():
         configure(p, cmd)
     # Split the opaque worker argv before parsing any exec positionals.
     program = None
-    if selected == "exec" and "--" in argv:
+    if selected in ("go", "exec") and "--" in argv:
         boundary = argv.index("--")
         argv, program = argv[:boundary], argv[boundary + 1:]
     args, extras = parser.parse_known_args(argv)
     if extras:
-        if args.command == "exec":
-            parser.error(f"unexpected exec argument {extras[0]!r}. Put --home-dir before exec and worker options after --")
+        if args.command in ("exec", "go"):
+            parser.error(f"unexpected {args.command} argument {extras[0]!r}. Put --home-dir before {args.command} and worker options after --")
         parser.error("unrecognized arguments: " + " ".join(extras))
-    if args.command == "exec":
-        require(program, "use exec BATCH -- PROGRAM [ARG ...]")
+    if args.command in ("exec", "go"):
+        require(program, "use go [BATCH] -- PROGRAM [ARG ...]" if args.quick else "use exec BATCH -- PROGRAM [ARG ...]")
+        if not args.batch:
+            args.batch = (args.project or "job")[:32] + time.strftime("-%Y%m%d-%H%M%S-") + os.urandom(6).hex()
         args.command = "run"
     if args.home_dir:
         ROOT = args.home_dir
@@ -1741,9 +2198,96 @@ def main():
         raise
 
 
+def events(args):
+    """Independent subscribers replay terminal states and never compete with consumers."""
+    folder = ROOT.resolve() / ("b-" + args.batch)
+    require(folder.resolve() == folder, "batch directory cannot be a link")
+    regular_file(folder / "state.db", message="unknown batch")
+    if args.timeout is not None:
+        require(0 <= args.timeout <= 31536000, "invalid event timeout")
+    deadline = time.monotonic() + args.timeout if args.timeout is not None else math.inf
+    seen, warned = set(), {}
+    with closing(connect(folder, readonly=True, committed=True)) as db, closing_event(folder, "observer") as wake:
+        identity = submission_context(db)["identity"]
+        initial = True
+        while True:
+            # Pair liveness with the same snapshot. Never hold a read lock while
+            # writing to a slow consumer's pipe.
+            with db:
+                db.execute("BEGIN")
+                rows = list(db.execute("SELECT id,state,ended FROM task WHERE ? IS NULL OR id=? ORDER BY ended,rowid",
+                                       (args.task, args.task)))
+                require(rows, "unknown task")
+                if initial and args.live:
+                    seen.update(r["id"] for r in rows if r["ended"] is not None)
+                    for r in rows:
+                        if r["state"] == "running":
+                            raw = db.execute("SELECT detail FROM task WHERE id=?", (r["id"],)).fetchone()[0]
+                            warned[r["id"]] = json.loads(raw).get("stall_warning", {}).get("at_tick")
+                alive = owner_alive(db, folder) if any(r["ended"] is None for r in rows) else True
+            if initial and len(seen) == len(rows):
+                print(json.dumps(dict(batch=args.batch, **identity, event="drained")), flush=True)
+                return 0
+            initial = False
+            for key, state, ended in rows:
+                if state == "running":
+                    raw = db.execute("SELECT detail FROM task WHERE id=?", (key,)).fetchone()[0]
+                    warning = json.loads(raw).get("stall_warning")
+                    if warning and warned.get(key) != warning["at_tick"]:
+                        warned[key] = warning["at_tick"]
+                        print(json.dumps(dict(batch=args.batch, **identity, task=key,
+                                              event="stall_warning", **warning)), flush=True)
+                        if args.once:
+                            return 0
+                if ended is None or key in seen:
+                    continue
+                row = db.execute("SELECT * FROM task WHERE id=?", (key,)).fetchone()
+                item = evidence.event_task(task_info(row, folder, True))
+                kind = {"succeeded": "completed", "needs_input": "decision",
+                        "blocked": "blocked", "cancelled": "cancelled"}.get(state, "failed")
+                print(json.dumps(dict(batch=args.batch, **identity, event=kind, task=item),
+                                 separators=(",", ":")), flush=True)
+                seen.add(key)
+                if args.once:
+                    return 0
+            if len(seen) == len(rows):
+                return 0
+            left = deadline - time.monotonic()
+            if not alive or left <= 0:
+                reason = "timeout" if alive else "unrecovered" if alive is False else "owner_unverified"
+                print(json.dumps(dict(batch=args.batch, **identity, event=reason)), flush=True)
+                return 3
+            win.wait([wake], math.ceil(min(2, left) * 1000))
+
+
+def observe_worker(folder, selection, seconds):
+    """Wait independently of the launching client. Never start or acknowledge work."""
+    with closing(connect(folder, readonly=True, committed=True)) as db, closing_event(folder, "observer") as handle:
+        ids = [row[0] for row in db.execute("SELECT id FROM task")]
+        if selection is None:
+            require(len(ids) == 1, "use --task ID for a multi-task batch")
+            selection = ids[0]
+        require(selection in ids, "unknown task")
+        while True:
+            state, raw = db.execute("SELECT state,detail FROM task WHERE id=?", (selection,)).fetchone()
+            if state not in ACTIVE or not owner_alive(db, folder):
+                return selection
+            delay = 1
+            if state in ("running", "checking"):
+                start = json.loads(raw).get("launch_tick")
+                if start is None and state == "checking":
+                    return selection
+                require(start is not None, "this batch predates launch-time reminders")
+                remaining = start + seconds - win.ticks() / 1000
+                if remaining <= 0:
+                    return selection
+                delay = min(remaining, 2)
+            win.wait([handle], math.ceil(delay * 1000))
+
+
 def memory_limit(spec):
     remaining = spec["memory_mb"]
-    for i, memory in enumerate(sorted(t["memory_mb"] for t in spec["tasks"])):
+    for i, memory in enumerate(sorted(coordination.reservation(t) for t in spec["tasks"])):
         remaining -= memory
         if remaining < 0 and i < spec["parallel"]:
             return dict(memory_parallel_upper_bound=i, limiting_factor="memory_mb")
@@ -1762,10 +2306,77 @@ def deliver(args, data, code=0, *, folder=None, command=None, wait_ms=0):
 
 def dispatch(args, program=None):
     inline = program is not None
+    for field in ("output", "csv"):
+        destination = getattr(args, field, None)
+        if destination:
+            target = coordination.output_identity(destination.resolve())
+            home = coordination.output_identity(ROOT.resolve())
+            if target.is_relative_to(home):
+                parts = target.relative_to(home).parts
+                require(parts and not parts[0].lower().startswith(("b-", ".usage")) and args.command != "seal",
+                        "choose an export path outside the batch and usage directories")
+    if (getattr(args, "param", None) or getattr(args, "matrix", None) is not None):
+        require(args.plan if args.command == "validate-result" else args.file, "template options require a plan")
+    if args.command == "events":
+        return events(args)
+    if args.command == "seal":
+        import experiments
+        result = experiments.seal(ROOT.resolve(), args, read_batch, receipt)
+        return deliver(args, result, 3 if result["active"] else int(not result["complete"]))
+    if args.command == "capabilities":
+        root = coordination.resource_root(ROOT.resolve())
+        return deliver(args, dict(version=VERSION, kernel_sha256=kernel_digest(), plan_schema=PLAN_SCHEMA, resource_root=str(root),
+                                  limits=coordination.policy(root, unique_fields),
+                                  features=["shared_resources", "fresh_artifacts", "event_wait", "input_manifests",
+                                            "parameters", "matrix", "inspect", "compare", "archive", "query_status",
+                                            "soft_reservations", "runtime_reminders", "isolated_meter", "run_audit", "seal", "events", "shard_resume", "go", "ps", "stall_warn"]))
+    if args.command == "ps":
+        positive(args.limit, 10000, "--limit")
+        report = history(ROOT.resolve(), args, read_batch)
+        report["pool"] = coordination.resources(ROOT.resolve(), unique_fields, args.process)
+        return deliver(args, report)
+    if args.command == "resources":
+        return deliver(args, coordination.resources(ROOT.resolve(), unique_fields, args.process))
+    if args.command == "inspect":
+        folder = ROOT.resolve() / ("b-" + args.batch)
+        require(folder.resolve() == folder, "batch directory cannot be a link")
+        regular_file(folder / "state.db", message="unknown batch")
+        require(args.notify_after is not None or not args.task, "--task requires --notify-after")
+        notice = None
+        if args.notify_after is not None:
+            positive(args.notify_after, 31536000, "--notify-after")
+            notice = observe_worker(folder, args.task, args.notify_after)
+        with closing(connect(folder, readonly=True, committed=True)) as db:
+            db.execute("BEGIN")
+            context = submission_context(db)
+            rows = list(db.execute("SELECT * FROM task ORDER BY rowid"))
+            alive = owner_alive(db, folder) if any(r["ended"] is None for r in rows) else True
+            tasks = [task_info(r, folder, alive, include_results=True) for r in rows]
+            summary = summarize(db, tasks, any(r["ended"] is None for r in rows))
+            snapshot = evidence.snapshot(db, folder, dict(db.execute("SELECT * FROM owner").fetchone()), summary, tasks)
+            binding = receipt_binding(db)
+        report = evidence.inspect_batch(snapshot, context, alive, VERSION, args, receipt_status(folder, binding))
+        if report["runtime"] and report["runtime"].get("kernel_sha256"):
+            report["kernel_changed"] = report["runtime"]["kernel_sha256"] != kernel_digest()
+        if notice:
+            current = report["tasks"][notice]
+            report["notification"] = dict(task=notice, state=current,
+                                          reason="owner_exited" if alive is False else
+                                          "owner_unknown" if alive is None else
+                                          "still_checking" if current == "checking" else
+                                          "still_running" if current == "running" else "worker_finished")
+        code = 3 if report["state"] in ("owner_unverified", "unrecovered") else 0
+        return deliver(args, report, code or int(report.get("inputs") == "mismatch"))
+    if args.command in ("compare", "storage", "archive"):
+        if args.command == "compare":
+            positive(args.limit, 10000, "--limit")
+        import experiments
+        return deliver(args, experiments.project_report(ROOT.resolve(), args, read_batch))
     if args.command == "host":
         host = win.host_job() or "none"
         return deliver(args, dict(host_job=host, background_survival="unknown",
-                       recommendation="Keep one run --brief alive unless the host guarantees persistence."))
+                       recommendation=("Closing this host job can kill detached work. " if host == "kill_on_close" else "") +
+                       "Keep the full go or run call alive. Use native completion notifications when available."))
     if args.command == "init":
         import guidance
         if INSTALLED:
@@ -1796,16 +2407,12 @@ def dispatch(args, program=None):
             if any(b["state"] in ("running", "owner_unverified") for b in batches):
                 code = 3
             elif (not batches or report.get("unknown") or any(report["skipped"].values())
-                  or any(not b["complete"] or b["legacy_results_without_digest"] for b in batches)):
+                  or any(not b["strict_complete"] for b in batches)):
                 code = 1
         return deliver(args, report, code, folder=folder)
     if args.command == "validate":
-        spec, _ = load_plan(args.file)
-        for task in spec["tasks"]:
-            # load_plan just hashed each input. Launch still rechecks mutable files.
-            error = check_fresh_outputs(task)
-            if error:
-                raise ValueError(f"{task['id']}: {error[1]['error']}")
+        spec, _ = load_plan(args)
+        validate_outputs(spec)
         inputs = {t["id"]: t["inputs"] for t in spec["tasks"] if "inputs" in t}
         report = dict(valid=True, tasks=len(spec["tasks"]), parallel=spec["parallel"])
         report.update(memory_limit(spec))
@@ -1836,6 +2443,8 @@ def dispatch(args, program=None):
         require(args.wait or args.timeout is None, "--timeout requires --wait")
         require(bool(args.all) != bool(args.ids), "specify task IDs or --all")
         require(0 <= args.grace <= 3600, "grace must be between 0 and 3600 seconds")
+    if getattr(args, "resume_from", None):
+        require(args.file, "--resume-from requires a plan")
     if args.command == "run" and not inline and args.expect_plan is not None:
         require(args.file is None, "use --expect-plan only when rejoining without a plan file")
     if args.command == "run" and args.encoding is not None:
@@ -1858,12 +2467,14 @@ def dispatch(args, program=None):
             source = evidence.fingerprint(raw)
             spec = plan(raw, ROOT.resolve())
         else:
-            spec, source = load_plan(args.file)
-        data = submit(folder, spec, source, args.encoding, context=context)
+            spec, source = load_plan(args)
+            bind_shards(spec, folder, args.resume_from)
+        args.monitor = any(t.get("stall_warn") for t in spec["tasks"])
+        data = submit(folder, spec, source, args.encoding, context=context, audit=getattr(args, "audit", False))
         args.registration = dict(registered=True, batch=args.batch, execution=data["execution"],
-                                 plan_id=context["identity"]["plan_id"], recovery="Check recover BATCH before retrying")
+                                 plan_id=context["identity"]["plan_id"], recovery=f"ltr inspect {args.batch}")
         data.update(memory_limit(spec))
-    command = "exec" if inline else args.command
+    command = ("go" if args.quick else "exec") if inline else args.command
     if command == "submit" and args.wait:
         command = "submit --wait"
         args.command = "wait_any"
@@ -1877,7 +2488,7 @@ def dispatch(args, program=None):
             args.match = needle.decode("utf-8-sig").rstrip("\r\n")
             require(args.match and "\n" not in args.match and "\r" not in args.match, "expected one search line")
         regular_file(folder / "state.db", message="unknown batch")
-        with closing(connect(folder, readonly=True)) as db:
+        with closing(connect(folder, readonly=True, committed=True)) as db:
             row = db.execute("SELECT * FROM task WHERE id=?", (args.task,)).fetchone()
             require(row, "unknown task")
             task = task_info(row, folder, True)
@@ -1912,6 +2523,8 @@ def dispatch(args, program=None):
         passed = data["verification"]["business_checks"].get("passed", 0)
         data.update(checks_required=context["checks_required"], checks_passed=passed,
                     verified=passed, succeeded=data["counts"].get("succeeded", 0))
+        if data.get("next_action"):
+            data["next_action"] = "ltr " + data["next_action"].replace("BATCH", args.batch)
         if data.get("cwd_changed") and context.get("submitted_from"):
             data["submitted_from"] = context["submitted_from"]
         if data.get("receipt_error"):
@@ -1919,10 +2532,10 @@ def dispatch(args, program=None):
         if args.brief:
             data = evidence.brief(data, getattr(args, "query_line", None))
     code = 0
-    if (data.get("timed_out") or data.get("owner_unverified") or data.get("state") == "owner_unverified"
+    if (data.get("timed_out") or data.get("owner_unverified") or data.get("state") in ("owner_unverified", "unrecovered")
             or (args.command == "cancel" and args.wait and data.get("active"))):
         code = 3
-    elif data.get("receipt_error"):
+    elif data.get("receipt_error") or data.get("audit") == "failed":
         code = 1
     elif args.command == "run" and data["state"] != "succeeded":
         code = 3 if data["active"] else 1

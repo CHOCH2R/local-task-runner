@@ -6,12 +6,14 @@ import os
 from pathlib import Path
 import stat
 
+from coordination import output_identity
 import winjob
 from history import inventory, linked
 from ltr import require
 
 
 EXPLANATIONS = {
+    "check_failed": "Valid report with false checks. Review failed_checks and metrics before changing the design.",
     "invalid_result": "Use a fresh, regular UTF-8 result file up to 64 KiB. Inspect ltr recover BATCH ID --results. With a plan, use ltr validate-result FILE --plan PLAN --task ID.",
     "invalid_artifact": "Check the declared relative path, freshness, nonempty content and any expected SHA-256.",
     "input_changed": "A pinned input changed or became unavailable. Inspect the file before submitting a new ID.",
@@ -30,7 +32,7 @@ EXPLANATIONS = {
     "log_limit": "Task stdout or stderr exceeded log_mb under log_overflow=terminate. Inspect retained logs or use log_overflow=truncate.",
     "launch_error": "Process creation failed before user code started. Inspect error, executable path, working directory and permissions.",
     "invalid_checkpoint": "Checkpoint preflight failed because the declared path already existed or was unsafe. Use a fresh, link-free relative path inside cwd.",
-    "unrecovered": "The supervisor exited before committing unfinished tasks. Run ltr recover BATCH to reconcile them as interrupted, then audit outputs.",
+    "unrecovered": "The supervisor exited before committing unfinished tasks. Inspect the batch first. Resume the original wait to record interruption, then audit outputs.",
 }
 
 
@@ -71,31 +73,36 @@ def write(path, report, *, replay=False, expected=None):
     raw = encode(report)
     digest = hashlib.sha256(raw).hexdigest()
     require(expected is None or expected == (digest, len(raw)), "receipt differs from ledger")
-    out = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
-    temp = Path(out.name)
-    try:
-        with out:
-            out.write(raw)
-            out.flush()
-            os.fsync(out.fileno())
+    # A replay must verify the original bytes, but need not stage another copy.
+    existing_file = replay and os.path.lexists(path)
+    if not existing_file:
+        out = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+        temp = Path(out.name)
         try:
-            temp.rename(path)
-        except FileExistsError:
-            if not replay:
-                raise
-            info = path.lstat()
-            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
-                    or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
-                    or info.st_size != len(raw)):
-                raise
-            with path.open("rb") as existing:
-                finfo = os.fstat(existing.fileno())
-                if (not stat.S_ISREG(finfo.st_mode) or finfo.st_nlink != 1
-                        or not os.path.samestat(info, finfo)
-                        or existing.read(len(raw) + 1) != raw):
+            with out:
+                out.write(raw)
+                out.flush()
+                os.fsync(out.fileno())
+            try:
+                temp.rename(path)
+            except FileExistsError:
+                if not replay:
                     raise
-    finally:
-        temp.unlink(missing_ok=True)
+                existing_file = True
+        finally:
+            temp.unlink(missing_ok=True)
+    if existing_file:
+        info = path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                or info.st_size != len(raw)):
+            raise FileExistsError("conflicting receipt")
+        with path.open("rb") as existing:
+            finfo = os.fstat(existing.fileno())
+            if (not stat.S_ISREG(finfo.st_mode) or finfo.st_nlink != 1
+                    or not os.path.samestat(info, finfo)
+                    or existing.read(len(raw) + 1) != raw):
+                raise FileExistsError("conflicting receipt")
     return dict(path=str(path), bytes=len(raw), sha256=digest)
 
 
@@ -104,8 +111,11 @@ def snapshot(db, folder, owner, summary, tasks):
     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='provenance'").fetchone():
         source, raw = db.execute("SELECT * FROM provenance").fetchone()
         plan = json.loads(raw)
-    return dict(schema="ltr.receipt/1", batch=folder.name[2:], owner=owner, source_sha256=source,
-                plan=plan, summary=summary, tasks=tasks)
+    report = dict(schema="ltr.receipt/1", batch=folder.name[2:], owner=owner, source_sha256=source,
+                  plan=plan, summary=summary, tasks=tasks)
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='runtime'").fetchone():
+        report["runtime"] = dict(db.execute("SELECT * FROM runtime").fetchone())
+    return report
 
 
 def publish(db, folder, report):
@@ -158,10 +168,153 @@ def event_task(task):
     return result
 
 
+def decisions(rows):
+    """A failed check, a missing report and no configured gate are different facts."""
+    def outcome(field):
+        values = {r.get("verification", {}).get(field, "unknown") for r in rows} - {"not_declared"}
+        if not values:
+            return "not_configured"
+        if "failed" in values:
+            return "failed"
+        if values == {"passed"}:
+            return "passed"
+        if values <= {"reported_only", "passed"}:
+            return "reported_only"
+        return "unverified"
+
+    info = dict(process=outcome("exit_code"), artifacts=outcome("artifacts"),
+                acceptance=outcome("business_checks"))
+    if len(rows) == 1:
+        for field in ("completed_shards", "pending_shards", "reuse_skipped"):
+            if field in rows[0]:
+                info[field] = rows[0][field]
+        report = rows[0].get("result", {})
+        if report.get("metrics"):
+            info["metrics"] = report["metrics"]
+        failed = [k for k, v in report.get("checks", {}).items() if not v]
+        if failed:
+            info["failed_checks"] = failed
+    waiting = {r["id"]: r["waiting_for"] for r in rows if r.get("waiting_for") and r["state"] == "queued"}
+    if waiting:
+        info["waiting_for"] = waiting
+    warnings = {r["id"]: r["stall_warning"] for r in rows if r.get("stall_warning")}
+    if warnings:
+        info["stall_warnings"] = warnings
+    return info
+
+
+def relocation(value):
+    if value is None:
+        return None
+    old, sep, new = value.partition("=")
+    require(sep and Path(old).is_absolute() and Path(new).is_absolute(), "expected --map-root OLD=NEW (absolute)")
+    target = Path(new).resolve()
+    require(target.is_dir(), "replacement root must exist")
+    return output_identity(Path(old)), target
+
+
+def relocate(path, mapping):
+    if mapping and output_identity(path).is_relative_to(mapping[0]):
+        relative = output_identity(path).relative_to(mapping[0])
+        require(".." not in relative.parts, "invalid relocation")
+        target = mapping[1] / relative
+        require(target.resolve().is_relative_to(mapping[1]), "relocated path outside replacement root")
+        return target
+    return path
+
+
+def inspect_batch(snapshot, context, alive, version, args, receipt_state):
+    from plans import input_digest
+    summary, tasks = snapshot["summary"], snapshot["tasks"]
+    runtime = snapshot.get("runtime")
+    data = dict(batch=snapshot["batch"], **context["identity"], state=summary["state"],
+                active=summary["active"], counts=summary["counts"], receipt=receipt_state,
+                runtime=runtime, version_changed=runtime["supervisor"] != version if runtime else None,
+                uncollected=summary["uncollected"], acknowledges=False, **decisions(tasks))
+    if data.get("cwd_changed"):
+        data["submitted_from"] = context.get("submitted_from")
+    for flag in ("has_failure", "needs_input", "has_failed_checks", "has_result_error",
+                 "temp_unverified", "temp_retained", "artifacts_fresh", "checks_passed"):
+        if flag in summary:
+            data[flag] = summary[flag]
+    data["checks_required"] = context["checks_required"]
+    data["checks_passed"] = summary["verification"]["business_checks"].get("passed", 0)
+    if alive is False:
+        data.update(state="unrecovered", active=None)
+    elif alive is None:
+        data.update(owner_unverified=True, active=None)
+    data["tasks"] = {t["id"]: t["state"] for t in tasks}
+    data["uncollected_ids"] = [t["id"] for t in tasks if t["ended"] and not t["consumed"]]
+    if data["state"] == "unrecovered":
+        actions = ["check_cleanup", "resume_original_wait_to_record_interruption"]
+    elif data["state"] in ("owner_unverified", "interrupted"):
+        actions = ["recover", "check_cleanup"]
+    elif data["active"]:
+        actions = ["resume_original_wait"]
+    elif data.get("needs_input"):
+        actions = ["request_decision", "review_evidence"]
+    else:
+        actions = ["review_evidence"]
+        if data["uncollected"]:
+            actions.append("collect_reviewed_ids")
+    if data.get("cwd_changed"):
+        actions.insert(0, "confirm_plan_id")
+    data.update(next_actions=actions, retest_requires_new_id=True)
+    plan = snapshot.get("plan")
+    if plan:
+        data["policy"] = plan.get("_limits", {})
+    if context.get("audit_requested"):
+        data.update(audit_requested=True, audit_completed=bool(context["audit_completed"]),
+                    resume_requires_audit=True)
+    require(not args.map_root or args.verify_inputs, "inspect --map-root requires --verify-inputs")
+    if args.verify_inputs:
+        mapping = relocation(args.map_root)
+        seen, issues, pending = {}, [], 0
+        specs = {t["id"]: t for t in plan["tasks"]} if plan else {}
+        for task in tasks:
+            spec = specs.get(task["id"])
+            if not spec:
+                issues.append(dict(task=task["id"], reason="plan_unavailable"))
+                continue
+            cwd = relocate(Path(spec["cwd"]), mapping)
+            bindings = [(cwd, k, v, False) for k, v in spec.get("inputs", {}).items()]
+            for key in spec.get("_generated", {}):
+                digest = task.get("generated_inputs", {}).get(key)
+                if not digest and "pid" not in task and task["state"] != "succeeded":
+                    if task["state"] == "queued":
+                        pending += 1
+                    else:
+                        data["never_bound"] = data.get("never_bound", 0) + 1
+                    continue
+                path = relocate(Path(key), mapping)
+                bindings.append((path.parent, path.name, digest, True))
+            for root, key, expected, generated in bindings:
+                path = str(root / key)
+                identity = str(root), path, generated
+                if identity not in seen:
+                    try:
+                        seen[identity] = input_digest(root, key, generated=generated)
+                    except (ValueError, OSError, RuntimeError):
+                        seen[identity] = None
+                if not expected or seen[identity] != expected:
+                    issues.append(dict(task=task["id"], path=path, reason="unbound" if not expected else
+                                       "changed" if seen[identity] else "unavailable"))
+        data.update(inputs="mismatch" if issues else "pending" if pending else "not_bound" if data.get("never_bound") else "verified" if seen else "not_declared",
+                    pending_bindings=pending, files=len(seen), issues=issues[:16], omitted=max(0, len(issues) - 16))
+        if issues:
+            actions.insert(0, "review_input_changes")
+    return data
+
+
 def brief(data, query_line=None):
     checks = data["verification"]["business_checks"]
     result = dict(state=data["state"], active=data["active"], tasks=data["total"],
                   seconds=data["resources"]["wall_seconds"])
+    for key in ("exit_code", "peak_bytes", "completed_shards", "pending_shards", "acceptance", "metrics", "failed_checks", "waiting_for", "stall_warnings", "audit", "audit_issues", "next_action", "action_reason", "reuse_skipped", "retry"):
+        if key in data:
+            result[key] = data[key]
+    if data["state"] != "succeeded":
+        result.update(process=data["process"], artifacts=data["artifacts"])
     for name in ("artifacts", "result"):
         counts = data["verification"][name]
         if counts.get("passed"):
@@ -205,6 +358,11 @@ def bound_summary(result, query_line=None):
     if fits():
         return
     result["details_omitted"] = True
+    for key in ("pending_shards", "metrics", "failed_checks", "waiting_for", "stall_warnings"):
+        if key in result:
+            del result[key]
+            if fits():
+                return
     if "submitted_from" in result:
         del result["submitted_from"]
         if fits():
@@ -243,7 +401,7 @@ def identity(record):
         return "unknown"
 
 
-def audit(receipt, version, owner, receipt_state, pruned):
+def audit(receipt, version, owner, receipt_state, pruned, mapping=None):
     """Report observed differences separately from execution and acceptance."""
     issues = []
     checked = 0
@@ -353,13 +511,20 @@ def audit(receipt, version, owner, receipt_state, pruned):
         issues.extend(log_errors)
         spec = specs.get(t["id"])
         if spec:
-            cwd = Path(spec["cwd"])
+            cwd = relocate(Path(spec["cwd"]), mapping)
+            if "shards" in spec and "pid" in t:
+                shard_root = Path(t["stdout_log"]).parent / "shards"
+                for path, digest in t.get("shard_files", {}).items():
+                    check("shard", shard_root / path, digest, shard_root, strict=True)
+                if t["state"] == "succeeded" and set(t.get("shard_commits", {})) != set(spec["shards"]):
+                    issues.append(dict(task=t["id"], kind="shard", reason="unverified"))
             for key, digest in spec.get("inputs", {}).items():
                 check("input", cwd / key, digest, cwd)
             if t["state"] == "succeeded" or t.get("generated_inputs"):
                 for path in spec.get("_generated", {}):
                     digest = t.get("generated_inputs", {}).get(path)
-                    check("generated_input", Path(path), digest, Path(path).parent, strict=True)
+                    mapped = relocate(Path(path), mapping)
+                    check("generated_input", mapped, digest, mapped.parent, strict=True)
             if "result" in spec and "pid" in t:
                 path = cwd / spec["result"]
                 if t["state"] == "succeeded" or "result" in t or "result_sha256" in t:
@@ -367,9 +532,12 @@ def audit(receipt, version, owner, receipt_state, pruned):
                         legacy_results.append(t["id"])
                     else:
                         check("result", path, t.get("result_sha256"), cwd, strict=True)
+                elif t.get("result_evidence") == "rejected":
+                    private = Path(t["stdout_log"]).parent
+                    check("rejected_result", private / "rejected.result", t.get("rejected_sha256"), private, strict=True)
                 elif t.get("result_evidence") == "unrecorded" or os.path.lexists(path):
                     issues.append(dict(task=t["id"], kind="result", path=str(path), reason="unrecorded"))
-            if t["state"] in ("succeeded", "invalid_artifact") or t.get("artifact_sha256"):
+            if t["state"] == "succeeded" or (t["state"] == "invalid_artifact" and "pid" in t) or t.get("artifact_sha256"):
                 for key in spec["artifacts"]:
                     path = cwd / key
                     if t.get("artifact_errors", {}).get(key) == "missing_file":
@@ -383,16 +551,18 @@ def audit(receipt, version, owner, receipt_state, pruned):
             if t["state"] == "cancelled" and "pid" in t and "checkpoint" in spec and "checkpoint" not in t:
                 issues.append(dict(task=t["id"], kind="checkpoint", reason=t.get("checkpoint_error", "unverified")))
             elif "checkpoint" in t:
-                check("checkpoint", Path(t["checkpoint"]["path"]), t["checkpoint"]["sha256"], cwd, strict=True)
+                check("checkpoint", relocate(Path(t["checkpoint"]["path"]), mapping), t["checkpoint"]["sha256"], cwd, strict=True)
     state = receipt["summary"]["state"]
     if owner == "unknown" or (receipt["summary"]["active"] and owner != "running"):
         issues.append(dict(reason="supervisor_" + owner))
     if receipt_state not in ("verified", "not_requested"):
         issues.append(dict(kind="receipt", reason=receipt_state))
+    complete = not issues and not receipt["summary"]["active"]
     return dict(batch=receipt["batch"], state=state, supervisor=owner, workers=processes,
+                strict_complete=complete and not legacy_results, missing_result_digests=len(legacy_results),
                 receipt=receipt_state,
                 legacy_results_without_digest=legacy_results,
-                files_checked=checked, issues=issues, complete=not issues and not receipt["summary"]["active"])
+                files_checked=checked, issues=issues, complete=complete)
 
 
 def project(root, name, read_batch, *, legacy=False):

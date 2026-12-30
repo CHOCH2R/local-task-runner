@@ -45,7 +45,8 @@ def measure(folder, runner, compact, inputs, failed):
     ack = event if compact else call("collect", "probe", "check")
     seconds = time.perf_counter() - start
     assert ack["new"] and ack["id"] == event["id"] == "check"
-    assert ack["state"] == event["state"] == ("invalid_result" if failed else "succeeded")
+    rejection = "check_failed" if compact else "invalid_result"
+    assert ack["state"] == event["state"] == (rejection if failed else "succeeded")
     assert event["verification"]["business_checks"] == ("failed" if failed else "passed")
     if failed:
         assert event["error"] == ("result check failed: ready" if compact else "result check failed")

@@ -41,7 +41,7 @@ CASES = {
 PIPELINES = ("publish", "reject")
 CASES.update({case: ([2, 2, 1, 1], 0, 12_000_000, case) for case in PIPELINES})
 PILOT = ("quiet", "parallel", "diagnose")
-STATES = {"ok": "succeeded", "bad": "invalid_result", "error": "failed", "missing": "invalid_artifact"}
+STATES = {"ok": "succeeded", "bad": "check_failed", "error": "failed", "missing": "invalid_artifact"}
 
 
 @contextmanager
@@ -350,7 +350,7 @@ def score(root, case, tasks, row):
     if case == "publish":
         expected = f"PUBLISHED {2*n} {n * (2*n - 1)}"
     elif case == "reject":
-        expected = f"REJECTED w3 invalid_result {n // 2}"
+        expected = f"REJECTED w3 check_failed {n // 2}"
     elif mode == "ok":
         expected = f"SUCCESS {len(tasks)}"
     else:

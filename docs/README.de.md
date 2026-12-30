@@ -6,7 +6,7 @@
 
 LTR koordiniert Builds, Tests, Datenverarbeitung und Simulationen. Unabhängige Aufgaben laufen parallel. Abhängige Schritte beginnen erst, wenn die vorausgesetzten Prüfungen bestanden sind. Die CLI und der Codex-Skill verwenden dasselbe lokale Protokoll.
 
-**[Windows-Download · v1.4.0](https://github.com/CHOCH2R/ltr/releases/download/v1.4.0/ltr-1.4.0-windows.zip)** · [Versionshinweise](https://github.com/CHOCH2R/ltr/releases/latest) · [Tests & Validierung](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT-Lizenz](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[Windows-Download · v1.4.1](https://github.com/CHOCH2R/ltr/releases/download/v1.4.1/ltr-1.4.1-windows.zip)** · [Versionshinweise](https://github.com/CHOCH2R/ltr/releases/latest) · [Tests & Validierung](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT-Lizenz](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
 ![Beide Aufgaben starten gleichzeitig. quick endet nach etwa einer Sekunde, slow nach fünf.](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
@@ -31,7 +31,7 @@ Voraussetzungen: **Windows 10/11 (x64)**, **64-Bit-CPython 3.11+** (`py -3` oder
 Lieber mit Git? Einzeiler in PowerShell:
 
 ```powershell
-git clone --depth 1 --branch v1.4.0 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.4.1 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
 Erstinstallation aus dem Quellcode mit Codex als Standard. Wähle andere Clients mit [`.\install.cmd --host`](../README.md#global-codex-instructions)
@@ -45,7 +45,7 @@ python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 
 ## Zwei parallele Aufgaben
 
-**Kurzanleitung** · [v1.4.0](../README.md#command-reference)
+**Kurzanleitung** · [v1.4.1](../README.md#command-reference) · [`inspect` / `--param` / `--matrix` / `compare`](../README.md#repeated-experiments)
 
 Nur in einer dauerhaften Sitzung können Sie Zwischenergebnisse einzeln abrufen. Bei unbekannter Lebensdauer lassen Sie `ltr run demo-1 example.json --brief` bis zum Ende laufen.
 
@@ -75,7 +75,7 @@ Sind beide Aufgaben schon fertig, kommen sie zusammen zurück. Identische ID + P
 
 Im Terminal erscheint lesbarer Text, bei Umleitung eine JSON-Zeile. Mit `--format text` oder `--format json` lässt sich das Format wählen. Fehler erscheinen auf `stderr`. Direkt aus dem Quellverzeichnis? Ersetze `ltr` durch `python -I -S -B -X utf8 runner.py` (Zustand liegt dort unter `.ltr`).
 
-[Befehle und Felder auf Englisch · 1.4.0](../README.md#command-reference)
+[Befehle und Felder auf Englisch · 1.4.1](../README.md#command-reference)
 
 ```powershell
 ltr run demo-3 example.json --brief
@@ -111,7 +111,7 @@ Bei `source_truncated:true` fehlt ein Teil des ursprünglichen Protokolls. Ein l
 | `ltr handoff --project NAME --output FILE`, `ltr reconcile FILE` | Projekt übergeben und Änderungen abgleichen |
 | `ltr cancel BATCH ID --grace 15 --wait` | Abbruch anfordern und auf das Ende warten * |
 
-\* v1.4.0 · `.\install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
+\* v1.4.1 · `.\install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
 
 `limits.json` · Begrenzt gemeinsam genutzte Ressourcen (`cpu_slots`, `memory_mb`, `resources`).
 

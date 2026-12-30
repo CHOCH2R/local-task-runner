@@ -7,7 +7,7 @@ import time
 
 def add_format(parser):
     parser.add_argument("--format", choices=("text", "json"),
-                        help="default: text in a terminal, JSON when redirected")
+                        help="default: JSON for go and redirected output, otherwise text")
 
 
 def safe(text):
@@ -313,7 +313,7 @@ def workflow(d, recover):
         if "collected_now" in d:
             lines.append(f"Collected now  {d['collected_now']}")
         warnings(lines, d)
-        details(lines, {k: d[k] for k in ("active", "checks_required", "checks_passed", "has_failure",
+        details(lines, {k: d[k] for k in ("process", "artifacts", "acceptance", "metrics", "waiting_for", "audit", "audit_issues", "next_action", "active", "checks_required", "checks_passed", "has_failure",
                         "has_failed_checks", "has_result_error", "needs_input", "artifacts_fresh", "artifacts_pinned",
                         "submitted_from", "memory_parallel_upper_bound") if k in d})
         for k, v in d["verification"].items():
@@ -427,22 +427,44 @@ def render(args, data):
             sys.stdout.reconfigure(encoding="utf-8")
         return json.dumps(data, separators=(",", ":"), ensure_ascii=args.command != "logs")
     cmd = args.command
-    if cmd == "gain":
+    if cmd in ("inspect", "resources", "capabilities", "storage", "archive", "seal"):
+        lines = []
+        details(lines, {k: v for k, v in data.items() if k not in ("skipped", "new_execution")})
+    elif cmd == "compare":
+        lines = [f"{data['project']}  /  {len(data['rows'])} of {data['total']} tasks"]
+        keys = sorted({k for row in data["rows"] for k in row["metrics"]})
+        table(lines, ("Batch", "Task", "State", "Acceptance", "Inputs", *keys),
+              ((r["batch"], r["task"], r["state"], r["acceptance"], r["input_id"] or "-",
+                *(r["metrics"].get(k, "-") for k in keys)) for r in data["rows"]))
+        if args.baseline:
+            for row in data["rows"]:
+                lines.append(f"{row['batch']}/{row['task']} vs {args.baseline}  {row['delta']}  "
+                             f"baseline inputs {row['baseline_input_id'] or '-'}  same inputs {row['same_inputs']}")
+                if row.get("changed_conditions"):
+                    lines.append("Changed conditions  " + ", ".join(row["changed_conditions"]))
+    elif cmd == "gain":
         lines = gain(data, args.all)
     elif cmd == "stats":
         lines = stats(data)
-    elif cmd == "list":
+    elif cmd in ("list", "ps"):
         lines = listing(data)
+        if cmd == "ps":
+            lines.append(f"Active or unresolved  {data['active']}")
+            for batch in data["batches"]:
+                if batch["active"]:
+                    details(lines, {batch["batch"]: {k: batch[k] for k in ("supervisor_pid", "waiting_for", "stalled")}})
+            details(lines, data["pool"])
     elif cmd == "usage":
         lines = usage(data)
     elif cmd == "audit":
         total = len(data["batches"])
-        complete = sum(b["complete"] for b in data["batches"])
+        complete = sum(b["strict_complete"] if args.strict else b["complete"] for b in data["batches"])
         lines = [f"Audit  ·  {complete}/{total} evidence checks complete"]
         if not total:
             lines.append("No matching batches found.")
-        table(lines, ("Batch", "State", "Supervisor", "Receipt", "Files", "Issues", "Complete"),
-              ((b["batch"], b["state"], b["supervisor"], b["receipt"], b["files_checked"], len(b["issues"]), b["complete"])
+        table(lines, ("Batch", "State", "Supervisor", "Receipt", "Files", "Issues", "Complete", "Strict"),
+              ((b["batch"], b["state"], b["supervisor"], b["receipt"], b["files_checked"],
+                len(b["issues"]) + b["missing_result_digests"], b["complete"], b["strict_complete"])
                for b in data["batches"]))
         for batch in data["batches"]:
             if batch["legacy_results_without_digest"]:
@@ -523,6 +545,8 @@ def render(args, data):
     elif cmd == "prune":
         action = "Preview only - eligible" if data["dry_run"] else "Deleted"
         lines = [f"{action}  {quantity(data['files'], 'log file')}  ({size(data['bytes'])})"]
+        if data.get("logs"):
+            details(lines, {"logs": data["logs"]})
     elif cmd == "validate":
         lines = [f"Valid plan  |  {quantity(data['tasks'], 'task')}  |  Parallel limit {data['parallel']}"]
         if "memory_parallel_upper_bound" in data:

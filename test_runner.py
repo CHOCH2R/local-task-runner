@@ -51,7 +51,8 @@ class Integration(unittest.TestCase):
             time.sleep(0.02)
 
     def start(self, cmd, *args, data=None):
-        batch = [] if cmd in ("list", "prune", "stats", "validate", "validate-result", "gain", "usage") else ["test"]
+        batch = [] if cmd in ("list", "prune", "stats", "validate", "validate-result", "gain", "usage",
+                                  "resources", "compare", "archive", "storage", "seal", "ps") else ["test"]
         p = subprocess.Popen([sys.executable, "-S", "-B", ROOT / "runner.py", cmd, *batch, *args],
                              cwd=self.root, env=self.env, stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -130,7 +131,7 @@ class Integration(unittest.TestCase):
         out, err = client.communicate(timeout=15)
         self.assertEqual(client.returncode, 1, err)
         data = json.loads(out)
-        self.assertEqual(data["counts"], dict(invalid_result=8, needs_input=1, blocked=2))
+        self.assertEqual(data["counts"], dict(invalid_result=7, check_failed=1, needs_input=1, blocked=2))
         self.assertTrue(data["has_failure"] and data["needs_input"])
         drained = self.wait()
         self.assertTrue(drained["drained"] and drained["has_failure"] and drained["needs_input"])
@@ -304,6 +305,67 @@ class Integration(unittest.TestCase):
         self.assertEqual({r["id"]: r["state"] for r in self.run_cli("recover")["tasks"]},
                          dict(fast="succeeded", tree="succeeded", slow="timeout", next="blocked"))
 
+    def test_observation_preserves_sealed_bytes(self):
+        self.env["LTR_HOME"] = str(self.root / "state")
+        self.folder = self.root / "state/b-test"
+        out = self.run_cli("go", "--project", "sample", "--audit", "--", sys.executable, "-S", "-c", "print(42)")
+        self.assertEqual(out["audit"], "passed")
+        self.wait_for_supervisor()
+        seal = self.run_cli("seal", "--project", "sample", "--output", "manifest.json")
+        self.assertTrue(seal["complete"])
+        self.assertFalse((self.folder / "gain.db").exists())
+        self.assertEqual(self.run_cli("events")["event"], "completed")
+        self.run_cli("audit", "--strict")
+        self.run_cli("export", "--output", "copy.json")
+        self.run_cli("recover")
+        self.run_cli("summary")
+        self.run_cli("logs", "main")
+        again = self.run_cli("seal", "--project", "sample", "--verify", "manifest.json")
+        self.assertEqual(again["sha256"], seal["sha256"])
+        self.assertEqual(self.run_cli("gain", "--batch", "test")["by_command"]["audit"]["calls"], 1)
+
+    def test_audited_rejoin_preserves_rejected_bytes(self):
+        spec = dict(project="example", tasks=[task("bad", "import time;time.sleep(.5);open('report','wb').write(b'{bad')", result="report")])
+        p = self.start("run", "-", "--audit", "--timeout", "0", data=spec)
+        p.communicate(timeout=15)
+        self.assertEqual(p.returncode, 3)
+        self.wait_for_supervisor()
+        self.assertTrue(self.run_cli("inspect")["resume_requires_audit"])
+        self.assertIn("verification required", self.run_cli("collect", "bad", error=True))
+        self.run_cli("run", "--brief", error=True)
+        self.assertTrue(self.run_cli("inspect")["audit_completed"])
+        raw = self.folder / "t-bad/rejected.result"
+        self.assertEqual(raw.read_bytes(), b"{bad")
+        self.assertTrue(self.run_cli("seal", "--project", "example", "--batch", "test")["complete"])
+        raw.write_bytes(b"changed")
+        self.assertFalse(self.run_cli("audit")["batches"][0]["strict_complete"])
+
+    def test_resume_verified_shards(self):
+        worker = self.root / "worker.py"
+        worker.write_text(f"import sys;sys.path.insert(0,{str(ROOT)!r})\n" + """from ltr import Shards
+s = Shards()
+for k in s.pending:
+    print(k)
+    (s.directory(k)/'data').write_bytes(k.encode())
+    s.commit(k, ['data'])
+""", encoding="utf8")
+        spec = dict(project="sharded", tasks=[dict(id="scan", argv=[sys.executable, "-S", "-B", "worker.py"],
+                                inputs=["worker.py"], shards={"a": [], "b": [], "c": ["a"]})])
+        self.assertEqual(self.run_cli("run", "-", "--brief", "--audit", data=spec)["completed_shards"], 3)
+        self.wait_for_supervisor()
+        self.assertTrue(self.run_cli("seal", "--project", "sharded")["complete"])
+        root = self.folder / "t-scan/shards"
+        (root / "s-a/data").write_bytes(b"\0")
+        spec["tasks"][0]["shards"]["d"] = ["b"]
+        proc = subprocess.run([sys.executable, "-B", "-S", ROOT / "runner.py", "run", "retry", "-",
+                               "--resume-from", "test", "--audit", "--brief"], cwd=self.root, env=self.env,
+                              input=json.dumps(spec), text=True, capture_output=True, timeout=20)
+        self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
+        self.wait_for_supervisor(self.root / "b-retry")
+        self.assertEqual(json.loads(proc.stdout)["completed_shards"], 4)
+        self.assertCountEqual((self.root / "b-retry/t-scan/stdout.log").read_text().splitlines(), ["a", "c", "d"])
+        self.assertEqual((root / "s-a/data").read_bytes(), b"\0")
+
     def test_gain_counts_output_once_and_every_reply(self):
         plan = dict(tasks=[task("loud", "import sys; sys.stdout.buffer.write(b'x'*4096)"),
                            task("quiet", "pass")])
@@ -360,7 +422,7 @@ class Integration(unittest.TestCase):
         self.assertFalse(cache.exists())
         self.assertEqual(self.run_cli("gain")["method"], "bytes/4")
         # A readable encoding header does not make damaged call data usable.
-        with closing(sqlite3.connect(self.folder / "gain.db")) as db:
+        with closing(sqlite3.connect(self.root / ".usage/b-test.db")) as db:
             db.execute("DROP TABLE call")
         damaged = self.run_cli("gain", "--batch", "test")
         self.assertEqual(damaged["method"], "o200k_base")
@@ -423,16 +485,39 @@ class Integration(unittest.TestCase):
         self.assertTrue(first.acquire("task", {"memory_mb": 80, "lock/device": 1}))
         second.begin_round()
         self.assertFalse(second.acquire("task", {"memory_mb": 21, "resource/license": 1}))
+        self.assertFalse(second.acquire("later", {"memory_mb": 1}))
+        second.release("later")
         self.assertFalse(second.acquire("task", {"lock/device": 1}))
         self.assertTrue(second.acquire("task", {"memory_mb": 20, "resource/license": 1}))
         first.release("task")
         second.release("task")
+        lock = {"lock/synth": 1}
+        third = coordination.Pool(self.root / "b-third", limits)
+        self.assertTrue(first.acquire("a", lock))
+        self.assertFalse(second.acquire("b", lock))
+        first.release("a")
+        self.assertFalse(third.acquire("c", lock))
+        second.begin_round()
+        self.assertTrue(second.acquire("b", lock))
+        second.release("b")
+        self.assertTrue(third.acquire("c", lock))
+        third.release("c")
 
     def test_cross_batch_output_reservation(self):
         extended = "\\\\?\\" + str(self.root)
         plain = dict(cwd=str(self.root), artifacts={}, result="gate.json")
         alias = dict(cwd=extended, artifacts={"GATE.JSON": None})
         self.assertEqual(coordination.output_locks(plain), coordination.output_locks(alias))
+        readers = coordination.output_locks(dict(cwd=extended, artifacts={},
+                                                  _generated={str(Path(extended) / "gate.json"): None}))
+        with closing(coordination.Pool(self.folder, {})) as pool:
+            self.assertTrue(pool.acquire("read1", readers))
+            self.assertTrue(pool.acquire("read2", readers))
+            pool.release("read1")
+            self.assertFalse(pool.acquire("write", coordination.output_locks(plain)))
+            pool.release("read2")
+            self.assertTrue(pool.acquire("write", coordination.output_locks(plain)))
+            pool.release("write")
         def lock(t):
             return coordination.demand(dict(t, memory_mb=1, exclusive_cwd=True), None, {})
         self.assertEqual(lock(plain), lock(alias))
@@ -532,6 +617,8 @@ class Integration(unittest.TestCase):
         legacy = self.run_cli("audit")["batches"][0]
         self.assertTrue(legacy["complete"])
         self.assertEqual(legacy["legacy_results_without_digest"], ["one"])
+        self.assertFalse(legacy["strict_complete"])
+        self.assertEqual(legacy["missing_result_digests"], 1)
 
     def test_receipt_conflict_does_not_collect(self):
         self.submit([task("one", "pass"), task("two", "pass")])
@@ -564,12 +651,14 @@ class Integration(unittest.TestCase):
         self.submit([task("one", "print(123)")])
         self.wait_for_supervisor()
         calls = [["summary", "test", "--brief"], ["collect", "test", "one"],
-                 ["validate", "-"], ["logs", "test", "one"], ["summary", "test"]]
+                 ["validate", "-"], ["logs", "test", "one"], ["summary", "test"],
+                 ["inspect", "test", "--notify-after", "1"]]
         request = b"".join(json.dumps(c).encode() + b"\n" for c in calls)
         p = subprocess.run([sys.executable, "-I", "-S", "-B", ROOT / "runner.py", "query"],
                            cwd=self.root, env=self.env, input=request, capture_output=True, timeout=15)
         self.assertEqual(p.returncode, 1, p.stderr)
-        brief, denied, stdin, log, full = map(json.loads, p.stdout.splitlines())
+        brief, denied, stdin, log, full, observer = map(json.loads, p.stdout.splitlines())
+        self.assertIn("cannot wait", observer["message"])
         self.assertEqual((brief["succeeded"], denied["line"], stdin["line"]), (1, 2, 3))
         self.assertEqual(log["text"].strip(), "123")
         self.assertEqual((full["total"], full["uncollected"]), (1, 1))
@@ -697,6 +786,65 @@ class Integration(unittest.TestCase):
         self.env["LTR_HOME"] = str(self.root)
         self.assertEqual(self.run_cli("run", "--brief")["collected_now"], 0)
 
+    def test_reminder_keeps_worker_and_reservation(self):
+        code = ("import pathlib,time; p=pathlib.Path; a=bytearray(64*1024*1024); p('ready').touch()\n"
+                "while not p('finish').exists(): time.sleep(.03)")
+        proc = self.start("exec", "--reserve-memory-mb", "16", "--no-task-timeout",
+                          "--exclusive", "synth", "--", sys.executable, "-S", "-c", code)
+        try:
+            deadline = time.monotonic() + 10
+            while not (self.root / "ready").exists():
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(.03)
+            report = self.run_cli("inspect", "--notify-after", "1")
+            self.assertEqual(report["notification"]["reason"], "still_running")
+            self.assertEqual(self.run_cli("resources")["resources"]["lock/synth"]["used"], 1)
+            self.assertIsNone(proc.poll())
+        finally:
+            (self.root / "finish").touch()
+            output, errors = proc.communicate(timeout=15)
+        self.assertEqual(proc.returncode, 0, errors or output)
+        self.assertEqual(json.loads(output)["state"], "succeeded")
+
+    def test_matrix_manifest_and_project_evidence(self):
+        file = self.root / "design.sv"
+        file.write_bytes(b"original")
+        (self.root / "snapshot").write_text(hashlib.sha256(file.read_bytes()).hexdigest() + "  design.sv\n")
+        program = ("import json,sys; n=int(sys.argv[1]); json.dump(dict(status='success',"
+                   "metrics=dict(WNS=n,cycles=9007199254740993),checks=dict(timing=n>0)),open(sys.argv[2],'x'))")
+        plan = dict(project="chip", parameters=["rev", "n"], tasks=[
+            task("route", program, result="${rev}-${n}.json", input_manifests=["snapshot"],
+                 required_checks=["timing"])])
+        plan["tasks"][0]["argv"].extend(["${n}", "${rev}-${n}.json"])
+        opts = ("--param", "rev=r1", "--matrix", "n=-1,1")
+        mixed = dict(plan, tasks=[dict(plan["tasks"][0], artifacts={"shared.bin": None})])
+        self.assertIn("matrix points share", self.run_cli("validate", "-", *opts, data=mixed, error=True))
+        self.assertEqual(self.run_cli("validate", "-", "--brief", *opts, data=plan)["input_bindings"], 4)
+        self.run_cli("submit", "-", *opts, data=plan)
+        self.wait_for_supervisor()
+        report = self.run_cli("inspect", "--verify-inputs")
+        self.assertEqual((report["acceptance"], report["inputs"], report["uncollected"]), ("failed", "verified", 2))
+        self.assertEqual(self.run_cli("summary")["uncollected"], 2)
+        relocated = self.root / "relocated"
+        relocated.mkdir()
+        shutil.copyfile(self.root / "snapshot", relocated / "snapshot")
+        (relocated / file.name).write_bytes(b"other")
+        mapping = "\\\\?\\" + str(self.root) + "=" + str(relocated)
+        p = self.start("inspect", "--verify-inputs", "--map-root", mapping)
+        out, err = p.communicate(timeout=10)
+        self.assertEqual(p.returncode, 1, err)
+        self.assertEqual(json.loads(out)["issues"][0]["reason"], "changed")
+        ranked = self.run_cli("compare", "--project", "chip", "--sort", "WNS",
+                              "--where", "cycles==9007199254740993")
+        self.assertEqual([r["metrics"]["WNS"] for r in ranked["rows"]], [1, -1])
+        self.assertEqual(self.run_cli("archive", "--project", "chip", "--output", "export.zip")["logs"], 4)
+        file.write_bytes(b"changed")
+        self.assertIn("design.sv", self.run_cli("validate", "-", *opts, data=plan, error=True))
+        p = self.start("inspect", "--verify-inputs")
+        out, err = p.communicate(timeout=10)
+        self.assertEqual(p.returncode, 1, err or out)
+        self.assertEqual(json.loads(out)["issues"][0]["reason"], "changed")
+
     def test_exec_stages(self):
         program = ("import sys,json; key=sys.argv[1]; assert sys.argv[2:]==['--','--help']; "
                    "json.dump(dict(status='success',checks={'ready':key!='b'}),open(key+'.json','x'))")
@@ -705,7 +853,7 @@ class Integration(unittest.TestCase):
         self.assertEqual(self.run_cli(*args, error=True), "")
         details = self.run_cli("recover")["tasks"]
         self.assertEqual({t["id"]: t["state"] for t in details},
-                         {"a": "succeeded", "b": "invalid_result", "publish": "blocked"})
+                         {"a": "succeeded", "b": "check_failed", "publish": "blocked"})
         self.assertFalse((self.root / "publish.json").exists())
         self.assertEqual(self.run_cli(*args, error=True), "")
         self.assertEqual(self.run_cli("summary")["uncollected"], 0)
@@ -759,6 +907,7 @@ class Integration(unittest.TestCase):
         self.assertEqual(self.run_cli("run", "-", "--brief", data=plan)["state"], "succeeded")
         self.assertEqual(self.run_cli("run", "-", "--brief", data=plan)["execution"], "replayed")
         self.assertTrue(self.run_cli("audit", "--strict")["batches"][0]["complete"])
+        self.assertEqual(self.run_cli("inspect", "--verify-inputs")["inputs"], "verified")
         (self.root / "build/in").write_text("different")
         p = self.start("audit", "--strict")
         out, err = p.communicate(timeout=15)
@@ -771,7 +920,7 @@ class Integration(unittest.TestCase):
         self.run_cli("run", "-", "--brief", error=True, data=dict(tasks=[
             task("build", code, result="report", required_checks=["ready"]), task("run", "pass", after=["build"])]))
         doc = json.loads((self.folder / "receipt.json").read_bytes())
-        self.assertEqual([t["state"] for t in doc["tasks"]], ["invalid_result", "blocked"])
+        self.assertEqual([t["state"] for t in doc["tasks"]], ["check_failed", "blocked"])
         self.assertEqual(doc["tasks"][0]["result"]["metrics"], {"rows": 42})
         self.assertEqual(doc["tasks"][0]["result"]["status"], "failed")
 

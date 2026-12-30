@@ -44,18 +44,21 @@ def artifact_path(value, field="artifact"):
 
 
 def validate_structure(doc, task=None):
-    require(isinstance(doc, dict) and doc.keys() <= RESULT_FIELDS.keys()
-            and doc.get("status") in ("success", "failed"), "invalid result status or fields")
+    require(isinstance(doc, dict), "result: expected a JSON object")
+    extra = doc.keys() - RESULT_FIELDS.keys()
+    if extra:
+        raise ValueError(f"result.{min(extra)[:64]}: unknown field. Put numeric measurements in metrics")
+    require(doc.get("status") in ("success", "failed"), "result.status: expected success or failed")
     for key in ("metrics", "checks"):
         data = doc.get(key, {})
         require(isinstance(data, dict) and len(data) <= 128 and all(
             isinstance(k, str) and RESULT_KEY.fullmatch(k) for k in data), f"invalid {key} keys or count")
-        if key == "metrics":
-            require(all(type(v) in (int, float) and abs(v) <= sys.float_info.max
-                        for v in data.values()),
-                    "expected flat, finite numeric metrics")
-        else:
-            require(all(type(v) is bool for v in data.values()), "checks must be booleans")
+        for k, v in data.items():
+            if key == "metrics":
+                require(type(v) in (int, float) and abs(v) <= sys.float_info.max,
+                        f"result.metrics.{k}: got {type(v).__name__}, expected a finite number")
+            else:
+                require(type(v) is bool, f"result.checks.{k}: got {type(v).__name__}, expected true or false")
     require(doc["status"] != "failed" or not all(doc.get("checks", {}).values()),
             "failed status requires a false check")
     outputs = doc.get("artifacts", [])
@@ -89,7 +92,7 @@ def validate(doc, task=None):
     return doc
 
 
-def read_result_evidence(path, task=None):
+def result_bytes(path):
     path = Path(path)
     entry = path.lstat()
     require(stat.S_ISREG(entry.st_mode) and not entry.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT,
@@ -100,12 +103,20 @@ def read_result_evidence(path, task=None):
                 "result file has multiple hard links or changed")
         raw = stream.read(65537)
     require(len(raw) <= 65536, "result exceeds 64 KiB")
-    report = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_fields)
+    return raw
+
+
+def read_result_evidence(path, task=None):
+    raw = result_bytes(path)
     digest = hashlib.sha256(raw).hexdigest()
     try:
+        report = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_fields)
         return validate(report, task), digest
     except CheckFailure as exc:
         exc.report, exc.digest = report, digest
+        raise
+    except (ValueError, OverflowError, RecursionError) as exc:
+        exc.rejected = raw
         raise
 
 
@@ -163,3 +174,124 @@ class Result:
                 out.write(raw)
             if not self._declared():
                 validate(self.doc)  # Standalone producers still signal failed checks.
+
+
+def shard_order(graph):
+    from graphlib import TopologicalSorter
+    require(isinstance(graph, dict) and 1 <= len(graph) <= 4096,
+            "shards: expected 1..4096 IDs mapped to prerequisite arrays")
+    for key, deps in graph.items():
+        require(re.fullmatch("[a-z0-9][a-z0-9_-]{0,63}", key) and isinstance(deps, list)
+                and all(isinstance(dep, str) and dep in graph for dep in deps)
+                and len(deps) == len(set(deps)), f"shards.{key}: invalid ID or prerequisites")
+    return tuple(TopologicalSorter(graph).static_order())
+
+
+def shard_file(path, *, small=False, copy=None, stop=None):
+    info = path.lstat()
+    require(path.resolve() == path and stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+            and not info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            and info.st_size > 0, f"invalid shard file: {path.name}")
+    with path.open("rb") as stream:
+        before = os.fstat(stream.fileno())
+        require(os.path.samestat(info, before) and before.st_nlink == 1, "shard changed")
+        if small:
+            raw = stream.read(1048577)
+            require(len(raw) <= 1048576, "shard record exceeds 1 MiB")
+            return raw
+        digest = hashlib.sha256()
+        while block := stream.read(1024 * 1024):
+            if stop and stop.is_set():
+                raise ValueError("shard check stopped")
+            digest.update(block)
+            if copy:
+                copy.write(block)
+        after = os.fstat(stream.fileno())
+        require((before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns), "shard changed")
+        return digest.hexdigest()
+
+
+def read_shard(directory, key, contract, parents, *, target=None, stop=None):
+    record = shard_file(directory / "commit.json", small=True)
+    doc = json.loads(record, object_pairs_hook=unique_fields)
+    require(isinstance(doc, dict) and doc.get("id") == key and doc.get("contract") == contract
+            and doc.get("parents") == parents and isinstance(doc.get("files"), dict) and doc["files"],
+            "shard identity or dependency changed")
+    for name, expected in doc["files"].items():
+        member = artifact_path(name, "shard")
+        require(len(member.parts) == 1 and member.name == name and name.lower() != "commit.json",
+                "expected a plain shard filename")
+        if target:
+            with (target / name).open("xb") as out:
+                actual = shard_file(directory / name, copy=out)
+        else:
+            actual = shard_file(directory / name, stop=stop)
+        require(expected == actual, f"shard {key}: digest mismatch for {name}")
+    if target:
+        (target / "commit.json").write_bytes(record)
+    return hashlib.sha256(record).hexdigest(), doc["files"]
+
+
+class Shards:
+    """Cooperative checkpoints for one worker. Each batch owns a fresh directory."""
+    def __init__(self):
+        import tempfile
+        self.root = Path(os.environ["LTR_SHARDS"])
+        config = json.loads(shard_file(self.root / "index.json", small=True), object_pairs_hook=unique_fields)
+        self.graph = config["graph"]
+        self.contract = config["contract"]
+        self.done = {}
+        self.pending = []
+        for key in shard_order(self.graph):
+            deps = self.graph[key]
+            if config["previous"] and all(dep in self.done for dep in deps):
+                source = Path(config["previous"]) / ("s-" + key)
+                with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+                    stage = Path(tmp) / "data"
+                    stage.mkdir()
+                    try:
+                        digest, _ = read_shard(source, key, self.contract, self._parents(key), target=stage)
+                        if config["pinned"] is not None:
+                            require(config["pinned"].get(key) == digest, "shard differs from ledger")
+                    except (OSError, ValueError, KeyError, TypeError):
+                        pass  # Missing, changed and dependent work stays pending.
+                    else:
+                        stage.rename(self.directory(key))
+                        self.done[key] = digest
+                        continue
+            self.directory(key).mkdir()
+            self.pending.append(key)
+        self.reused = tuple(self.done)
+
+    def directory(self, key):
+        require(key in self.graph, "unknown shard")
+        return self.root / ("s-" + key)
+
+    def _parents(self, key):
+        require(all(k in self.done for k in self.graph[key]), "commit prerequisite shards first")
+        return {k: self.done[k] for k in self.graph[key]}
+
+    def commit(self, key, files):
+        """Call after closing and validating all output files for this shard."""
+        import tempfile
+        directory = self.directory(key)
+        parents = self._parents(key)
+        require(key not in self.done and isinstance(files, (list, tuple)) and files,
+                "expected pending shard and a nonempty list of filenames")
+        hashes = {}
+        for filename in files:
+            path = artifact_path(filename, "shard")
+            require(len(path.parts) == 1 and path.name == filename and filename.lower() != "commit.json"
+                    and filename not in hashes, "expected distinct plain shard filenames")
+            hashes[filename] = shard_file(directory / filename)
+        raw = json.dumps(dict(id=key, contract=self.contract, parents=parents, files=hashes),
+                         sort_keys=True, separators=(",", ":")).encode()
+        require(len(raw) <= 1048576, "shard record exceeds 1 MiB")
+        with tempfile.TemporaryDirectory(dir=directory) as tmp:
+            marker = Path(tmp) / "commit.json"
+            with marker.open("xb") as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+            marker.rename(directory / "commit.json")
+        self.done[key] = hashlib.sha256(raw).hexdigest()

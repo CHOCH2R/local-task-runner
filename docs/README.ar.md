@@ -8,7 +8,7 @@
 
 ينظّم LTR عمليات البناء والاختبار ومعالجة البيانات والمحاكاة. تعمل المهام المستقلة بالتوازي وتنتظر المراحل اللاحقة اجتياز الفحوص المطلوبة. تستخدم واجهة الأوامر ومهارة Codex السجل المحلي نفسه.
 
-**[تنزيل لنظام Windows · v1.4.0](https://github.com/CHOCH2R/ltr/releases/download/v1.4.0/ltr-1.4.0-windows.zip)** · [ملاحظات الإصدار](https://github.com/CHOCH2R/ltr/releases/latest) · [نتائج الاختبارات والتحقق](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [رخصة MIT](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[تنزيل لنظام Windows · v1.4.1](https://github.com/CHOCH2R/ltr/releases/download/v1.4.1/ltr-1.4.1-windows.zip)** · [ملاحظات الإصدار](https://github.com/CHOCH2R/ltr/releases/latest) · [نتائج الاختبارات والتحقق](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [رخصة MIT](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
 ![تبدأ المهمتان معًا؛ تنتهي quick بعد ثانية تقريبًا وتواصل slow حتى خمس ثوانٍ.](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
@@ -33,7 +33,7 @@
 تفضّل Git؟ أمر واحد في PowerShell:
 
 ```powershell
-git clone --depth 1 --branch v1.4.0 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.4.1 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
 عند التثبيت الأول من المصدر يكون Codex هو الخيار الافتراضي. لتحديد بيئة أخرى استخدم [`.\install.cmd --host`](../README.md#global-codex-instructions)
@@ -49,7 +49,7 @@ python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 
 ## تنفيذ مهمتين بالتوازي
 
-**دليل مختصر** · [v1.4.0](../README.md#command-reference)
+**دليل مختصر** · [v1.4.1](../README.md#command-reference) · [`inspect` / `--param` / `--matrix` / `compare`](../README.md#repeated-experiments)
 
 استخدم النتائج المرحلية في جلسة مستمرة فقط. عند الشك اترك `ltr run demo-1 example.json --brief` يعمل حتى النهاية.
 
@@ -79,7 +79,7 @@ ltr summary demo-1 --brief
 
 تعرض الأوامر نصًا في الطرفية وسطر JSON واحدًا عند إعادة توجيه المخرجات. اختر التنسيق باستخدام `--format text` أو `--format json`، وتُرسل أخطاء الطلب إلى `stderr`. عند التشغيل من الشيفرة المصدرية دون تثبيت، استبدل `ltr` بـ `python -I -S -B -X utf8 runner.py` (مجلد الحالة الافتراضي يكون `.ltr`).
 
-[دليل الأوامر والحقول بالإنجليزية · 1.4.0](../README.md#command-reference)
+[دليل الأوامر والحقول بالإنجليزية · 1.4.1](../README.md#command-reference)
 
 ```powershell
 ltr run demo-3 example.json --brief
@@ -115,7 +115,7 @@ ltr run demo-3 --brief
 | `ltr handoff --project NAME --output FILE`, `ltr reconcile FILE` | سلّم المشروع وقارن التغييرات |
 | `ltr cancel BATCH ID --grace 15 --wait` | اطلب الإلغاء وانتظر انتهاء المهمة * |
 
-\* v1.4.0 · `.\install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
+\* v1.4.1 · `.\install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
 
 `limits.json` · يحدد الموارد المشتركة (`cpu_slots`, `memory_mb`, `resources`).
 

@@ -37,6 +37,8 @@ class Installer(unittest.TestCase):
         prompt = self.home / "AGENTS.md"
         custom = b"\xef\xbb\xbf# User\r\n<!-- CODEGRAPH_START -->\r\n<!-- CODEGRAPH_END -->"
         prompt.write_bytes(custom)
+        with self.assertRaisesRegex(ValueError, "state directory"):
+            install.run("install", self.root, self.key, state_dir=prompt / "state")
         install.run("install", self.root, self.key)
         marker = self.root / install.MARKER
         original = marker.read_bytes()
@@ -46,18 +48,22 @@ class Installer(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "manifest"):
             install.run("check", self.root, self.key)
         # Upgrade each previous manifest, from newest to oldest.
-        for layout in (install.CMD_FILES, install.V132_FILES, install.DISPLAY_FILES, install.R2_FILES, install.V130_FILES, install.METER_FILES,
-                       install.V13_FILES, install.V12_FILES, install.V1_FILES):
+        modern = (install.V140_FILES, install.CMD_FILES, install.V132_FILES)
+        # v1.3.1 and v1.3.2 shipped the same payload with different profile metadata.
+        older = (install.V132_FILES, install.DISPLAY_FILES, install.R2_FILES, install.V130_FILES,
+                 install.METER_FILES, install.V13_FILES, install.V12_FILES, install.V1_FILES)
+        for index, layout in enumerate(modern + older):
             info = json.loads(original)
-            if layout not in (install.V132_FILES, install.CMD_FILES):  # Pre-host manifest (v1.3.1 and earlier).
+            if index >= len(modern):
                 del info["hosts"], info["profiles"]
                 info["codex_home"] = str(self.home)
             for name in install.CURRENT_FILES - layout:
                 del info["files"][name]
                 (self.root / name).unlink()
             legacy = self.root / "bin/ltr.cmd"
-            legacy.write_bytes(b"@exit /b 1")
-            info["files"]["bin/ltr.cmd"] = hashlib.sha256(legacy.read_bytes()).hexdigest()
+            if "bin/ltr.cmd" in layout:
+                legacy.write_bytes(b"@exit /b 1")
+                info["files"]["bin/ltr.cmd"] = hashlib.sha256(legacy.read_bytes()).hexdigest()
             marker.write_text(json.dumps(info), encoding="utf8")
             install.run("install", self.root, self.key)
             self.assertTrue((self.root / "app/history.py").is_file())
@@ -125,6 +131,7 @@ class Installer(unittest.TestCase):
             install.run("uninstall", self.root, self.key)
 
     def test_host_selection(self):
+        self.assertTrue(install.guidance.MANUAL.search(b"Use LTR go demo -- python train.py"))
         gemini, claude = self.home.parent / "gemini", self.home.parent / "claude"
         self.enterContext(patch.dict(os.environ, LTR_GEMINI_HOME=str(gemini), CLAUDE_CONFIG_DIR=str(claude)))
         gemini.mkdir()

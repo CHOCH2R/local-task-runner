@@ -100,10 +100,26 @@ def compare(root, baseline, count):
                                           requests=count if case == "reports" else 1)), file=log, flush=True)
                 if case == "--version":
                     assert replies == versions, (replies, versions)
+                elif case == "host":
+                    for side, reply in replies.items():
+                        expected = subprocess.check_output([sys.executable, "-I", "-S", "-B",
+                                                            sources[side] / "runner.py", "host"],
+                                                           cwd=root, env=env, timeout=60)
+                        assert reply == expected
+                    a, b = map(json.loads, (replies[0], replies[1]))
+                    assert a["host_job"] == b["host_job"] and a["background_survival"] == b["background_survival"]
+                elif case == "summary fixture --brief":
+                    a, b = map(json.loads, (replies[0], replies[1]))
+                    assert b.pop("acceptance") == "not_configured"
+                    assert a == b, (a, b)
                 elif case == "schema plan":
                     assert replies == schemas
                     old, new = (json.loads(schemas[i]) for i in (0, 1))
-                    for key in ("fields", "task_fields", "required", "task_required", "example"):
+                    additions = {"fields": {"parameters"}, "task_fields": {
+                        "conditions", "input_manifests", "reserve_memory_mb", "shards", "stall_warn", "watch"}}
+                    for key, extra in additions.items():
+                        assert set(old[key]).isdisjoint(extra) and set(new[key]) == set(old[key]) | extra
+                    for key in ("required", "task_required", "example"):
                         assert old[key] == new[key], key
                     assert set(new["task_rules"]) == set(new["task_fields"])
                     assert set(new["batch_rules"]) == set(new["fields"])

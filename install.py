@@ -41,7 +41,8 @@ R2_FILES = V130_FILES | {"app/guidance.py"}
 DISPLAY_FILES = R2_FILES | {"app/display.py"}
 V132_FILES = DISPLAY_FILES | {"app/evidence.py", "app/ltr.py"}
 CMD_FILES = V132_FILES | {"app/plans.py"}
-CURRENT_FILES = (CMD_FILES - {"bin/ltr.cmd"}) | {"bin/ltr.exe"}
+V140_FILES = (CMD_FILES - {"bin/ltr.cmd"}) | {"bin/ltr.exe"}
+CURRENT_FILES = V140_FILES | {"app/experiments.py", "skill/workflows.md", "skill/recovery.md"}
 
 
 def require(ok, error):
@@ -133,6 +134,9 @@ def files(root):
         "app/plans.py": (SOURCE / "plans.py").read_bytes(),
         "app/ltr.py": (SOURCE / "ltr.py").read_bytes(),
         "app/history.py": (SOURCE / "history.py").read_bytes(),
+        "app/experiments.py": (SOURCE / "experiments.py").read_bytes(),
+        "skill/workflows.md": (SOURCE / ".agents/skills/local-task-runner/workflows.md").read_bytes(),
+        "skill/recovery.md": (SOURCE / ".agents/skills/local-task-runner/recovery.md").read_bytes(),
         "app/reporting.py": (SOURCE / "reporting.py").read_bytes(),
         "app/coordination.py": (SOURCE / "coordination.py").read_bytes(),
         "app/token_meter.py": (SOURCE / "token_meter.py").read_bytes(),
@@ -250,7 +254,7 @@ def run(action, root, key, host=None, state_dir=None):
             "unexpected install manifest")
     managed = metadata["files"]
     require(set(managed) in (
-        set(), V1_FILES, V12_FILES, V13_FILES, METER_FILES, V130_FILES, R2_FILES, DISPLAY_FILES, V132_FILES, CMD_FILES, CURRENT_FILES),
+        set(), V1_FILES, V12_FILES, V13_FILES, METER_FILES, V130_FILES, R2_FILES, DISPLAY_FILES, V132_FILES, CMD_FILES, V140_FILES, CURRENT_FILES),
             "unexpected install manifest")
     # Install imported modules before publishing an entry point that needs them.
     names = sorted(managed.keys() | content.keys(), key=lambda k: (k == "app/__main__.py", k))
@@ -298,6 +302,11 @@ def run(action, root, key, host=None, state_dir=None):
     if state_dir is not None:
         require(action == "install" and state_dir.is_absolute(), "install --state-dir requires an absolute path")
         metadata["state_dir"] = str(state_dir.resolve())
+    if action != "uninstall" and metadata.get("state_dir"):
+        state = Path(metadata["state_dir"])
+        require(state.is_absolute(), "expected an absolute state directory")
+        parent = next((p for p in (state, *state.parents) if os.path.lexists(p)), None)
+        require(parent and parent.is_dir(), "state directory or its existing ancestor is not a directory")
     if action == "check":
         require("bin/ltr.exe" in managed, "legacy launcher. Run install to upgrade")
         require(all(linked.values()) and matches and managed, "missing installation, skill or user PATH")

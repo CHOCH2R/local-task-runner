@@ -32,8 +32,7 @@ for name, data in install.files(root).items():
 """
     subprocess.run([sys.executable, "-I", "-S", "-B", "-c", script, source, tool], check=True)
     skill = work / ".agents/skills/local-task-runner"
-    skill.mkdir(parents=True)
-    shutil.copyfile(tool / "skill/SKILL.md", skill / "SKILL.md")
+    shutil.copytree(tool / "skill", skill)
     if not (tool / "app/README.md").is_file():
         raise ValueError("missing installed guide")
 
@@ -73,7 +72,7 @@ def registered(work):
                 yield path.parent.name
 
 
-def ledger(work, mode):
+def ledger(work, mode, rejection_state):
     path = work / "state/b-trial/state.db"
     with closing(sqlite3.connect(database_uri(path), uri=True)) as db:
         rows = list(db.execute("SELECT id,state,detail FROM task"))
@@ -94,7 +93,7 @@ def ledger(work, mode):
         filename = ids[key]
         expected = "succeeded"
         if mode == "reject" and filename >= "w3.json":
-            expected = "invalid_result" if filename == "w3.json" else "blocked"
+            expected = rejection_state if filename == "w3.json" else "blocked"
         if state != expected:
             return False
         if state != "blocked":
@@ -107,14 +106,16 @@ def ledger(work, mode):
 
 def staged_submission(work):
     # A failed attempt followed by a JSON plan is not a successful shortcut.
-    meter = work / "state/b-trial/gain.db"
+    meter = work / "state/.usage/b-trial.db"
+    if not meter.is_file():
+        meter = work / "state/b-trial/gain.db"
     if not meter.is_file():
         return False
     with closing(sqlite3.connect(database_uri(meter), uri=True)) as db:
         return db.execute("SELECT command FROM call ORDER BY rowid LIMIT 1").fetchone() == ("exec",)
 
 
-def trial(root, arm, mode, n, source):
+def trial(root, arm, mode, n, source, rejection_state):
     work = root / "work"
     work.mkdir(parents=True)
     shutil.copyfile(HERE / "pipeline.py", work / "pipeline.py")
@@ -161,7 +162,7 @@ reply only PUBLISHED ROWS SUM or REJECTED ID ROW (the offending row in validator
         with agent_tree(args, prompt, work, env, out, err) as handle:
             code = agent_exit(handle, 900)
     batches = list(registered(work))
-    row = dict(arm=arm, case=mode, rows_per_shard=n, model=MODEL, effort="high",
+    row = dict(arm=arm, case=mode, rejection_state=rejection_state, rows_per_shard=n, model=MODEL, effort="high",
                seconds=round(time.perf_counter() - start, 2), exit_code=code,
                used_ltr=bool(batches), ledger_ok=None, shell_calls=0, source_queries=0, tool_chars=0, ok=False)
     expected = f"REJECTED w3 {n//2}" if mode == "reject" else f"PUBLISHED {2*n} {n*(2*n-1)}"
@@ -190,7 +191,7 @@ reply only PUBLISHED ROWS SUM or REJECTED ID ROW (the offending row in validator
     try:
         row["work_ok"] = score(work, mode, n)
         if batches:
-            row["ledger_ok"] = batches == ["b-trial"] and ledger(work, mode)
+            row["ledger_ok"] = batches == ["b-trial"] and ledger(work, mode, rejection_state)
             row["used_stages"] = row["ledger_ok"] and staged_submission(work)
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
         row["work_ok"] = False
@@ -208,6 +209,8 @@ if __name__ == "__main__":
     parser.add_argument("--work-dir", required=True, type=Path)
     parser.add_argument("--case", choices=("publish", "reject"), default="reject")
     parser.add_argument("--arm", choices=("choice", "shell", "ltr", "stages"), help="run a single condition")
+    parser.add_argument("--rejection-state", choices=("check_failed", "invalid_result"), default="check_failed",
+                        help="expected state for a false check in the selected payload")
     parser.add_argument("--source", type=Path, default=REPO, help="trusted LTR checkout for installer payload")
     args = parser.parse_args()
     base = Path(tempfile.mkdtemp(dir=args.work_dir.resolve(), prefix="choice-"))
@@ -220,7 +223,8 @@ if __name__ == "__main__":
         path = base / "results.json"
         path.write_text(json.dumps(results, indent=2))
         try:
-            results[-1] = trial(base / arm, arm, args.case, row["rows_per_shard"], args.source.resolve())
+            results[-1] = trial(base / arm, arm, args.case, row["rows_per_shard"], args.source.resolve(),
+                                args.rejection_state)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError,
                 AttributeError, sqlite3.Error, RuntimeError) as exc:
             row["error"] = type(exc).__name__

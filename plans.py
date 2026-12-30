@@ -6,10 +6,10 @@ import re
 
 import coordination
 from coordination import output_identity
-from ltr import RESULT_KEY, artifact_path, require, unique_fields
+from ltr import RESULT_KEY, artifact_path, require, unique_fields, shard_order
 
 
-MANAGED_ENV = {"TEMP", "TMP", "TMPDIR", "LTR_CANCEL_FILE", "LTR_CHECKPOINT", "LTR_RESULT_FILE", "LTR_REQUIRED_CHECKS"}
+MANAGED_ENV = {"TEMP", "TMP", "TMPDIR", "LTR_CANCEL_FILE", "LTR_CHECKPOINT", "LTR_RESULT_FILE", "LTR_REQUIRED_CHECKS", "LTR_SHARDS"}
 
 
 def name(value):
@@ -49,10 +49,12 @@ def positive(value, maximum, field="value"):
     return value
 
 
-def input_digest(cwd, relative, stop=None):
+def input_digest(cwd, relative, stop=None, *, generated=False, measurement=None):
     require(isinstance(relative, str) and relative and ":" not in relative
             and not Path(relative).anchor, "expected a relative input file")
     path = (cwd / relative).resolve()
+    if generated:
+        require(path == cwd / relative, "generated inputs must not use links")
     require(path.is_relative_to(cwd) and path.is_file(), f"missing or invalid input: {relative}")
     with path.open("rb") as source:
         digest = hashlib.sha256()
@@ -60,12 +62,15 @@ def input_digest(cwd, relative, stop=None):
             if stop is not None and stop.is_set():
                 return None
             digest.update(chunk)
+            if measurement is not None:
+                measurement["preflight_bytes"] = measurement.get("preflight_bytes", 0) + len(chunk)
         return digest.hexdigest()
 
 
 # The field catalogue is also the allowlist used by both validators.
 PLAN_FIELDS = {
     "tasks": "array of 1..256 tasks, any order, acyclic after edges",
+    "parameters": "template only: declare required names for ${NAME} substitutions with --param or --matrix",
     "parallel": "integer 1..32, default 2",
     "memory_mb": "integer 1..1048576, total budget, default 4096",
     "log_mb": "integer 1..1024 per stream, default 16",
@@ -79,8 +84,9 @@ TASK_FIELDS = {
     "argv": "nonempty string array, .exe or .com. Use cmd.exe /d /c for .cmd/.bat or pwsh -File for .ps1",
     "cwd": "directory string relative to submission or absolute, default submission directory",
     "after": "array of prerequisite IDs, all must succeed, default []",
-    "timeout": "runtime seconds, default 86400",
-    "memory_mb": "integer 1..batch memory_mb, default min(2048, batch memory_mb)",
+    "timeout": "hard runtime seconds, default 86400, null disables the runtime deadline",
+    "reserve_memory_mb": "scheduling estimate in MiB without a Job memory cap, mutually exclusive with task memory_mb",
+    "memory_mb": "hard Job memory cap in MiB, integer 1..batch memory_mb, default min(2048, batch memory_mb)",
     "artifacts": "object mapping paths to SHA-256 or null (nonempty file), default {}",
     "decision_exit": "optional integer 1..255 requests human input and blocks dependents",
     "env": "object of string overrides, default inherited environment, managed variables reserved",
@@ -90,12 +96,17 @@ TASK_FIELDS = {
     "check_timeout": "seconds per preflight or finalization, default 3600",
     "fresh_artifacts": "boolean, require absent before launch, default false",
     "inputs": "nonempty path array or path to SHA-256 map. Generated inputs require after and fresh artifacts",
+    "input_manifests": "list of SHA256SUMS files, paths relative to task cwd; binds lists and members",
     "requires_env": "array of required nonempty variable names, default []",
     "resources": "object mapping limits.json resource IDs to integers 1..1048576",
     "cpu_slots": "integer 1..1048576, default 1, explicit value requires limits.json",
     "exclusive": "array of shared lock IDs, default []",
     "exclusive_cwd": "boolean, reserve the working directory, default false",
     "checkpoint": "optional fresh path for cooperative cancellation",
+    "stall_warn": "seconds without observed worker output before an advisory event",
+    "watch": "relative activity files in addition to stdout, stderr and artifacts",
+    "conditions": "fixed experiment metadata, a map of names to strings for baseline comparisons",
+    "shards": "map of shard IDs to prerequisite lists for ltr.Shards. Bind worker code and data as inputs",
 }
 
 
@@ -231,6 +242,7 @@ def report_tasks(data):
 
 def ordered_tasks(data):
     require(isinstance(data, dict), "expected a plan object")
+    require("parameters" not in data, "parameters must be expanded before validation")
     unknown = set(data) - PLAN_FIELDS.keys()
     require(not unknown, "unknown plan fields: " + ", ".join(sorted(unknown)))
     require(data.get("log_overflow", "truncate") in ("truncate", "terminate"), "invalid log_overflow")
@@ -251,7 +263,7 @@ def ordered_tasks(data):
             require(k and "=" not in k and "\0" not in k and isinstance(v, str) and "\0" not in v,
                     "invalid environment key or value")
             require(k.upper() not in MANAGED_ENV,
-                    "temporary directories are managed; checkpoint variables are reserved")
+                    f"{t['id']}.env.{k}: managed by LTR. Remove this override")
         if env:
             t["env"] = {k.upper(): v for k, v in env.items()}
             require(len(t["env"]) == len(env), "duplicate case-insensitive environment names")
@@ -262,14 +274,38 @@ def ordered_tasks(data):
                     f"invalid required environment variable: {variable}")
             require(variable.upper() not in MANAGED_ENV,
                     f"managed or reserved environment variable cannot be required: {variable}")
-        positive(t.setdefault("memory_mb", min(2048, budget)), budget, f"{t['id']}.memory_mb")
-        positive(t.setdefault("timeout", 86400), 31536000, f"{t['id']}.timeout")
-        for field in ("queue_timeout", "check_timeout"):
+        if "reserve_memory_mb" in t:
+            require("memory_mb" not in t, f"{t['id']}: choose reserve_memory_mb or memory_mb")
+            positive(t["reserve_memory_mb"], budget, f"{t['id']}.reserve_memory_mb")
+        else:
+            positive(t.setdefault("memory_mb", min(2048, budget)), budget, f"{t['id']}.memory_mb")
+        if t.setdefault("timeout", 86400) is not None:
+            positive(t["timeout"], 31536000, f"{t['id']}.timeout")
+        for field in ("queue_timeout", "check_timeout", "stall_warn"):
             if field in t:
                 positive(t[field], 31536000, f"{t['id']}.{field}")
+        if "watch" in t:
+            require("stall_warn" in t and isinstance(t["watch"], list) and t["watch"],
+                    "watch requires a list of activity files and stall_warn")
+            for path in t["watch"]:
+                artifact_path(path, "watch")
+        if "conditions" in t:
+            conditions = t["conditions"]
+            require(isinstance(conditions, dict) and 1 <= len(conditions) <= 64 and
+                    all(RESULT_KEY.fullmatch(k) and isinstance(v, str) and 0 < len(v) <= 256
+                        for k, v in conditions.items()), f"{t['id']}: conditions must map names to short strings")
+        if "shards" in t:
+            shard_order(t["shards"])
+            require(t.get("inputs") or t.get("input_manifests"), "shards require bound inputs")
+        if "input_manifests" in t:
+            lists = t["input_manifests"]
+            require(isinstance(lists, list) and lists and
+                    len({artifact_path(f, "manifest") for f in lists}) == len(lists),
+                    f"{t['id']}: expected distinct manifest paths")
         if "inputs" in t:
             inputs = t["inputs"]
             require(isinstance(inputs, (list, dict)) and inputs, "inputs must be a nonempty list or map")
+            require(all(isinstance(k, str) for k in inputs), f"{t['id']}: inputs must contain path strings")
             if isinstance(inputs, dict):
                 for digest in inputs.values():
                     require(isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest),
@@ -302,6 +338,13 @@ def command_plan(args, argv):
             tasks.append(task)
         previous = ids
     data = dict(tasks=tasks)
+    if args.resource_group:
+        data["resource_group"] = args.resource_group
+    if args.gpu:
+        args.exclusive = sorted(set(args.exclusive or ()) | {"gpu"})
+    worker_memory = args.task_memory_mb or args.reserve_memory_mb
+    if worker_memory and args.memory_mb is None:
+        data["memory_mb"] = max(4096, worker_memory)
     if args.project is not None:
         data["project"] = args.project
     if args.parallel is not None:
@@ -311,9 +354,126 @@ def command_plan(args, argv):
     for task in tasks:
         if args.cwd is not None:
             task["cwd"] = args.cwd
-        if args.task_timeout is not None:
-            task["timeout"] = args.task_timeout
+        if args.no_task_timeout or (args.quick and args.task_timeout is None):
+            task["timeout"] = None
+        if args.quick and worker_memory is None:
+            task["reserve_memory_mb"] = min(2048, args.memory_mb or 4096)
+        if args.threads is not None:
+            threads = positive(args.threads, 1048576, "--threads")
+            task["env"] = {k: str(threads) for k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS",
+                                                    "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS")}
+        for field, value in (("stall_warn", args.stall_warn), ("timeout", args.task_timeout), ("memory_mb", args.task_memory_mb),
+                             ("reserve_memory_mb", args.reserve_memory_mb),
+                             ("queue_timeout", args.queue_timeout), ("cpu_slots", args.cpu_slots)):
+            if value is not None:
+                task[field] = value
+        for field in ("exclusive", "inputs", "input_manifests", "watch"):
+            values = getattr(args, field)
+            if values:
+                task[field] = [v.replace("{id}", task["id"]) if args.stages else v for v in values]
+        if args.exclusive_cwd:
+            task["exclusive_cwd"] = True
+        if args.resource:
+            resources = {}
+            for token in args.resource:
+                key, _, units = token.partition("=")
+                require(key not in resources and units.isdecimal(), "expected distinct --resource NAME=N")
+                resources[name(key)] = int(units)
+            task["resources"] = resources
     return data
+
+
+def expand(data, params, matrix):
+    """Single-pass substitution on parsed JSON. No evaluation or shell expansion."""
+    if not params and matrix is None and not (isinstance(data, dict) and "parameters" in data):
+        return data
+    require(isinstance(data, dict), "expected plan object")
+    values = {}
+    for token in params or ():
+        key, sep, value = token.partition("=")
+        require(sep and key not in values and re.fullmatch(r"\w+", key), "expected distinct --param NAME=VALUE")
+        values[key] = value
+    axis, _, series = (matrix or "").partition("=")
+    points = series.split(",")
+    if matrix is not None:
+        require(re.fullmatch(r"\w+", axis) and axis not in values and all(points)
+                and len(set(points)) == len(points), "expected --matrix NAME=A,B with distinct values")
+        values[axis] = points[0]
+    declared = data.pop("parameters", list(values))
+    require(isinstance(declared, list) and all(isinstance(k, str) for k in declared)
+            and len(set(declared)) == len(declared) and set(declared) == values.keys(),
+            f"expected parameters {declared}")
+    used = set()
+
+    def substitute(match):
+        if match[0].startswith("$$"):
+            return match[0][1:]
+        key = match[1]
+        require(key in values, f"missing --param {key}=VALUE")
+        used.add(key)
+        return values[key]
+
+    pattern = re.compile(r"\$\$?\{(\w+)\}")
+
+    def render(item):
+        if isinstance(item, str):
+            return pattern.sub(substitute, item)
+        if isinstance(item, list):
+            return [render(v) for v in item]
+        if isinstance(item, dict):
+            return unique_fields([(render(k), render(v)) for k, v in item.items()])
+        return item
+
+    templates = data.pop("tasks", None)
+    require(isinstance(templates, list) and 1 <= len(templates) * len(points) <= 256,
+            "expanded plan requires 1..256 tasks")
+    result = render(data)
+    require(not matrix or axis not in used, "matrix variables belong inside tasks")
+    result["tasks"] = []
+    owners = {}
+    for i, point in enumerate(points):
+        if matrix:
+            values[axis] = point
+        tasks = render(templates)
+        if matrix:
+            for t in sort_tasks({"tasks": tasks}):
+                # Check before task IDs lose their matrix coordinates. Ordinary
+                # artifacts may be shared within a point, never across points.
+                result_contract(t)
+                for path in t.get("artifacts", {}):
+                    identity = output_identity((Path(t.get("cwd", ".")) / path).resolve())
+                    require(owners.setdefault(identity, i) == i,
+                            f"matrix points share output {path}. Include the axis in the path or cwd")
+                t["id"] = f"m{i}-" + t["id"]
+                t["after"] = [f"m{i}-" + dep for dep in t["after"]]
+        result["tasks"].extend(tasks)
+    require(used == values.keys(), f"unused parameters: {sorted(values.keys() - used)}")
+    return result
+
+
+def manifest_inputs(task, cwd, cache):
+    """Pin the exact bytes that were parsed as well as every listed input."""
+    original = task.get("inputs", {})
+    inputs = dict(original) if isinstance(original, dict) else dict.fromkeys(original)
+    require(len(inputs) == len(original), "duplicate input")
+    for relative in task["input_manifests"]:
+        path = cwd / artifact_path(relative, "manifest")
+        if str(path) not in cache:
+            require(path.resolve() == path and path.is_file(), f"invalid input manifest: {relative}")
+            with path.open("rb") as f:
+                raw = f.read(8 * 1024 * 1024 + 1)
+            require(0 < len(raw) <= 8 * 1024 * 1024, f"empty or oversized manifest: {relative}")
+            listed = {relative: hashlib.sha256(raw).hexdigest()}
+            for number, line in enumerate(raw.decode("utf-8-sig").splitlines(), 1):
+                match = re.fullmatch(r"([0-9a-fA-F]{64}) [ *](.+)", line)
+                require(match and match[2] not in listed, f"{relative}:{number}: invalid or duplicate SHA256SUMS entry")
+                listed[match[2]] = match[1].lower()
+            require(len(listed) > 1, f"no entries in {relative}")
+            cache[str(path)] = listed
+        for file, digest in cache[str(path)].items():
+            require(file not in inputs, f"duplicate manifest input: {file}")
+            inputs[file] = digest
+    return inputs
 
 
 def plan(data, home):
@@ -328,7 +488,8 @@ def plan(data, home):
         data["_limits"] = limits
     fresh, artifacts, parents = {}, {}, {}
     output_names = {}
-    input_snapshot, directories, paths = {}, {}, {}
+    input_snapshot, directories, paths, manifests = {}, {}, {}, {}
+    bindings = {}
     readers = []
     has_outputs = any(t.get("artifacts") or "result" in t or "checkpoint" in t for t in tasks)
     for t in tasks:
@@ -353,8 +514,18 @@ def plan(data, home):
             require(t.get("env", {}).get(variable.upper(), os.environ.get(variable)),
                     f"missing required environment variable: {variable}")
         bound = {}
-        if "inputs" in t:
-            inputs = t["inputs"]
+        # Reuse identical static bindings within this submission. Readers
+        # already registered for the first copy still participate in layout
+        # validation. Every worker independently rehashes before launch.
+        cache_key = None
+        if not generated and ("inputs" in t or "input_manifests" in t):
+            original = t.get("inputs", ())
+            cache_key = (str(cwd), tuple(t.get("input_manifests", ())),
+                         tuple(original.items()) if isinstance(original, dict) else tuple(original))
+        if cache_key in bindings:
+            t["inputs"] = bindings[cache_key]
+        elif "inputs" in t or "input_manifests" in t:
+            inputs = manifest_inputs(t, cwd, manifests) if "input_manifests" in t else t["inputs"]
             hashes, seen = {}, set()
             for relative in inputs:
                 rel = artifact_path(relative, "input")
@@ -367,6 +538,7 @@ def plan(data, home):
                 expected = inputs.get(relative) if isinstance(inputs, dict) else None
                 identity = output_identity(path)
                 if identity in generated:
+                    require(relative not in t.get("input_manifests", ()), "manifest must exist at submission")
                     require(path.is_relative_to(cwd), "generated input outside working directory")
                     require((cwd / rel) == path, f"{key}: generated input must not use links")
                     ref = generated[identity]
@@ -386,6 +558,8 @@ def plan(data, home):
                 normalized = path.relative_to(cwd) if path == cwd / rel else rel
                 hashes[normalized.as_posix()] = digest
             t["inputs"] = hashes
+            if cache_key is not None:
+                bindings[cache_key] = hashes
         argv[0] = executable(argv[0], cwd, t.get("env", {}), generated)
         if has_outputs:
             if argv[0] not in paths:

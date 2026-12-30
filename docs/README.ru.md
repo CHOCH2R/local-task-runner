@@ -6,7 +6,7 @@
 
 LTR управляет сборкой, тестированием, обработкой данных и моделированием. Независимые задачи выполняются параллельно. Зависимые этапы начинаются после успешных проверок. Командная строка и навык Codex используют общий локальный журнал.
 
-**[Скачать для Windows · v1.4.0](https://github.com/CHOCH2R/ltr/releases/download/v1.4.0/ltr-1.4.0-windows.zip)** · [Заметки о выпуске](https://github.com/CHOCH2R/ltr/releases/latest) · [Тесты и проверка](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [Лицензия MIT](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[Скачать для Windows · v1.4.1](https://github.com/CHOCH2R/ltr/releases/download/v1.4.1/ltr-1.4.1-windows.zip)** · [Заметки о выпуске](https://github.com/CHOCH2R/ltr/releases/latest) · [Тесты и проверка](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [Лицензия MIT](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
 ![Обе задачи стартуют вместе. quick завершается примерно через секунду, slow — через пять.](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
@@ -31,7 +31,7 @@ LTR управляет сборкой, тестированием, обрабо�
 Предпочитаете Git? Одна команда в PowerShell:
 
 ```powershell
-git clone --depth 1 --branch v1.4.0 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.4.1 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
 При первой установке из исходного кода по умолчанию выбран Codex. Укажите другую среду с помощью [`.\install.cmd --host`](../README.md#global-codex-instructions)
@@ -45,7 +45,7 @@ python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 
 ## Две параллельные задачи
 
-**Краткое руководство** · [v1.4.0](../README.md#command-reference)
+**Краткое руководство** · [v1.4.1](../README.md#command-reference) · [`inspect` / `--param` / `--matrix` / `compare`](../README.md#repeated-experiments)
 
 Получайте промежуточные результаты только в постоянном сеансе. Если есть сомнения, дождитесь завершения `ltr run demo-1 example.json --brief`.
 
@@ -75,7 +75,7 @@ ltr summary demo-1 --brief
 
 В терминале выводится текст, при перенаправлении — одна строка JSON. Формат можно выбрать с помощью `--format text` или `--format json`. Ошибки поступают в `stderr`. Запускаете прямо из исходников? Замените `ltr` на `python -I -S -B -X utf8 runner.py` (состояние по умолчанию пишется в `.ltr`).
 
-[Справочник команд и полей на английском · 1.4.0](../README.md#command-reference)
+[Справочник команд и полей на английском · 1.4.1](../README.md#command-reference)
 
 ```powershell
 ltr run demo-3 example.json --brief
@@ -111,7 +111,7 @@ ltr run demo-3 --brief
 | `ltr handoff --project NAME --output FILE`, `ltr reconcile FILE` | Передать проект и сверить изменения |
 | `ltr cancel BATCH ID --grace 15 --wait` | Запросить отмену и дождаться завершения * |
 
-\* v1.4.0 · `.\install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
+\* v1.4.1 · `.\install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
 
 `limits.json` · Ограничивает общие ресурсы (`cpu_slots`, `memory_mb`, `resources`).
 

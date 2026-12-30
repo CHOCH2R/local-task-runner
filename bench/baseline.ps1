@@ -46,7 +46,7 @@ foreach ($stage in (Get-Content -LiteralPath stages.json -Raw | ConvertFrom-Json
                 $state = 'invalid_artifact'
             } else {
                 $doc = Get-Content -LiteralPath "$id.json" -Raw | ConvertFrom-Json
-                $state = if ($doc.status -eq 'success' -and $doc.checks.ready -is [bool] -and $doc.checks.ready) { 'succeeded' } else { 'invalid_result' }
+                $state = if ($doc.status -eq 'success' -and $doc.checks.ready -is [bool] -and $doc.checks.ready) { 'succeeded' } elseif ($doc.status -in @('success','failed') -and $doc.checks.ready -is [bool] -and !$doc.checks.ready) { 'check_failed' } else { 'invalid_result' }
             }
             if ($state -ne 'succeeded') {
                 $failures += @{id=$id;state=$state;exit_code=$job.ExitCode;stderr_log="$id.stderr"}

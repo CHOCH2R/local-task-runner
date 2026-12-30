@@ -25,10 +25,14 @@ def sample(source, root):
         assert waiting.acquire("different", {"lock/device": 1})
         waiting.release("different")
         holder.release("owner")
+        if hasattr(waiting, "waiting"):
+            later = Pool(root / "later", needs, root)
+            assert not later.acquire("new", needs)  # A late arrival tries first after release.
+            later.close()
         if hasattr(waiting, "begin_round"):
             waiting.begin_round()
-        assert waiting.acquire("next", needs)
-        waiting.release("next")
+        assert waiting.acquire("0", needs)  # The oldest waiting task has priority.
+        waiting.release("0")
         print(json.dumps(dict(width=width, seconds=seconds)))
 
 

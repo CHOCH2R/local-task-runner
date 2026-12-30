@@ -8,31 +8,21 @@ import tempfile
 
 START = b"<!-- LTR_START -->"
 END = b"<!-- LTR_END -->"
-RECOVERY = b"""
-  In terminals add --format json after the command, before -- PROGRAM.
-  If delivery is uncertain, use ltr recover BATCH first. Resume event waits with wait_any.
-  Rejoin whole batches with ltr run BATCH --brief only when ready to acknowledge all results."""
+TRIGGERS = b"""- Use local-task-runner on Windows for local GPU work, shared quotas, recovery, artifact gates,
+  or training, builds and simulations expected to take 3+ minutes. Skip simple commands and remote compute."""
 RULES = {
-    "codex": b"""- Keep simple Windows jobs in one shell call. Continue the same session ID without model polling.
-  Use the local-task-runner skill for recovery, quotas, process trees or gates.
-  Use ltr exec BATCH -- PROGRAM or ltr run BATCH PLAN --brief. Keep the call alive.
-  LTR cannot resume an ended turn. Use a new ID for retests.""" + RECOVERY,
-    "antigravity": b"""- Prefer native background tasks with completion notifications for ordinary work.
-  Use local-task-runner for DAGs, quotas, process cleanup, evidence or recovery.
-  Background the entire ltr exec BATCH -- PROGRAM or ltr run BATCH PLAN --brief.
-  Use a short initial wait and await notification. Avoid submit and client --timeout on ephemeral hosts.""" + RECOVERY,
-    "claude": b"""- Prefer native shell tasks for simple work. Use local-task-runner for Windows
-  dependencies, quotas, receipts or recovery. Use background completion events
-  when available, otherwise one blocking ltr run BATCH PLAN --brief. Confirm outcomes.""" + RECOVERY,
+    "codex": TRIGGERS + b"\n  Keep the full call alive. Continue the same shell session without model polling.",
+    "antigravity": TRIGGERS + b"\n  Run the full LTR call as one native background task and await completion notification.",
+    "claude": TRIGGERS + b"\n  Keep the full LTR call in one native shell task and await completion.",
 }
 HOSTS = tuple(RULES)
 FILES = dict(codex="AGENTS.md", antigravity="GEMINI.md", claude="CLAUDE.md")
 CREATED = b"<!-- LTR_CREATED -->\n"
 SEPARATOR = b"<!-- LTR_JOIN -->"
 MANUAL = re.compile(
-    rb"(?<![/\\])\blocal-task-runner\b(?![/\\])|\b(?:ltr\.(?:cmd|exe)|(?-i:ltr)|ltr(?=[ \t]+(?:--|exec|run|submit|wait_any|cancel|recover|collect)\b))[ \t]+(?:--[\w-]+|exec|run|submit|wait_any|collect|"
+    rb"(?<![/\\])\blocal-task-runner\b(?![/\\])|\b(?:ltr\.(?:cmd|exe)|(?-i:ltr)|ltr(?=[ \t]+(?:--|go|exec|run|submit|wait_any|cancel|recover|collect)\b))[ \t]+(?:--[\w-]+|exec|run|submit|wait_any|collect|"
     rb"cancel|summary|recover|validate(?:-result)?|logs|list|stats|gain|usage|prune|audit|export|"
-    rb"handoff|reconcile|schema|explain|normalize|host|query|init)\b", re.I)
+    rb"handoff|reconcile|schema|explain|normalize|host|query|init|inspect|compare|storage|archive|resources|capabilities|go|ps|seal|events)\b", re.I)
 
 
 def mkdir(path, rollback):

@@ -1,5 +1,34 @@
 # Changelog
 
+## [1.4.1] - 2026-12-30
+
+### Added
+
+- Start local experiments with `go`, optional automatic IDs, a cooperative GPU lock and advisory silence warnings. Use `ps` for current work and `events` for independent JSON Lines subscribers.
+- Validate, run and verify receipts in one call with `--audit`. Record the execution kernel digest and contract versions.
+- Resume verified worker shards under a fresh batch ID. Recompute missing or changed shards and their dependents.
+- Check project closure with `seal` and verify the saved file manifest later. Usage counters live outside new batch directories. Queries leave existing batch files unchanged.
+- Use `exec --exclusive`, `--resource` and `--queue-timeout` to share capacity across projects. Inspect contention with `resources` and defer launches with `min_free_mb`.
+- Reserve estimated memory with `--reserve-memory-mb` and opt out of runtime deadlines with `--no-task-timeout`. A separate `inspect --notify-after` observer can finish without stopping or collecting the worker.
+- Reuse plans with `--param` and `--matrix`. Bind SHA256SUMS manifests and their members with `input_manifests`.
+- Check recorded outcomes, runtime versions and input changes with `inspect`. Compare metrics from successful and failed experiments with `compare` and export ranked rows to CSV.
+- Measure project storage, archive verified logs and snapshots, preview project-scoped log retention and verify relocated evidence with `--map-root`.
+
+### Changed
+
+- A valid negative report now yields `check_failed`. Missing fields and malformed reports remain `invalid_result`. Preserve bounded rejected bytes, failure reasons and recorded metrics.
+- Resume pending strict audits and silence monitoring on rejoin. Observe future events with `events --live --once` and select a task with `--task`.
+- Seal selected batches, extend verified manifests and explicitly document a failed attempt with its repair. Compare fixed experimental conditions and baseline input identities.
+- Protect generated inputs during consumption, preserve queue priority across changing bottlenecks and reject overlapping matrix outputs. Apply Windows path aliases consistently during relocation.
+- Begin bounded cleanup on worker timeout and preserve confirmed root exit evidence even when tree cleanup fails.
+- Summaries distinguish business acceptance from process exit and artifact checks. A single task can report failed checks and numeric metrics directly.
+- Reuse shared static input bindings within one submission and skip unrelated task data when scanning project history. Every worker still checks its inputs at launch.
+- Host skills load experiment and recovery details on demand.
+
+### Upgrade
+
+Run `.\install.cmd` from the new release with your existing installation root. Keep all supervisors sharing a resource directory on the same version for queue ordering. Existing batches retain their original identity and receipts.
+
 ## [1.4.0] - 2026-12-30
 
 ### Added
@@ -90,6 +119,7 @@ See [measured outcomes and limitations](VALIDATION.md) including the agent plann
 - Declare a matching host or group limit for `cpu_slots`. Previously this request could have no effect. Remove duplicate input aliases and resolve collisions between artifacts, reports and checkpoints before submitting.
 - Rejoin existing work without the plan file. A fresh execution needs a fresh batch ID. Use strict audit for evidence coverage and check task outcomes separately.
 
+[1.4.1]: https://github.com/CHOCH2R/ltr/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/CHOCH2R/ltr/compare/v1.3.4...v1.4.0
 [1.3.4]: https://github.com/CHOCH2R/ltr/compare/v1.3.2...v1.3.4
 [1.3.2]: https://github.com/CHOCH2R/ltr/compare/v1.3.1...v1.3.2

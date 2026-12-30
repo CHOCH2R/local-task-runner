@@ -47,7 +47,7 @@ def policy(root, unique_fields):
             raise ValueError("shared resource directory requires limits.json") from None
         return {}
     if not isinstance(settings, dict) or settings.keys() - {"memory_mb", "parallel", "cpu_slots",
-                                                            "groups", "resources"}:
+                                                            "groups", "resources", "min_free_mb"}:
         raise ValueError("invalid limits.json")
     limits = {}
     for field in ("groups", "resources"):
@@ -64,8 +64,12 @@ def policy(root, unique_fields):
     return limits
 
 
+def reservation(task):
+    return task["reserve_memory_mb"] if "reserve_memory_mb" in task else task["memory_mb"]
+
+
 def demand(task, group, limits):
-    amounts = {"parallel": 1, "memory_mb": task["memory_mb"],
+    amounts = {"parallel": 1, "memory_mb": reservation(task),
                "cpu_slots": units(task.get("cpu_slots", 1))}
     configured = limits is not None
     limits = limits or {}
@@ -115,6 +119,9 @@ def output_locks(task):
         full = (Path(task["cwd"]) / path).resolve()
         key = hashlib.sha256(os.path.normcase(output_identity(full)).encode()).hexdigest()
         locks["output/" + key] = 1
+    for path in task.get("_generated", {}):
+        key = hashlib.sha256(os.path.normcase(output_identity(Path(path))).encode()).hexdigest()
+        locks["reader/" + key] = 1
     return locks
 
 
@@ -128,6 +135,65 @@ def resource_root(home):
     return root.resolve()
 
 
+def available_mb():
+    import ctypes
+    # MEMORYSTATUSEX: two DWORDs followed by eight-byte counters.
+    status = (ctypes.c_uint64 * 8)()
+    status[0] = ctypes.sizeof(status)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        raise ctypes.WinError()
+    return status[2] // winjob.MIB
+
+
+def resources(home, unique_fields, process=None):
+    """A read-only snapshot. Uncoordinated process observations cannot grant a lease."""
+    from token_meter import database_uri
+    root = resource_root(home)
+    limits = policy(root, unique_fields)
+    path = root / "reservations.db"
+    used, waiting = Counter(), Counter()
+    queue, holders = [], []
+    if path.exists():
+        with closing(sqlite3.connect(database_uri(path), uri=True, timeout=3)) as db:
+            db.execute("BEGIN")
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master")}
+            for table, rows in (("lease", holders), ("waiter", queue)):
+                if table not in tables:
+                    continue
+                for pid, born, raw in db.execute(f"SELECT pid,born,demand FROM {table} ORDER BY rowid"):
+                    try:
+                        if winjob.identity(pid) != born:
+                            continue
+                        alive = True
+                    except PermissionError:
+                        alive = None
+                    demand = json.loads(raw)
+                    visible = {k: v for k, v in demand.items() if not k.startswith(("output/", "reader/", "cwd/"))}
+                    if table == "lease":
+                        used.update(visible)
+                    else:
+                        waiting.update(visible.keys())
+                    if visible:
+                        entry = dict(pid=pid, alive=alive, demand=visible)
+                        if table == "waiter":
+                            entry["position"] = waiting[next(iter(visible))]
+                        rows.append(entry)
+    result = dict(root=str(root), available_mb=available_mb(), min_free_mb=limits.pop("min_free_mb", 0),
+                  resources={k: dict(capacity=limits.get(k, 1), used=used[k], waiting=waiting[k])
+                             for k in sorted(limits.keys() | used.keys() | waiting.keys())},
+                  holders=holders, queue=queue)
+    if process:
+        import csv
+        import subprocess
+        if not re.fullmatch(r"[a-zA-Z0-9_.-]+\.exe", process, re.I):
+            raise ValueError("use a process image name such as vivado.exe")
+        raw = subprocess.check_output([Path(os.environ["SystemRoot"]) / "System32/tasklist.exe",
+                                       "/fi", "imagename eq " + process, "/fo", "csv", "/nh"], timeout=10)
+        result["observed_pids"] = [int(r[1]) for r in csv.reader(raw.decode("mbcs", "replace").splitlines())
+                                   if len(r) > 1 and r[0].lower() == process.lower()]
+    return result
+
+
 class Pool:
     """All dimensions are claimed in one transaction. Never hold it while launching."""
     def __init__(self, folder, limits, root=None):
@@ -139,6 +205,8 @@ class Pool:
         self.pid = os.getpid()
         self.born = winjob.identity(self.pid)
         self.held = set()
+        self.waiting = {}
+        self.reasons = {}
         self.retired = set()
         self.contended = False
         self.capacity_wait = None
@@ -154,19 +222,25 @@ class Pool:
         """Reuse capacity denials only within this dispatch pass."""
         self.contended = False
         self.capacity_wait = {}
+        self.reasons.clear()
 
     def acquire(self, key, needs):
         if not needs:
             return True
-        if self.contended:
+        if self.contended or key in self.retired:
+            self.reasons[key] = "coordination_busy"
             return False
-        if self.capacity_wait and any(n > self.capacity_wait.get(k, n) for k, n in needs.items()):
-            return False
+        if self.capacity_wait and key not in self.waiting:
+            for k, n in needs.items():
+                if n > self.capacity_wait.get(k, n):
+                    self.reasons[key] = k
+                    return False
         try:
             return self._reserve(key, needs)
         except sqlite3.OperationalError as exc:
             if not contention(exc):
                 raise
+            self.reasons[key] = "coordination_busy"
             self.contended = True
             return False
 
@@ -196,6 +270,9 @@ class Pool:
             return False
 
     def close(self):
+        if self.waiting:
+            self.retired.update(self.waiting)
+            self.retry_releases()
         if self.changed:
             winjob.close(self.changed)
             self.changed = None
@@ -213,23 +290,6 @@ class Pool:
             db.execute("""CREATE TABLE IF NOT EXISTS lease (
                 batch TEXT, task TEXT, pid INTEGER, born INTEGER, demand TEXT,
                 PRIMARY KEY(batch, task))""")
-            used = Counter()
-            alive = {}
-            for batch, pid, born, request in list(db.execute("SELECT batch,pid,born,demand FROM lease")):
-                owner = batch, pid, born
-                if owner not in alive:
-                    alive[owner] = self._alive(*owner)
-                    if not alive[owner]:
-                        db.execute("DELETE FROM lease WHERE batch=? AND pid=? AND born=?", owner)
-                if alive[owner]:
-                    used.update(json.loads(request))
-            for k, n in needs.items():
-                available = self.limits.get(k, 1) - used[k]
-                if n > available:
-                    # Other tasks may need the same scarce slot but different outputs.
-                    if self.capacity_wait is not None:
-                        self.capacity_wait[k] = available
-                    return False
             if self.lock is None:
                 for attempt in range(4):
                     try:
@@ -239,8 +299,55 @@ class Pool:
                         if attempt == 3:
                             raise
                         self.batch = "v2-" + os.urandom(16).hex()
+            db.execute("""CREATE TABLE IF NOT EXISTS waiter (
+                batch TEXT, task TEXT, pid INTEGER, born INTEGER, demand TEXT,
+                PRIMARY KEY(batch, task))""")
+            used, ahead, alive = Counter(), set(), {}
+            token = self._task(key)
+            # A ticket protects the scarce dimension only. Unrelated work
+            # stays runnable and queued clients never consume a reservation.
+            for table in ("lease", "waiter"):
+                for batch, task, pid, born, request in list(db.execute(
+                        f"SELECT batch,task,pid,born,demand FROM {table} ORDER BY rowid")):
+                    owner = batch, pid, born
+                    if owner not in alive:
+                        alive[owner] = self._alive(*owner)
+                    if not alive[owner]:
+                        db.execute(f"DELETE FROM {table} WHERE batch=? AND task=?", (batch, task))
+                    elif table == "lease":
+                        used.update(json.loads(request))
+                    elif batch == self.batch and task == token:
+                        break
+                    else:
+                        ahead.update(json.loads(request))
+            for k, n in needs.items():
+                if k.startswith("reader/"):
+                    writer = "output/" + k[7:]
+                    available = int(not used[writer] and writer not in ahead)
+                elif k.startswith("output/") and (used["reader/" + k[7:]] or "reader/" + k[7:] in ahead):
+                    available = 0
+                else:
+                    available = 0 if k in ahead else self.limits.get(k, 1) - used[k]
+                if n > available:
+                    if self.capacity_wait is not None:
+                        self.capacity_wait[k] = available
+                    self.reasons[key] = k
+                    # Keep the ticket and priority on previously scarce resources
+                    # when another dimension becomes the bottleneck.
+                    ticket = self.waiting.get(key, {})
+                    if k not in ticket:
+                        ticket = {**ticket, k: n}
+                        db.execute("""INSERT INTO waiter VALUES (?,?,?,?,?)
+                                      ON CONFLICT(batch,task) DO UPDATE SET demand=excluded.demand""",
+                                   (self.batch, token, self.pid, self.born, json.dumps(ticket)))
+                        db.commit()
+                        self.waiting[key] = ticket
+                    return False
+            if key in self.waiting:
+                db.execute("DELETE FROM waiter WHERE batch=? AND task=?", (self.batch, token))
             db.execute("INSERT INTO lease VALUES (?,?,?,?,?)",
                        (self.batch, self._task(key), self.pid, self.born, json.dumps(needs)))
+        self.waiting.pop(key, None)
         self.held.add(key)
         return True
 
@@ -248,7 +355,7 @@ class Pool:
         return hashlib.sha256((self.batch + key).encode()).hexdigest()
 
     def release(self, key):
-        if key in self.held:
+        if key in self.held or key in self.waiting:
             if self.capacity_wait:
                 self.capacity_wait.clear()
             self.retired.add(key)
@@ -260,17 +367,20 @@ class Pool:
         try:
             local_file(self.path)
             with closing(sqlite3.connect(self.path, timeout=0.05)) as db, db:
-                db.executemany("DELETE FROM lease WHERE batch=? AND task=? AND pid=? AND born=?",
-                               [(self.batch, self._task(k), self.pid, self.born) for k in self.retired])
+                for table in ("lease", "waiter"):
+                    db.executemany(f"DELETE FROM {table} WHERE batch=? AND task=? AND pid=? AND born=?",
+                                   [(self.batch, self._task(k), self.pid, self.born) for k in self.retired])
         except sqlite3.OperationalError as exc:
             if not contention(exc):
                 raise
             return  # Still reserved. On supervisor exit, the next claimant reaps it.
+        for key in self.retired:
+            self.waiting.pop(key, None)
         self.held.difference_update(self.retired)
         self.retired.clear()
         if self.changed:
             winjob.signal(self.changed)
-        if not self.held:
+        if not self.held and not self.waiting:
             self._unlock()
 
 

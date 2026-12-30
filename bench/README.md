@@ -1,8 +1,17 @@
 # Local workflow comparison
 
+## Experiment ranking
+
+Use a separate v1.4.0 checkout for `--baseline`. Run both commands in a private NTFS workspace. They generate 128 real tasks with 137 shared inputs each. Each method must recover the same ordered IDs and metric values. The mixed run rejects half of the timing checks and includes those metrics. The earlier `summary --results` only returns reports for successful tasks, so it participates in the all-pass run.
+
+```powershell
+python -I -B -S bench/ranking.py --baseline E:\bench\v140 --work-dir E:\bench
+python -I -B -S bench/ranking.py --baseline E:\bench\v140 --work-dir E:\bench --mixed
+```
+
 ## Installed CLI startup
 
-Run `python -S -B bench/startup.py --baseline E:\bench\before --work-dir E:\bench` with the source tree at [78ad67b](https://github.com/CHOCH2R/ltr/commit/78ad67b4e63a91ad1cde22f47d5b4d43924fd987). Both sides use real installer payloads under a temporary directory. No user registry or host profiles are changed. Side 0 is the baseline. Side 1 is the current checkout.
+Run `python -S -B bench/startup.py --baseline E:\bench\before --work-dir E:\bench` with the source tree at [78ad67b](https://github.com/CHOCH2R/ltr/commit/78ad67b4e63a91ad1cde22f47d5b4d43924fd987). Both sides use real installer payloads under a temporary directory. No user registry or host profiles are changed. Side 0 is the baseline. Side 1 is the current checkout. For the historical v1.4.0 measurements, run the driver from the v1.4.0 tag against the same baseline. The current driver checks the additional plan fields explicitly and compares each launcher against its own diagnostics.
 
 The first eight scenarios time one invocation of `bin\ltr.exe` per sample, with five alternating pairs. The last compares 256 separate `validate-result` calls to a single `query` stream over the same independent reports, with three alternating pairs. Sixteen failed checks per pass must be identified at the correct positions. The driver compares response data including errors. Use `--reports 16` for a short smoke test. The script keeps its workspace and `results.jsonl`. The stream measurement includes process startup and JSON handling.
 
@@ -33,10 +42,10 @@ The following opt-in trial consumes **three paid Codex sessions** by default, on
 python -S -B bench/choice.py --live --case reject --work-dir E:\bench
 ```
 
-For a matched planning comparison, use the same driver for both checkouts. Each command below consumes one session. Repeat three times per condition. Use a trusted source export of `bccdcbe` for the original payload.
+For a matched planning comparison, use the same driver for both checkouts. Each command below consumes one session. Repeat three times per condition. Use a trusted source export of `bccdcbe` for the original payload. Select the expected false-check state before each trial. The scorer accepts only that state.
 
 ```powershell
-python -S -B bench/choice.py --live --arm ltr --source E:\bench\bccdcbe --work-dir E:\bench
+python -S -B bench/choice.py --live --arm ltr --rejection-state invalid_result --source E:\bench\bccdcbe --work-dir E:\bench
 python -S -B bench/choice.py --live --arm ltr --work-dir E:\bench
 ```
 
@@ -93,7 +102,7 @@ The pipeline runs real compression, decompression, validation and aggregation on
 | `w4` | Combine both validated outputs. | For shard size `n`, expect `2n` records and sum `n(2n−1)`. |
 | `w5` | Write the publication record. | Verify the record and diagnostic, then check the agent reported the exact count and sum. |
 
-In `reject` the second shard repeats the preceding row at zero-based index 6,000,000. The file has the expected row count. The validator exits **0** and writes a false required check. The correct outcome is `w3 invalid_result`. Both downstream tasks must be blocked without starting or creating output. The other validator must succeed. The agent must read the diagnostic and report the affected row.
+In `reject` the second shard repeats the preceding row at zero-based index 6,000,000. The file has the expected row count. The validator exits **0** and writes a false required check. The expected outcome is `w3 check_failed`. Historical runs recorded this as `w3 invalid_result`. Both downstream tasks must be blocked without starting or creating output. The other validator must succeed. The agent must read the diagnostic and report the affected row.
 
 The driver rotates the three interfaces separately for each case. Within a cell, publication of the runner reply precedes independent scoring. The model receives the same diagnostic access in each arm. Per-worker timeouts are 300 seconds, the outer workload limit is 600 seconds, and the session wait has an 840-second budget. A host timeout or invalid response is a failed attempt. The first invalid live cell, missing usage, a launch failure or a driver exception can stop a series. Keep partial rows and private logs.
 

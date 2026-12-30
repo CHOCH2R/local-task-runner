@@ -98,7 +98,7 @@ def scan(folders, read_batch, skipped, cutoff=None, unknown=None, *, explicit=Fa
 # Deletion requires positive evidence. New terminal states default to retention.
 PRUNABLE = frozenset({
     "succeeded", "failed", "needs_input", "blocked", "cancelled", "timeout",
-    "queue_timeout", "invalid_result", "invalid_artifact", "disk_limit", "log_limit",
+    "queue_timeout", "check_failed", "invalid_result", "invalid_artifact", "disk_limit", "log_limit",
     "launch_error", "input_changed", "invalid_checkpoint",
 })
 
@@ -174,7 +174,7 @@ def prune_stream(db, path, key, dry_run, skipped):
         return info.st_size if info else None
 
 
-def prune_logs(folder, batch, tasks, cutoff, dry_run, skipped):
+def prune_logs(folder, batch, tasks, cutoff, dry_run, skipped, details=None):
     if (batch["active"] or batch["uncollected"] or batch["state"] == "interrupted"
             or batch["temp_unverified"]):
         skipped["protected"] += 1
@@ -191,13 +191,17 @@ def prune_logs(folder, batch, tasks, cutoff, dry_run, skipped):
     if max(batch["started"], batch["ended"], *(t[k] or 0 for t in tasks for k in ("received", "consumed"))) >= cutoff:
         skipped["recent"] += 1
         return 0, 0
-    meter = folder / "gain.db"
+    try:
+        meter = meter_path(folder)
+    except OSError:
+        skipped["unreadable_meter"] += 1
+        return 0, 0
     if os.path.lexists(meter):
         try:
             if linked(meter) or meter.lstat().st_nlink != 1:
                 raise ValueError("invalid meter")
             with closing(sqlite3.connect(database_uri(meter), uri=True, timeout=3)) as db:
-                if meter_encoding(db) and not os.path.lexists(folder / "gain.incomplete"):
+                if meter_encoding(db) and not os.path.lexists(meter.with_suffix(".incomplete")):
                     pending = {r[0] for r in db.execute("SELECT id FROM output WHERE tokens IS NULL AND reason IS NULL")}
                     if any(t["id"] in pending and "stdout_bytes" in t for t in tasks):
                         skipped["uncounted_logs"] += 1
@@ -220,15 +224,52 @@ def prune_logs(folder, batch, tasks, cutoff, dry_run, skipped):
                     if amount is not None:
                         files += 1
                         size += amount
+                        if details is not None:
+                            details.append(dict(batch=batch["batch"], task=task["id"], stream=side, bytes=amount))
     except (OSError, sqlite3.Error):
         skipped["io_error"] += 1
     return files, size
 
 
+def meter_path(folder, *, create=False):
+    """New meters live outside the evidence tree. Historical meters stay frozen."""
+    legacy = folder / "gain.db"
+    root = folder.parent / ".usage"
+    if create:
+        root.mkdir(exist_ok=True)
+    if os.path.lexists(root) and (linked(root) or not root.is_dir()):
+        raise OSError("invalid usage directory")
+    path = root / (folder.name + ".db")
+    if not create and (os.path.lexists(folder / "gain.incomplete") or
+                       (not os.path.lexists(path) and os.path.lexists(legacy))):
+        return legacy
+    return path
+
+
+def cache_meter(folder):
+    """Explicit --cache-counts can upgrade a frozen meter outside the batch."""
+    import tempfile
+    source = meter_path(folder)
+    if source.parent != folder:
+        return source
+    if linked(source) or source.lstat().st_nlink != 1:
+        raise OSError("invalid legacy meter")
+    path = meter_path(folder, create=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        copy = Path(tmp) / "meter.db"
+        with closing(sqlite3.connect(database_uri(source), uri=True)) as old, closing(sqlite3.connect(copy)) as new:
+            old.backup(new)
+        try:
+            copy.rename(path)
+        except FileExistsError:
+            pass  # A concurrent cache request published its snapshot first.
+    return path
+
+
 def meter_warning(folder):
     # Don't let telemetry errors roll back an authorized submission or its acknowledgement.
     try:
-        (folder / "gain.incomplete").touch(exist_ok=False)
+        meter_path(folder, create=True).with_suffix(".incomplete").touch(exist_ok=False)
     except FileExistsError:
         return
     except OSError:
@@ -247,7 +288,7 @@ def meter_encoding(db):
 
 
 def check_encoding(folder, encoding):
-    path = folder / "gain.db"
+    path = meter_path(folder)
     if os.path.lexists(path):
         info = path.lstat()
         if (stat.S_ISREG(info.st_mode) and info.st_nlink == 1
@@ -260,9 +301,9 @@ def check_encoding(folder, encoding):
 
 def start_meter(folder, tasks, encoding=None):
     # Independent from state.db so recovery still works during a reserved write.
-    path = folder / "gain.db"
     programs = {t["id"]: Path(t["argv"][0]).name.lower() for t in tasks}
     try:
+        path = meter_path(folder, create=True)
         if os.path.lexists(path):
             # A lost submitter may have committed the meter but not the owner.
             # Reuse only an empty matching meter. Never rewrite another file.
@@ -288,8 +329,10 @@ def start_meter(folder, tasks, encoding=None):
 
 
 def record_usage(folder, command, line, wait_ms):
-    path = folder / "gain.db"
-    if os.path.lexists(folder / "gain.incomplete") or not os.path.lexists(path):
+    if os.getenv("LTR_NO_METER") == "1":
+        return
+    path = meter_path(folder)
+    if path.parent == folder or os.path.lexists(path.with_suffix(".incomplete")) or not os.path.lexists(path):
         return  # Older or incomplete batches have no complete baseline.
     info = path.lstat()
     if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
@@ -387,8 +430,9 @@ def count_pending(group, encoding, persist, skipped):
             for key in keys:
                 outputs[key] = (outputs[key][0], *counts.get(key, (None, reason)))
             if persist and counts:
-                path = root / batch / "gain.db"
                 try:
+                    folder = root / batch
+                    path = cache_meter(folder)
                     if linked(path) or path.lstat().st_nlink != 1:
                         raise OSError("invalid meter")
                     with closing(sqlite3.connect(database_uri(path, "rw"), uri=True, timeout=3)) as db, db:
@@ -404,10 +448,10 @@ def count_pending(group, encoding, persist, skipped):
 
 def read_meter(folder, batch, rows, args):
     """Read one matching meter. The aggregator alone updates totals and token caches."""
-    path = folder / "gain.db"
     encoding = args.encoding
     try:
-        incomplete = os.path.lexists(folder / "gain.incomplete")
+        path = meter_path(folder)
+        incomplete = os.path.lexists(path.with_suffix(".incomplete"))
         if incomplete or not path.is_file() or linked(path) or path.lstat().st_nlink != 1:
             return dict(meter_error="incomplete" if incomplete else "unmetered")
         with closing(sqlite3.connect(database_uri(path), uri=True, timeout=3)) as db:
@@ -609,8 +653,8 @@ def report_batches(root, args, read_batch, skipped, pending, cutoff):
                                           explicit=bool(batch), pending=registering):
             if args.project and summary["project"] != args.project:
                 continue
-            if args.command == "list":
-                if args.active and not summary["active"]:
+            if args.command in ("list", "ps"):
+                if getattr(args, "active", False) and not summary["active"]:
                     continue
                 rows = None
             elif args.command == "gain":
@@ -644,13 +688,18 @@ def history(root, args, read_batch):
     since = getattr(args, "since", None)
     cutoff = time.time() - since if since is not None else None
     if args.command == "prune":
-        batches = inventory(root, read_batch, skipped)
+        batches = inventory(root, partial(read_batch, project=args.project), skipped)
     else:
-        reader = partial(read_batch, report=args.command)
+        reader = partial(read_batch, report=args.command, project=args.project)
         batches = report_batches(root, args, reader, skipped, pending, cutoff)
-    if args.command == "list":
+    if args.command in ("list", "ps"):
         items = [batch for _, batch, _ in batches]
         items.sort(key=lambda b: (b["started"] or 0, b["batch"]), reverse=True)
+        if args.command == "ps":
+            active = [b for b in items if b["active"]]
+            recent = [b for b in items if not b["active"]][:args.limit]
+            return dict(active=len(active), total=len(items), batches=active + recent,
+                        skipped=skipped, pending_registration=sorted(pending))
         result = dict(batches=items[:args.limit], total=len(items), skipped=skipped)
         if pending:
             result["pending_registration"] = sorted(pending)[:args.limit]
@@ -661,11 +710,18 @@ def history(root, args, read_batch):
         cutoff = time.time() - args.older_than
         dry_run = args.dry_run or not args.logs_only
         files = size = 0
+        details = [] if args.details else None
         for folder, batch, tasks in batches:
-            count, amount = prune_logs(folder, batch, tasks, cutoff, dry_run, skipped)
+            if args.project and batch["project"] != args.project:
+                continue
+            if args.successful_only and batch["state"] != "succeeded":
+                skipped["retained_non_success"] += 1
+                continue
+            count, amount = prune_logs(folder, batch, tasks, cutoff, dry_run, skipped, details)
             files += count
             size += amount
-        return dict(dry_run=dry_run, files=files, bytes=size, skipped=skipped)
+        return dict(dry_run=dry_run, files=files, bytes=size, skipped=skipped,
+                    **({"logs": details} if details is not None else {}))
 
     states, counts, totals = Counter(), Counter(), Counter()
     peak = 0

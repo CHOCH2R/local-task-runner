@@ -2,6 +2,23 @@
 
 [English guide](README.md) · [中文指南](docs/README.zh-CN.md) · [v1.1.0](https://github.com/CHOCH2R/ltr/releases/tag/v1.1.0)
 
+## Ranking saved results on Windows
+
+[Reproduction](bench/README.md#experiment-ranking) · [21 measurements](bench/results/ranking.jsonl). Median seconds over three runs on Windows with Python 3.11.9, including source CLI startup, JSON decoding and ranking. Each row recovers all 128 metric values in the same order. The ledger holds one project and one batch. Worker execution is excluded.
+
+| Workflow | 128 passing | 64 passing, 64 rejected |
+|---|---:|---:|
+| v1.4.0 individual `recover --results` calls | 31.346 | 31.111 |
+| v1.4.0 `query` stream of recoveries | 2.321 | 2.166 |
+| v1.4.0 `summary --results` | 0.245 | Omits rejected reports |
+| v1.4.1 `compare` | 0.255 | 0.218 |
+
+For the mixed batch, ranking was about 143× faster than 128 separate recoveries and about 10× faster than streaming them. The JSON response was 19,069 bytes versus 1,533,215 bytes for the detailed recoveries. For an all-pass batch, one summary was slightly faster and smaller than the ranking report. The detailed commands include file hashes that ranking does not need. Project scans also depend on the number of local ledgers.
+
+## Shared slot admission
+
+The [capacity driver](bench/capacity.py) submits 32, 128 or 256 identical requests in one pass against a busy slot. The first denial now persists a queue ticket to give earlier waiters precedence. At 256 requests, the median pass took 12.63 ms with tickets versus 1.27 ms on v1.4.0. Unchanged tickets need no new write on subsequent passes. [Three alternating pairs](bench/results/admission141.jsonl) per width, with side 0 denoting v1.4.0.
+
 ## Installed CLI startup and streamed queries
 
 On Windows x64 with CPython 3.11.9, we compared [78ad67b](https://github.com/CHOCH2R/ltr/commit/78ad67b4e63a91ad1cde22f47d5b4d43924fd987) and [39c4ad1](https://github.com/CHOCH2R/ltr/commit/39c4ad1dc0ccfe0561d126b32192ba2c6d9490b4) using separate installations of `bin\ltr.exe`. [Driver](bench/startup.py) · [Reproduction steps](bench/README.md) · [86 observations](bench/results/startup.jsonl)

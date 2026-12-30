@@ -64,6 +64,7 @@ def logs(folder, args, task):
                     raw[skip:].decode(encoding)
                 except UnicodeDecodeError as exc:
                     if exc.start >= 4:
+                        raw = raw[skip:]
                         break
                 else:
                     raw = raw[skip:]

@@ -188,6 +188,9 @@ class Job:
         self.termination_reason = None
         env.update(TEMP=str(self.tmp), TMP=str(self.tmp), TMPDIR=str(self.tmp),
                    LTR_CANCEL_FILE=str(self.cancel_file))
+        env.pop("LTR_SHARDS", None)
+        if "shards" in task:
+            env["LTR_SHARDS"] = str(folder / "shards")
         env.pop("LTR_RESULT_FILE", None)
         env.pop("LTR_REQUIRED_CHECKS", None)
         if "result" in task:
@@ -202,9 +205,11 @@ class Job:
         self.port = None
         self.readers = []
         self.logs = {}
+        self.last_output_tick = 0
         self.overflow = overflow
         self.problem = None
         self.deadline = None
+        self.cleanup_started = None
         self.reason = None
         self.process = None
         self.guard = self.stop = self.guard_error = None
@@ -213,7 +218,10 @@ class Job:
             self.tmp.mkdir()
             created_tmp = True
             self.job = check(create_job(None, None))
-            limits = Limits(flags=0x2000 | 0x200 | 0x400, job_memory=task["memory_mb"] * MIB)
+            limits = Limits(flags=0x2000 | 0x400)
+            if "memory_mb" in task:
+                limits.flags |= 0x200
+                limits.job_memory = task["memory_mb"] * MIB
             check(set_job(self.job, 9, c.byref(limits), c.sizeof(limits)))
             self.port = check(create_port(-1, None, 0, 1))
             association = CompletionPort(1, self.port)
@@ -241,8 +249,8 @@ class Job:
                 try:
                     self.created = creation_time(pi.process)
                     self.stop = check(create_event(None, False, False, None))
-                    self.guard = threading.Thread(target=self.watch_tree, daemon=True,
-                                                  args=(self.started + task["timeout"],))
+                    deadline = math.inf if task["timeout"] is None else self.started + task["timeout"]
+                    self.guard = threading.Thread(target=self.watch_tree, daemon=True, args=(deadline,))
                     self.guard.start()
                 except (RuntimeError, OSError) as exc:
                     # Closing the job reaps its tree, but user code may already have run.
@@ -279,6 +287,7 @@ class Job:
         try:
             with os.fdopen(fd, "rb", buffering=0) as source, path.open("xb") as out:
                 while chunk := source.read(65536):
+                    self.last_output_tick = time.monotonic()
                     self.logs[path.stem + "_last_output"] = time.time()
                     if total < 2:
                         header += chunk[:2 - total]
@@ -356,7 +365,8 @@ class Job:
             while True:
                 end = min(deadline, self.grace_until or deadline)
                 remaining = max(0, end - time.monotonic())
-                signalled = wait([self.process, self.stop], min(INFINITE - 1, math.ceil(remaining * 1000)))
+                timeout = INFINITE if math.isinf(remaining) else min(INFINITE - 1, math.ceil(remaining * 1000))
+                signalled = wait([self.process, self.stop], timeout)
                 if signalled:
                     if wait([self.process], 0):
                         grace = self.grace_until
@@ -370,7 +380,8 @@ class Job:
                     self.reason = "timeout" if end == deadline else "cancelled"
                     self.termination_reason = self.termination_reason or self.reason
                     break
-            self.elapsed = time.monotonic() - self.started
+            self.cleanup_started = time.monotonic()
+            self.elapsed = self.cleanup_started - self.started
             check(terminate(self.job, 1))
         except OSError as exc:
             self.problem = "termination_error"
@@ -391,7 +402,23 @@ class Job:
         if self.guard_error:
             raise self.guard_error
         self.reason = self.reason or ("cancelled" if self.grace_until is not None else None)
-        self.deadline = time.monotonic() + 10
+        self.deadline = (self.cleanup_started or time.monotonic()) + 10
+
+    def exit_evidence(self):
+        """Preserve confirmed root facts even when tree cleanup cannot be certified."""
+        result = {}
+        if self.cleanup_started is not None:
+            result["seconds"] = round(self.elapsed, 3)
+        if self.termination_reason:
+            result["termination_reason"] = self.termination_reason
+        code = DWORD()
+        if wait([self.process], 0) and exit_code(self.process, c.byref(code)):
+            result["exit_code"] = code.value
+            if self.grace_until is not None:
+                voluntary = self.cooperative_exit and self.termination_reason is None
+                result["exited_during_grace"] = voluntary
+                result["graceful_exit"] = voluntary and code.value == 0
+        return result
 
     def finish(self):
         # Reap incrementally so a slow descendant cannot stall other deadlines.
@@ -402,19 +429,13 @@ class Job:
             return None
         if self.guard_error:
             raise self.guard_error
-        code = DWORD()
-        check(exit_code(self.process, c.byref(code)))
-        # Measure through the guard's observation, not delayed DB writes or pipe cleanup.
-        result = dict(tree_exited=True, exit_code=code.value, seconds=round(self.elapsed, 3), processes=stats.total,
+        result = self.exit_evidence()
+        if "exit_code" not in result:
+            raise OSError("root exit unconfirmed")
+        result.update(tree_exited=True, processes=stats.total,
                       launched=time.time() - (time.monotonic() - self.started),
                       cpu_ms=round((stats.user + stats.system) / 10000, 2),
                       peak_bytes=self.query(9, Limits).peak_job, **self.logs)
-        if self.termination_reason:
-            result["termination_reason"] = self.termination_reason
-        if self.grace_until is not None:
-            voluntary = self.cooperative_exit and self.termination_reason is None
-            result["exited_during_grace"] = voluntary
-            result["graceful_exit"] = voluntary and code.value == 0
         message, key, payload = DWORD(), SIZE(), LPVOID()
         while dequeue(self.port, c.byref(message), c.byref(key), c.byref(payload), 0):
             if message.value == 10:  # JOB_OBJECT_MSG_JOB_MEMORY_LIMIT

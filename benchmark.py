@@ -87,12 +87,16 @@ def sample(root, profile, mode, interval):
             finally:
                 db.close()
             out = execute(client, [*runner, "run", "trial"], 0)
-            out.update(measurement_scope="rejoin_client_only", state_before_rejoin=state,
+            out.update(state_before_rejoin=state,
                        supervisor_pid=json.loads(submission)["pid"], submit_response_bytes=len(submission),
                        submit_seconds=round(submit_seconds, 4))
         else:
             out = execute(client, [*runner, "run", "trial", str(spec), *flags], 0)
         summary = json.loads((client / "stdout.log").read_bytes())
+        if profile == "recovery":
+            if summary["execution"] not in ("rejoined", "replayed"):
+                raise RuntimeError("unexpected recovery source")
+            out.update(execution=summary["execution"], measurement_scope=summary["execution"] + "_client_only")
         if summary["counts"] != {"succeeded": count} or summary["collected_now"] != count:
             raise RuntimeError(f"unexpected task outcomes in {root}")
         logs = [batch / ("t-" + t["id"]) / "stdout.log" for t in tasks]
