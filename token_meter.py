@@ -7,9 +7,7 @@ from pathlib import Path
 import re
 import sqlite3
 import stat
-import subprocess
 import sys
-import threading
 
 # SHA-256 of the public vocabularies used by tiktoken_ext.openai_public.
 ENCODINGS = {
@@ -21,6 +19,9 @@ MAX_BYTES = 4 * 1024 * 1024
 
 def measure(root, encoding, line, pending):
     """Stream the reply first, then complete task counts. Never persist text."""
+    import subprocess
+    import threading
+
     if encoding not in ENCODINGS:
         yield None, None, None, "unknown_encoding"
         return

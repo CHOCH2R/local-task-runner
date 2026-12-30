@@ -4,7 +4,6 @@ import hashlib
 import math
 import msvcrt
 import os
-import subprocess
 import threading
 import time
 from contextlib import ExitStack
@@ -140,6 +139,8 @@ class QueueExpired(TimeoutError):
 def launch(job, argv, cwd, fds, environment, queue_deadline):
     # Attach the job during CreateProcess. Even a crash before it returns cannot
     # leave a child outside the job. Only the three stdio handles are inherited.
+    import subprocess
+
     handles = (HANDLE * 3)(*(msvcrt.get_osfhandle(fd) for fd in fds))
     jobs = (HANDLE * 1)(job)
     size = SIZE()

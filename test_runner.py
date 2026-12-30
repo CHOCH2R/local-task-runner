@@ -529,6 +529,22 @@ class Integration(unittest.TestCase):
                 self.assertIn("result", contract)
                 ltr.validate(json.loads(block, object_pairs_hook=ltr.unique_fields), contract)
 
+    def test_query_stream_preserves_delivery_and_isolates_errors(self):
+        self.submit([task("one", "print(123)")])
+        self.wait_for_supervisor()
+        calls = [["summary", "test", "--brief"], ["collect", "test", "one"],
+                 ["validate", "-"], ["logs", "test", "one"], ["summary", "test"]]
+        request = b"".join(json.dumps(c).encode() + b"\n" for c in calls)
+        p = subprocess.run([sys.executable, "-I", "-S", "-B", ROOT / "runner.py", "query"],
+                           cwd=self.root, env=self.env, input=request, capture_output=True, timeout=15)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        brief, denied, stdin, log, full = map(json.loads, p.stdout.splitlines())
+        self.assertEqual((brief["succeeded"], denied["line"], stdin["line"]), (1, 2, 3))
+        self.assertEqual(log["text"].strip(), "123")
+        self.assertEqual((full["total"], full["uncollected"]), (1, 1))
+        calls = self.run_cli("gain", "--batch", "test")["by_command"]
+        self.assertEqual((calls["summary"]["calls"], calls["logs"]["calls"]), (2, 1))
+
     def test_report_contract(self):
         file = self.root / "result"
         file.write_text('{"status":"success","checks":{"ok":true}}')

@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import stat
-import tempfile
 
 import winjob
 from history import inventory, linked
@@ -65,6 +64,8 @@ def encode(report):
 
 def write(path, report, *, replay=False, expected=None):
     """Publish without replacing user files, even under concurrent collectors on Windows."""
+    import tempfile
+
     raw = encode(report)
     digest = hashlib.sha256(raw).hexdigest()
     require(expected is None or expected == (digest, len(raw)), "receipt differs from ledger")

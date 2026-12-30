@@ -1,0 +1,86 @@
+{"case": "--version", "pair": 0, "side": 0, "seconds": 0.1609, "requests": 1}
+{"case": "--version", "pair": 0, "side": 1, "seconds": 0.21916, "requests": 1}
+{"case": "--version", "pair": 1, "side": 1, "seconds": 0.16794, "requests": 1}
+{"case": "--version", "pair": 1, "side": 0, "seconds": 0.20157, "requests": 1}
+{"case": "--version", "pair": 2, "side": 0, "seconds": 0.18463, "requests": 1}
+{"case": "--version", "pair": 2, "side": 1, "seconds": 0.13789, "requests": 1}
+{"case": "--version", "pair": 3, "side": 1, "seconds": 0.13229, "requests": 1}
+{"case": "--version", "pair": 3, "side": 0, "seconds": 0.16549, "requests": 1}
+{"case": "--version", "pair": 4, "side": 0, "seconds": 0.18633, "requests": 1}
+{"case": "--version", "pair": 4, "side": 1, "seconds": 0.16248, "requests": 1}
+{"case": "--home", "pair": 0, "side": 0, "seconds": 0.27955, "requests": 1}
+{"case": "--home", "pair": 0, "side": 1, "seconds": 0.20378, "requests": 1}
+{"case": "--home", "pair": 1, "side": 1, "seconds": 0.21302, "requests": 1}
+{"case": "--home", "pair": 1, "side": 0, "seconds": 0.2469, "requests": 1}
+{"case": "--home", "pair": 2, "side": 0, "seconds": 0.24917, "requests": 1}
+{"case": "--home", "pair": 2, "side": 1, "seconds": 0.26196, "requests": 1}
+{"case": "--home", "pair": 3, "side": 1, "seconds": 0.22959, "requests": 1}
+{"case": "--home", "pair": 3, "side": 0, "seconds": 0.27163, "requests": 1}
+{"case": "--home", "pair": 4, "side": 0, "seconds": 0.24122, "requests": 1}
+{"case": "--home", "pair": 4, "side": 1, "seconds": 0.18982, "requests": 1}
+{"case": "host", "pair": 0, "side": 0, "seconds": 0.41315, "requests": 1}
+{"case": "host", "pair": 0, "side": 1, "seconds": 0.39055, "requests": 1}
+{"case": "host", "pair": 1, "side": 1, "seconds": 0.3434, "requests": 1}
+{"case": "host", "pair": 1, "side": 0, "seconds": 0.49513, "requests": 1}
+{"case": "host", "pair": 2, "side": 0, "seconds": 0.4228, "requests": 1}
+{"case": "host", "pair": 2, "side": 1, "seconds": 0.33724, "requests": 1}
+{"case": "host", "pair": 3, "side": 1, "seconds": 0.38418, "requests": 1}
+{"case": "host", "pair": 3, "side": 0, "seconds": 0.46337, "requests": 1}
+{"case": "host", "pair": 4, "side": 0, "seconds": 0.49598, "requests": 1}
+{"case": "host", "pair": 4, "side": 1, "seconds": 0.36905, "requests": 1}
+{"case": "schema plan", "pair": 0, "side": 0, "seconds": 0.48241, "requests": 1}
+{"case": "schema plan", "pair": 0, "side": 1, "seconds": 0.44182, "requests": 1}
+{"case": "schema plan", "pair": 1, "side": 1, "seconds": 0.5081, "requests": 1}
+{"case": "schema plan", "pair": 1, "side": 0, "seconds": 0.68006, "requests": 1}
+{"case": "schema plan", "pair": 2, "side": 0, "seconds": 0.74314, "requests": 1}
+{"case": "schema plan", "pair": 2, "side": 1, "seconds": 0.39723, "requests": 1}
+{"case": "schema plan", "pair": 3, "side": 1, "seconds": 0.5149, "requests": 1}
+{"case": "schema plan", "pair": 3, "side": 0, "seconds": 0.60166, "requests": 1}
+{"case": "schema plan", "pair": 4, "side": 0, "seconds": 0.52556, "requests": 1}
+{"case": "schema plan", "pair": 4, "side": 1, "seconds": 0.31927, "requests": 1}
+{"case": "validate plan.json --brief", "pair": 0, "side": 0, "seconds": 0.45628, "requests": 1}
+{"case": "validate plan.json --brief", "pair": 0, "side": 1, "seconds": 0.37237, "requests": 1}
+{"case": "validate plan.json --brief", "pair": 1, "side": 1, "seconds": 0.36612, "requests": 1}
+{"case": "validate plan.json --brief", "pair": 1, "side": 0, "seconds": 0.38215, "requests": 1}
+{"case": "validate plan.json --brief", "pair": 2, "side": 0, "seconds": 0.55089, "requests": 1}
+{"case": "validate plan.json --brief", "pair": 2, "side": 1, "seconds": 0.61837, "requests": 1}
+{"case": "validate plan.json --brief", "pair": 3, "side": 1, "seconds": 0.55985, "requests": 1}
+{"case": "validate plan.json --brief", "pair": 3, "side": 0, "seconds": 0.76712, "requests": 1}
+{"case": "validate plan.json --brief", "pair": 4, "side": 0, "seconds": 0.77307, "requests": 1}
+{"case": "validate plan.json --brief", "pair": 4, "side": 1, "seconds": 0.73748, "requests": 1}
+{"case": "summary fixture --brief", "pair": 0, "side": 0, "seconds": 0.56594, "requests": 1}
+{"case": "summary fixture --brief", "pair": 0, "side": 1, "seconds": 0.50453, "requests": 1}
+{"case": "summary fixture --brief", "pair": 1, "side": 1, "seconds": 0.64065, "requests": 1}
+{"case": "summary fixture --brief", "pair": 1, "side": 0, "seconds": 1.0974, "requests": 1}
+{"case": "summary fixture --brief", "pair": 2, "side": 0, "seconds": 0.61162, "requests": 1}
+{"case": "summary fixture --brief", "pair": 2, "side": 1, "seconds": 0.61122, "requests": 1}
+{"case": "summary fixture --brief", "pair": 3, "side": 1, "seconds": 0.67721, "requests": 1}
+{"case": "summary fixture --brief", "pair": 3, "side": 0, "seconds": 0.91518, "requests": 1}
+{"case": "summary fixture --brief", "pair": 4, "side": 0, "seconds": 0.72556, "requests": 1}
+{"case": "summary fixture --brief", "pair": 4, "side": 1, "seconds": 0.49269, "requests": 1}
+{"case": "logs fixture main", "pair": 0, "side": 0, "seconds": 0.57459, "requests": 1}
+{"case": "logs fixture main", "pair": 0, "side": 1, "seconds": 0.53341, "requests": 1}
+{"case": "logs fixture main", "pair": 1, "side": 1, "seconds": 0.48609, "requests": 1}
+{"case": "logs fixture main", "pair": 1, "side": 0, "seconds": 0.56071, "requests": 1}
+{"case": "logs fixture main", "pair": 2, "side": 0, "seconds": 1.14105, "requests": 1}
+{"case": "logs fixture main", "pair": 2, "side": 1, "seconds": 0.45186, "requests": 1}
+{"case": "logs fixture main", "pair": 3, "side": 1, "seconds": 0.61363, "requests": 1}
+{"case": "logs fixture main", "pair": 3, "side": 0, "seconds": 0.96236, "requests": 1}
+{"case": "logs fixture main", "pair": 4, "side": 0, "seconds": 0.67146, "requests": 1}
+{"case": "logs fixture main", "pair": 4, "side": 1, "seconds": 0.46779, "requests": 1}
+{"case": "exec", "pair": 0, "side": 0, "seconds": 1.15686, "requests": 1}
+{"case": "exec", "pair": 0, "side": 1, "seconds": 0.92049, "requests": 1}
+{"case": "exec", "pair": 1, "side": 1, "seconds": 1.33592, "requests": 1}
+{"case": "exec", "pair": 1, "side": 0, "seconds": 1.23305, "requests": 1}
+{"case": "exec", "pair": 2, "side": 0, "seconds": 1.23829, "requests": 1}
+{"case": "exec", "pair": 2, "side": 1, "seconds": 1.01917, "requests": 1}
+{"case": "exec", "pair": 3, "side": 1, "seconds": 0.97034, "requests": 1}
+{"case": "exec", "pair": 3, "side": 0, "seconds": 0.98836, "requests": 1}
+{"case": "exec", "pair": 4, "side": 0, "seconds": 1.36411, "requests": 1}
+{"case": "exec", "pair": 4, "side": 1, "seconds": 1.21837, "requests": 1}
+{"case": "reports", "pair": 0, "side": 0, "seconds": 128.0463, "requests": 256}
+{"case": "reports", "pair": 0, "side": 1, "seconds": 0.59214, "requests": 256}
+{"case": "reports", "pair": 1, "side": 1, "seconds": 0.54903, "requests": 256}
+{"case": "reports", "pair": 1, "side": 0, "seconds": 104.05658, "requests": 256}
+{"case": "reports", "pair": 2, "side": 0, "seconds": 97.70114, "requests": 256}
+{"case": "reports", "pair": 2, "side": 1, "seconds": 0.31324, "requests": 256}

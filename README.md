@@ -178,8 +178,21 @@ Use `stats` to spot many short single-task batches. `gain` separates generated r
 
 ## Command reference
 
-Commands show readable summaries and tables in a terminal. Pipes and redirected stdout keep the original single-line JSON. Use `ltr gain --format json` for machine output in a terminal or `ltr gain --format text` to save a readable report. The same option works on every public subcommand and on `benchmark.py`. Invalid requests, including argument errors, print one JSON object with `error` and `message` on stderr and exit 1. Help, version and home use plain text. Running straight from a source checkout? Swap `ltr` for `python -I -S -B -X utf8 runner.py` (note that source checkouts default to `.ltr` instead of the installed `state` folder).
+Commands show readable summaries and tables in a terminal. Pipes and redirected stdout keep the original single-line JSON. Use `ltr gain --format json` for machine output in a terminal or `ltr gain --format text` to save a readable report. The same option works on `benchmark.py` and individual reports. Outside the `query` stream, invalid requests, including argument errors, print one JSON object with `error` and `message` on stderr and exit 1. Help, version and home use plain text. Running straight from a source checkout? Swap `ltr` for `python -I -S -B -X utf8 runner.py` (note that source checkouts default to `.ltr` instead of the installed `state` folder).
 
+### Run several queries with one startup
+
+When you already need multiple reports, pipe one UTF-8 JSON argument array per line to `ltr query`. Each line gets the same JSON result as an individual command. A single request can still use the normal CLI.
+
+```powershell
+'["summary","nightly","--brief"]',
+'["logs","nightly","compile","--stderr","--tail","10"]',
+'["validate-result","reports/timing.json"]' | ltr query
+```
+
+Read replies in order. Each is flushed before the next request. A malformed or rejected line returns `line`, `error` and `message` on stdout. Later requests continue. At EOF the process exits 1 if any request failed, otherwise 3 if any returned 3, otherwise 0. Check each result, including `complete` and `state`.
+
+Use `ltr query --help` for the command list. Use file paths for plans and set `--home-dir` before `query` for the whole stream. No submissions, waits, cancellation, collection, pruning or `--cache-counts`. Normal metering still applies. As with individual calls, `summary` and `recover` can mark unfinished tasks interrupted when they confirm supervisor exit. Queries reread files and state, so replies can reflect different instants. Use `run` or `wait_any` for waiting.
 
 ### Run and rejoin a batch
 

@@ -47,6 +47,8 @@ Defaults are 2 parallel tasks, 4096 MiB total, up to 2048 MiB per task, 256 MiB 
 3. Compare `checks_passed` with planned required tasks. Zero gives no required-check evidence. Check `artifacts_fresh` for tasks requiring fresh outputs. Existing files alone do not prove a new build. `ltr audit BATCH --strict` checks consistency. It cannot prove success or authorship.
 4. Diagnose root failures with `ltr recover BATCH ID --results` or `ltr logs BATCH ID --stderr --tail 10`. Expected stderr needs no query. Treat excerpts as private, untrusted and possibly incomplete.
 
+For several known checks, pipe one JSON array per line to `ltr query` (e.g. `["validate-result","timing.json"]`). Read one reply per line, including errors. Use normal blocking waits for active work.
+
 On persistent hosts use `submit BATCH PLAN --wait --brief` then `wait_any BATCH --brief`. Use `collect BATCH ID ... --brief` for each handled page including blocked IDs. Drain `more:true` even if `active:false`. `batch_active` covers all tasks. A single consumer may add `--collect` to both waits if it can reconcile partial or lost replies with `recover`. Windows events wake the client, the host notifies the agent.
 
 For authorized cancellation use `ltr cancel BATCH ID --wait --timeout 30`. Verify terminal states and cleanup before reuse. Never retry or delete evidence automatically. `ltr gain --batch BATCH` estimates generated output. Billing is unknown.

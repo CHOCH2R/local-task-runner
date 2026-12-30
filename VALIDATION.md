@@ -2,6 +2,25 @@
 
 [English guide](README.md) · [中文指南](docs/README.zh-CN.md) · [v1.1.0](https://github.com/CHOCH2R/ltr/releases/tag/v1.1.0)
 
+## Installed CLI startup and streamed queries
+
+Windows x64, CPython 3.11.9. The baseline is [78ad67b](https://github.com/CHOCH2R/ltr/commit/78ad67b4e63a91ad1cde22f47d5b4d43924fd987), the candidate from the core contracts comparison below. Both clients used isolated copies of the installer payload and its real `bin\ltr.exe` launcher. No global installation or agent sessions were needed. See the [driver](bench/startup.py), [instructions](bench/README.md) and [86 observations](bench/results/startup.jsonl).
+
+Each ordinary command starts a new process. Medians use five pairs with alternating order, including command handling, stdout and shutdown. These are fresh processes with normal filesystem caching. The `exec` case launches a short worker and uses a new ID every time. System load varied, so small changes may be noise.
+
+| Installed command | Before (ms) | After (ms) | Ratio |
+|---|---:|---:|---:|
+| `--version` | 184.63 | 162.48 | 1.14× |
+| `--home` | 249.17 | 213.02 | 1.17× |
+| `host` | 463.37 | 369.05 | 1.26× |
+| `schema plan` | 601.66 | 441.82 | 1.36× |
+| `validate plan.json --brief` | 550.89 | 559.85 | 0.98× |
+| `summary fixture --brief` | 725.56 | 611.22 | 1.19× |
+| `logs fixture main` | 671.46 | 486.09 | 1.38× |
+| `exec` | 1233.05 | 1019.17 | 1.21× |
+
+For 256 independent JSON reports, the baseline ran one `validate-result` process per file. The candidate ran those requests through one `ltr query` process. Both read every file and identified the same 240 passes and 16 failed checks in order. The median of three alternating pairs fell from 104.05658 s to 0.54903 s (189.53×). These figures include input serialization, launch, validation and output parsing. **This is a workflow speedup.** It includes changing the number of process starts from 256 to one. It does not predict a 100× improvement for individual commands or a comparison with `validate-result --all` for reports in a single plan.
+
 ## Core contracts and command latency
 
 Compared with [8ae74b4](https://github.com/CHOCH2R/ltr/commit/8ae74b40e08e5097785268ddd4ab3e10ab142d5d) on Windows x64 with CPython 3.11.9. Each row shows the median of three timings per side, alternating order by pair. Ratios divide baseline median by candidate median. Timings include a fresh `python -I -S -B runner.py` process, command handling and reply delivery. They exclude the installed launcher and model time. The local machine was also running integration tests during part of the comparison. Small differences should be treated as noise.

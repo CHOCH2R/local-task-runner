@@ -1,5 +1,11 @@
 # Local workflow comparison
 
+## Installed CLI startup
+
+Run `python -S -B bench/startup.py --baseline E:\bench\before --work-dir E:\bench` with the source tree at [78ad67b](https://github.com/CHOCH2R/ltr/commit/78ad67b4e63a91ad1cde22f47d5b4d43924fd987). Both sides use real installer payloads under a temporary directory. No user registry or host profiles are changed. Side 0 is the baseline. Side 1 is the current checkout.
+
+The first eight scenarios time one invocation of `bin\ltr.exe` per sample, with five alternating pairs. The last compares 256 separate `validate-result` calls to a single `query` stream over the same independent reports, with three alternating pairs. Sixteen failed checks per pass must be identified at the correct positions. The driver compares response data including errors. Use `--reports 16` for a short smoke test. The script keeps its workspace and `results.jsonl`. The stream measurement includes process startup and JSON handling.
+
 ## CLI contracts and latency
 
 Use a clean checkout of `8ae74b4` as the baseline. Supply a private NTFS work directory with at least 512 MiB free beyond the configured reserve. The driver launches real Windows processes. It writes a 256 MiB dataset, runs 256 readers and retains the isolated workspace and `results.jsonl` for inspection.

@@ -87,7 +87,7 @@ class Launcher {
             if (line[i] == '"') quoted = !quoted;
             if (!quoted && (line[i] == ' ' || line[i] == '\t')) break;
         }
-        string app = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"..\app"));
+        string app = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"..\app\__main__.py"));
         var info = new ProcessStartInfo(PYTHON, "-X utf8 -I -S -B \"" + app + "\"" + line.Substring(i));
         info.UseShellExecute = false;
         using (var child = Process.Start(info)) {

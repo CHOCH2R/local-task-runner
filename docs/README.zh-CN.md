@@ -185,8 +185,21 @@ with Result("report.json") as report:
 
 ## 命令速查
 
-直接在终端运行时，命令会显示摘要和表格。通过管道或重定向输出时，默认保留单行 JSON。用 `ltr gain --format json` 可在终端查看机器输出，用 `ltr gain --format text` 可将可读报表重定向到文件。所有公开子命令和 `benchmark.py` 都支持这两个选项。参数或计划错误向标准错误返回含 `error`、`message` 的单行 JSON 并退出 1。帮助、版本和状态目录使用纯文本。从源码目录执行时，把 `ltr` 换成 `python -I -S -B -X utf8 runner.py`（注意源码版默认状态库在仓库 `.ltr`，安装版在安装目录的 `state`）。
+直接在终端运行时，命令会显示摘要和表格。通过管道或重定向输出时，默认保留单行 JSON。用 `ltr gain --format json` 可在终端查看机器输出，用 `ltr gain --format text` 可将可读报表重定向到文件。单次报告和 `benchmark.py` 支持这两个选项。除 `query` 的逐行请求外，参数或计划错误向标准错误返回含 `error`、`message` 的单行 JSON 并退出 1。帮助、版本和状态目录使用纯文本。从源码目录执行时，把 `ltr` 换成 `python -I -S -B -X utf8 runner.py`（注意源码版默认状态库在仓库 `.ltr`，安装版在安装目录的 `state`）。
 
+### 多条查询只启动一次
+
+如果已经确定要看几份报告，用 `ltr query` 可以省去反复启动的时间。每行传入一个 UTF-8 JSON 参数数组，按顺序取回单条命令原本会输出的 JSON。只查一项时照常使用原命令即可。
+
+```powershell
+'["summary","nightly","--brief"]',
+'["logs","nightly","compile","--stderr","--tail","10"]',
+'["validate-result","reports/timing.json"]' | ltr query
+```
+
+每处理一行就立即输出结果。某一行格式不对或请求被拒绝时，标准输出会给出 `line`、`error` 和 `message`，后面的请求继续处理。输入结束后进程退出。只要有一项失败，退出码为 1。没有失败但有一项返回 3，整体返回 3。其余情况返回 0。任务成败和证据完整性仍要看各行的 `state` 和 `complete`。
+
+`ltr query --help` 列出支持的命令。计划请传文件路径，整组共用的 `--home-dir` 放在 `query` 前。查询不能提交、等待、取消、确认或清理任务，也不能写入 `--cache-counts`。各项查询仍按原规则计量。`summary` 和 `recover` 确认监督进程退出后，仍会把未完成的任务标为中断。各行都重新读取文件与状态，结果可能来自不同时间。等待任务结束请用 `run` 或 `wait_any`。
 
 ### 计划预检与历史管理
 

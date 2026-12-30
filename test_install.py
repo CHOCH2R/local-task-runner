@@ -73,6 +73,12 @@ class Installer(unittest.TestCase):
         subprocess.run([self.root / "bin/ltr.exe", "exec", "args", "--", sys.executable, "-S",
                         "-c", code, *args], cwd=self.home, env=env, check=True, capture_output=True)
         self.assertEqual(json.loads((self.home / "args").read_bytes()), args)
+        lines = b'["summary","args","--brief"]\n["audit","args","--strict"]\n'
+        out = subprocess.check_output([self.root / "bin/ltr.exe", "query"], cwd=self.home,
+                                      env=env, input=lines, timeout=15)
+        summary, audit = map(json.loads, out.splitlines())
+        self.assertEqual(summary["succeeded"], 1)
+        self.assertTrue(audit["batches"][0]["complete"])
         self.assertEqual(install.read_path(self.key)[0].split(";").count(str(self.root / "bin")), 1)
         install.run("uninstall", self.root.with_name(self.root.name.upper()), self.key)
         self.assertEqual(prompt.read_bytes(), custom)

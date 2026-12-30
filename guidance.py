@@ -28,7 +28,7 @@ SEPARATOR = b"<!-- LTR_JOIN -->"
 MANUAL = re.compile(
     rb"(?<![/\\])\blocal-task-runner\b(?![/\\])|\bltr(?:\.cmd|\.exe)?[ \t]+(?:--[\w-]+|exec|run|submit|wait_any|collect|"
     rb"cancel|summary|recover|validate(?:-result)?|logs|list|stats|gain|usage|prune|audit|export|"
-    rb"handoff|reconcile|schema|explain|normalize|host|init)\b", re.I)
+    rb"handoff|reconcile|schema|explain|normalize|host|query|init)\b", re.I)
 
 
 def mkdir(path, rollback):

@@ -3,7 +3,6 @@ import hashlib
 import os
 from pathlib import Path
 import re
-import subprocess
 
 import coordination
 from coordination import output_identity
@@ -271,6 +270,8 @@ def command_plan(args, argv):
 
 
 def plan(data, home):
+    import subprocess
+
     tasks = data["tasks"] = ordered_tasks(data)
     resource_root = coordination.resource_root(home)
     limits = coordination.policy(resource_root, unique_fields)
@@ -282,6 +283,7 @@ def plan(data, home):
     output_names = {}
     input_snapshot, directories, paths = {}, {}, {}
     readers = []
+    has_outputs = any(t.get("artifacts") or "result" in t or "checkpoint" in t for t in tasks)
     for t in tasks:
         key = t["id"]
         ancestors = parents[key] = set(t["after"])
@@ -342,15 +344,16 @@ def plan(data, home):
                 hashes[normalized.as_posix()] = digest
             t["inputs"] = hashes
         argv[0] = executable(argv[0], cwd, t.get("env", {}), generated)
-        if argv[0] not in paths:
-            paths[argv[0]] = Path(argv[0]).resolve()
-        program = output_identity(paths[argv[0]])
-        if program in generated:
-            ref = generated[program]
-            argv[0] = str(Path(Path(argv[0]).anchor, *output_names[ref].parts[1:]))
-            bound.setdefault(str(output_names[ref]), (*ref, None))
-        else:
-            readers.append((program, key))
+        if has_outputs:
+            if argv[0] not in paths:
+                paths[argv[0]] = Path(argv[0]).resolve()
+            program = output_identity(paths[argv[0]])
+            if program in generated:
+                ref = generated[program]
+                argv[0] = str(Path(Path(argv[0]).anchor, *output_names[ref].parts[1:]))
+                bound.setdefault(str(output_names[ref]), (*ref, None))
+            else:
+                readers.append((program, key))
         if bound:
             t["_generated"] = bound
         require(len(subprocess.list2cmdline(argv).encode("utf-16-le")) < 65534,

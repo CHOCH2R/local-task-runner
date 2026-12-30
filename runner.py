@@ -33,27 +33,21 @@ if __name__ == "__main__" and sys.argv[1:] == ["--home"] and ROOT.is_absolute():
     print(ROOT.resolve())
     sys.exit(0)
 
-import argparse
 from collections import Counter
 from contextlib import closing, contextmanager
 import hashlib
 import math
 import msvcrt
-import shutil
 import sqlite3
 import stat
-import subprocess
-import tempfile
 import threading
 import time
 
-if sys.flags.isolated and Path(__file__).name == "runner.py":
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
+if sys.flags.isolated and str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
 
 import winjob as win
 import coordination
-import display
-import reporting
 import evidence
 from ltr import (RESULT_KEY, RESULT_FIELDS, CheckFailure, artifact_path, read_result,
                  read_result_evidence, require, unique_fields)
@@ -122,6 +116,8 @@ def closing_event(folder):
 def prepare_batch(folder):
     # Publish an initialized database atomically. If a submitter dies before
     # registration, the empty preparation can be retried by the next submitter.
+    import tempfile
+
     if not folder.exists():
         folder.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=folder.parent, prefix=".register-") as tmp:
@@ -150,6 +146,8 @@ class BatchConflict(ValueError):
 
 
 def submit(folder, spec, source_sha256, encoding=None):
+    import subprocess
+
     raw = json.dumps(spec, sort_keys=True).encode()
     fingerprint = hashlib.sha256(raw).hexdigest()
     prepare_batch(folder)
@@ -203,7 +201,7 @@ def submit(folder, spec, source_sha256, encoding=None):
         env = dict(os.environ, LTR_HOME=str(ROOT.resolve()), TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp))
         regular_file(folder / "supervisor.log", must_exist=False, message="invalid supervisor log")
         with (folder / "supervisor.log").open("ab") as log:
-            entry = ["-I", str(HERE)] if INSTALLED else ["-E", "-s", str(Path(__file__).resolve())]
+            entry = ["-I", str(HERE / "__main__.py")] if INSTALLED else ["-E", "-s", str(Path(__file__).resolve())]
             # Windows venv launchers can proxy a different PID. Start the
             # stdlib-only supervisor directly, preserving task argv and PATH.
             child = subprocess.Popen(
@@ -288,6 +286,8 @@ def remove_readonly(func, path, error):
 
 def finalize(task, tmp, result, stop):
     """Only the supervisor commits results. A late worker cannot change a terminal state."""
+    import shutil
+
     detail = {}
     try:
         if tmp.resolve() != tmp or tmp.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
@@ -430,6 +430,8 @@ def verification(task, state, detail):
 
 
 def supervise(folder, lease):
+    import shutil
+
     raw = sys.stdin.buffer.read()
     spec = json.loads(raw)
     db = connect(folder)
@@ -1325,7 +1327,7 @@ def receipt(folder, *, audit=False):
 
 
 def report_command(args):
-    cmd, root = args.command, ROOT.resolve()
+    cmd = args.command
     if cmd == "schema":
         if args.kind == "result":
             return dict(fields=RESULT_FIELDS, key_pattern=RESULT_KEY.pattern, max_bytes=65536)
@@ -1371,6 +1373,7 @@ def report_command(args):
         return dict(valid=True, task=args.task, checks=len(result.get("checks", {})))
     if cmd == "explain":
         return dict(state=args.state, explanation=evidence.explain(args.state))
+    root = ROOT.resolve()
     if cmd == "reconcile":
         return evidence.reconcile(args.file, root, read_batch, unique_fields)
     if cmd == "handoff":
@@ -1400,6 +1403,33 @@ def report_command(args):
                 registration_pending=pending)
 
 
+def run_supervisor():
+    require(len(sys.argv) == 3 and ROOT.is_absolute(), "invalid supervisor arguments")
+    folder = ROOT.resolve() / ("b-" + name(sys.argv[2]))
+    require(folder.resolve() == folder, "batch directory cannot be a link")
+    lock_path = folder / "owner.lock"
+    regular_file(lock_path, must_exist=False, message="invalid owner lock")
+    with lock_path.open("a+b") as lease:
+        supervise(folder, lease)
+
+
+def fail(exc):
+    sys.exit(json.dumps(dict(error=type(exc).__name__, message=str(exc)), separators=(",", ":")))
+
+
+CLI_ERRORS = (ValueError, KeyError, TypeError, OSError, sqlite3.Error, RuntimeError)
+if __name__ == "__main__" and sys.argv[1:2] == ["_run"]:
+    try:
+        run_supervisor()
+    except CLI_ERRORS as exc:
+        fail(exc)
+    sys.exit(0)
+
+
+import argparse
+import display
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         raise ValueError(message)
@@ -1412,120 +1442,137 @@ def meter_reply(folder, command, line, wait_ms):
         meter_warning(folder)
 
 
-def main():
-    global ROOT
-    parser = Parser(prog="ltr" if INSTALLED else None, description=__doc__, allow_abbrev=False,
-                    epilog="Use COMMAND --help for details. Reports use text in a terminal and "
-                           "JSON in pipes. Override with COMMAND --format text or --format json.")
-    parser.add_argument("--version", action="version", version="ltr " + VERSION)
-    parser.add_argument("--home-dir", type=Path, help="absolute state directory for this call")
-    parser.add_argument("--home", action="store_true", help="print the absolute state directory")
-    commands = parser.add_subparsers(dest="command", title="commands", metavar="COMMAND")
+COMMANDS = {
+    "host": "Inspect the current host job before choosing a wait mode",
+    "init": "Manage global host instructions",
+    "normalize": "Show normalized plan metadata and fingerprints",
+    "schema": "Show allowed fields and constraints",
+    "explain": "Explain a task state",
+    "validate-result": "Validate a result, optionally against a task in a plan",
+    "audit": "Recheck recorded processes and file hashes without collecting",
+    "export": "Save a private snapshot including result evidence to a fresh file",
+    "handoff": "Summarize a project for another session",
+    "reconcile": "Compare a handoff with current state",
+    "validate": "Check a plan without launching tasks",
+    "list": "List batches, most recent first",
+    "stats": "Summarize task outcomes, timings and resource use",
+    "usage": "Compare exported baseline and LTR token counts",
+    "logs": "Read a bounded excerpt of untrusted task output",
+    "gain": "Estimate token savings from captured output and CLI replies",
+    "prune": "Preview log retention or delete eligible logs",
+    "exec": "Run a recoverable command or repeat it in stages",
+    "run": "Submit or rejoin a batch, wait and collect all results",
+    "summary": "Show batch progress and checks without collecting",
+    "submit": "Start a batch in the background",
+    "wait_any": "Wait for uncollected results from any selected task",
+    "collect": "Acknowledge completed tasks by ID",
+    "cancel": "Cancel selected tasks. Use --wait to confirm termination",
+    "recover": "Inspect task state and evidence without collecting",
+    "query": "Read independent JSON argument arrays from stdin, one per line",
+}
+QUERIES = {"host", "schema", "explain", "normalize", "validate", "validate-result",
+           "list", "stats", "gain", "summary", "recover", "logs", "audit"}
+ABBREVIATE = {"validate", "list", "stats", "usage", "logs", "gain"}
 
-    def add_command(name, description):
-        # Preserve the original option abbreviations on reporting commands.
-        abbreviate = name in ("validate", "list", "stats", "usage", "logs", "gain")
-        p = commands.add_parser(name, allow_abbrev=abbreviate, help=description, description=description)
-        display.add_format(p)
-        return p
 
-    add_command("host", "Inspect the current host job before choosing a wait mode")
-    init = add_command("init", "Manage global host instructions")
-    init.add_argument("--host", choices=("codex", "antigravity", "claude", "all"), default="codex")
-    init.add_argument("--global", action="store_true", help="user scope (always global)")
-    mode = init.add_mutually_exclusive_group()
-    mode.add_argument("--check", dest="action", action="store_const", const="check", help="verify without writing")
-    mode.add_argument("--remove", dest="action", action="store_const", const="uninstall", help="remove the LTR block")
-    init.set_defaults(action="install")
-    add_command("normalize", "Show normalized plan metadata and fingerprints").add_argument("file")
-    add_command("schema", "Show allowed fields and constraints").add_argument("kind", choices=("plan", "result"))
-    add_command("explain", "Explain a task state").add_argument("state")
-    check = add_command("validate-result", "Validate a result, optionally against a task in a plan")
-    check.add_argument("file", type=Path, nargs="?")
-    check.add_argument("--all", action="store_true", help="validate each declared result file in --plan")
-    check.add_argument("--plan")
-    check.add_argument("--task", type=name)
-    audit = add_command("audit", "Recheck recorded processes and file hashes without collecting")
-    audit.add_argument("--strict", action="store_true", help="fail on incomplete, skipped or missing evidence")
-    audit.add_argument("batch", type=name, nargs="?")
-    audit.add_argument("--project", type=name)
-    audit.add_argument("--all", action="store_true", help="audit all batches in --project")
-    export = add_command("export", "Save a private snapshot including result evidence to a fresh file")
-    export.add_argument("batch", type=name)
-    export.add_argument("--output", type=Path, required=True)
-    handoff = add_command("handoff", "Summarize a project for another session")
-    handoff.add_argument("--project", type=name, required=True)
-    handoff.add_argument("--output", type=Path, help="save a snapshot for reconcile")
-    add_command("reconcile", "Compare a handoff with current state").add_argument("file", type=Path)
-    validate = add_command("validate", "Check a plan without launching tasks")
-    validate.add_argument("file", help="plan or - for stdin")
-    validate.add_argument("--brief", action="store_true", help="return input counts in place of digests")
-    listing = add_command("list", "List batches, most recent first")
-    listing.add_argument("--active", action="store_true", help="show only unfinished batches")
-    listing.add_argument("--limit", type=int, default=20, help="maximum rows (default 20)")
-    stats = add_command("stats", "Summarize task outcomes, timings and resource use")
-    stats.add_argument("--since", type=age, metavar="AGE", help="registration window, e.g. 12h or 7d")
-    add_command("usage", "Compare exported baseline and LTR token counts").add_argument("file", type=Path, help="response JSONL")
-    logs = add_command("logs", "Read a bounded excerpt of untrusted task output")
-    logs.add_argument("batch")
-    logs.add_argument("task", type=name)
-    side = logs.add_mutually_exclusive_group()
-    side.add_argument("--head", type=int, metavar="N", help="first N matching lines")
-    side.add_argument("--tail", type=int, metavar="N", help="last N matching lines (default 50)")
-    match = logs.add_mutually_exclusive_group()
-    match.add_argument("--match-file", type=Path, help="read a literal UTF-8 search string without shell expansion")
-    match.add_argument("--match", help="literal substring")
-    logs.add_argument("--encoding", choices=("auto", "utf-8", "utf-16-le", "gbk", "gb18030"), default="auto")
-    logs.add_argument("--stderr", action="store_true", help="read stderr instead of stdout")
-    logs.add_argument("--max-tokens", type=int, default=4096, help="excerpt budget (512..65536, default 4096)")
-    gain = add_command("gain", "Estimate token savings from captured output and CLI replies")
-    listing.add_argument("--project", type=name, help="filter by project ID")
-    for report in (stats, gain):
-        report.add_argument("--project", type=name, help="filter by project ID")
-        report.add_argument("--daily", action="store_true", help="group by UTC registration date")
-        report.add_argument("--by-project", action="store_true", help="group by project")
-    scope = gain.add_mutually_exclusive_group()
-    scope.add_argument("--since", type=age, metavar="AGE", help="registration window, e.g. 12h or 7d")
-    scope.add_argument("--batch", type=name, help="show one batch with task details")
-    gain.add_argument("--all", action="store_true", help="expand the complete program table in text reports")
-    gain.add_argument("--cache-counts", action="store_true", help="save successfully verified pending token counts")
-    gain.add_argument("--encoding", choices=ENCODINGS, help="only batches metered with this encoding")
-    gain.add_argument("--poll-seconds", type=int, help="hypothetical polling interval, requires --tokens-per-poll")
-    gain.add_argument("--tokens-per-poll", type=int, help="cost of each hypothetical poll, requires --poll-seconds")
-    prune = add_command("prune", "Preview log retention or delete eligible logs")
-    prune.add_argument("--older-than", type=age, required=True, metavar="AGE", help="time since the latest completion or acknowledgement, e.g. 30d")
-    prune.add_argument("--dry-run", action="store_true", help="preview only, even with --logs-only")
-    prune.add_argument("--logs-only", action="store_true", help="delete eligible stdout and stderr logs")
-    single = add_command("exec", "Run a recoverable command or repeat it in stages")
-    single.usage = "ltr exec BATCH [options] -- PROGRAM [ARG ...]"
-    single.epilog = ("Stages form one gated plan. Each group waits for every task in the preceding group. "
-                     "Every task must exit zero and pass all specified checks and artifact requirements. "
-                     "Use run BATCH --brief to rejoin.")
-    single.add_argument("--stages", help='space-separated stages, comma-separated IDs, e.g. "a,b check". '
-                                         'Replace {id} in arguments and output names')
-    single.add_argument("--project", type=name)
-    single.add_argument("--parallel", type=int, help="concurrency limit. Budget 2048 MiB per worker with --memory-mb")
-    single.add_argument("--memory-mb", type=int, help="total memory budget in MiB (default 4096)")
-    single.add_argument("--task-timeout", type=int, help="worker runtime limit in seconds")
-    single.add_argument("--cwd", help="working directory for all workers")
-    single.add_argument("--artifact", action="append", help="require a fresh nonempty file (repeatable)")
-    single.add_argument("--result", help="fresh JSON report path per task")
-    single.add_argument("--check", action="append", help="required true check in --result (repeatable)")
-    single.add_argument("batch", type=name)
-    single.add_argument("--brief", action="store_true", default=True, help="save a receipt (always enabled)")
-    single.set_defaults(results=False, receipt=False, file="<argv>", encoding=None)
-    single.add_argument("--timeout", type=int, help="client wait only. A host that closes the job on return can stop the batch")
-    workflows = {
-        "run": "Submit or rejoin a batch, wait and collect all results",
-        "summary": "Show batch progress and checks without collecting",
-        "submit": "Start a batch in the background",
-        "wait_any": "Wait for uncollected results from any selected task",
-        "collect": "Acknowledge completed tasks by ID",
-        "cancel": "Cancel selected tasks. Use --wait to confirm termination",
-        "recover": "Inspect task state and evidence without collecting",
-    }
-    for cmd, description in workflows.items():
-        p = add_command(cmd, description)
+def configure(p, cmd):
+    """One option definition for direct calls and streamed queries."""
+    if cmd == "query":
+        p.epilog = ("Each input line is a JSON array like [\"summary\", \"build-1\", \"--brief\"]. "
+                    "Each reply is one JSON line. EOF exits. Commands: " + ", ".join(sorted(QUERIES)))
+        return
+    display.add_format(p)
+    if cmd in ("list", "stats", "gain"):
+        p.add_argument("--project", type=name, help="filter by project ID")
+    if cmd in ("stats", "gain"):
+        p.add_argument("--daily", action="store_true", help="group by UTC registration date")
+        p.add_argument("--by-project", action="store_true", help="group by project")
+    if cmd == "init":
+        p.add_argument("--host", choices=("codex", "antigravity", "claude", "all"), default="codex")
+        p.add_argument("--global", action="store_true", help="user scope (always global)")
+        mode = p.add_mutually_exclusive_group()
+        mode.add_argument("--check", dest="action", action="store_const", const="check", help="verify without writing")
+        mode.add_argument("--remove", dest="action", action="store_const", const="uninstall", help="remove the LTR block")
+        p.set_defaults(action="install")
+    elif cmd == "normalize":
+        p.add_argument("file")
+    elif cmd == "schema":
+        p.add_argument("kind", choices=("plan", "result"))
+    elif cmd == "explain":
+        p.add_argument("state")
+    elif cmd == "validate-result":
+        p.add_argument("file", type=Path, nargs="?")
+        p.add_argument("--all", action="store_true", help="validate each declared result file in --plan")
+        p.add_argument("--plan")
+        p.add_argument("--task", type=name)
+    elif cmd == "audit":
+        p.add_argument("--strict", action="store_true", help="fail on incomplete, skipped or missing evidence")
+        p.add_argument("batch", type=name, nargs="?")
+        p.add_argument("--project", type=name)
+        p.add_argument("--all", action="store_true", help="audit all batches in --project")
+    elif cmd == "export":
+        p.add_argument("batch", type=name)
+        p.add_argument("--output", type=Path, required=True)
+    elif cmd == "handoff":
+        p.add_argument("--project", type=name, required=True)
+        p.add_argument("--output", type=Path, help="save a snapshot for reconcile")
+    elif cmd == "reconcile":
+        p.add_argument("file", type=Path)
+    elif cmd == "validate":
+        p.add_argument("file", help="plan or - for stdin")
+        p.add_argument("--brief", action="store_true", help="return input counts in place of digests")
+    elif cmd == "list":
+        p.add_argument("--active", action="store_true", help="show only unfinished batches")
+        p.add_argument("--limit", type=int, default=20, help="maximum rows (default 20)")
+    elif cmd == "stats":
+        p.add_argument("--since", type=age, metavar="AGE", help="registration window, e.g. 12h or 7d")
+    elif cmd == "usage":
+        p.add_argument("file", type=Path, help="response JSONL")
+    elif cmd == "logs":
+        p.add_argument("batch")
+        p.add_argument("task", type=name)
+        side = p.add_mutually_exclusive_group()
+        side.add_argument("--head", type=int, metavar="N", help="first N matching lines")
+        side.add_argument("--tail", type=int, metavar="N", help="last N matching lines (default 50)")
+        match = p.add_mutually_exclusive_group()
+        match.add_argument("--match-file", type=Path, help="read a literal UTF-8 search string without shell expansion")
+        match.add_argument("--match", help="literal substring")
+        p.add_argument("--encoding", choices=("auto", "utf-8", "utf-16-le", "gbk", "gb18030"), default="auto")
+        p.add_argument("--stderr", action="store_true", help="read stderr instead of stdout")
+        p.add_argument("--max-tokens", type=int, default=4096, help="excerpt budget (512..65536, default 4096)")
+    elif cmd == "gain":
+        scope = p.add_mutually_exclusive_group()
+        scope.add_argument("--since", type=age, metavar="AGE", help="registration window, e.g. 12h or 7d")
+        scope.add_argument("--batch", type=name, help="show one batch with task details")
+        p.add_argument("--all", action="store_true", help="expand the complete program table in text reports")
+        p.add_argument("--cache-counts", action="store_true", help="save successfully verified pending token counts")
+        p.add_argument("--encoding", choices=ENCODINGS, help="only batches metered with this encoding")
+        p.add_argument("--poll-seconds", type=int, help="hypothetical polling interval, requires --tokens-per-poll")
+        p.add_argument("--tokens-per-poll", type=int, help="cost of each hypothetical poll, requires --poll-seconds")
+    elif cmd == "prune":
+        p.add_argument("--older-than", type=age, required=True, metavar="AGE", help="time since the latest completion or acknowledgement, e.g. 30d")
+        p.add_argument("--dry-run", action="store_true", help="preview only, even with --logs-only")
+        p.add_argument("--logs-only", action="store_true", help="delete eligible stdout and stderr logs")
+    elif cmd == "exec":
+        p.usage = "ltr exec BATCH [options] -- PROGRAM [ARG ...]"
+        p.epilog = ("Stages form one gated plan. Each group waits for every task in the preceding group. "
+                    "Every task must exit zero and pass all specified checks and artifact requirements. "
+                    "Use run BATCH --brief to rejoin.")
+        p.add_argument("--stages", help='space-separated stages, comma-separated IDs, e.g. "a,b check". '
+                                        'Replace {id} in arguments and output names')
+        p.add_argument("--project", type=name)
+        p.add_argument("--parallel", type=int, help="concurrency limit. Budget 2048 MiB per worker with --memory-mb")
+        p.add_argument("--memory-mb", type=int, help="total memory budget in MiB (default 4096)")
+        p.add_argument("--task-timeout", type=int, help="worker runtime limit in seconds")
+        p.add_argument("--cwd", help="working directory for all workers")
+        p.add_argument("--artifact", action="append", help="require a fresh nonempty file (repeatable)")
+        p.add_argument("--result", help="fresh JSON report path per task")
+        p.add_argument("--check", action="append", help="required true check in --result (repeatable)")
+        p.add_argument("batch", type=name)
+        p.add_argument("--brief", action="store_true", default=True, help="save a receipt (always enabled)")
+        p.set_defaults(results=False, receipt=False, file="<argv>", encoding=None)
+        p.add_argument("--timeout", type=int, help="client wait only. A host that closes the job on return can stop the batch")
+    elif cmd != "host":
         p.add_argument("batch")
         if cmd in ("run", "wait_any", "collect", "cancel"):
             p.add_argument("--expect-plan", help="confirm plan_id from summary before acting across directories")
@@ -1563,19 +1610,69 @@ def main():
             p.add_argument("--limit", type=int, help="maximum events per page, 1..256 (brief/collect default 16)")
             p.add_argument("--timeout", type=int, help="client wait only. A host that closes the job on return can stop the batch")
             p.add_argument("--merge-ms", type=int, default=200, help="group completions within N ms (default 200)")
-    if sys.argv[1:2] == ["_run"]:
-        commands.add_parser("_run", allow_abbrev=False).add_argument("batch")
+
+
+def query():
+    """Reuse parsers and imports, never task data, handles or SQLite transactions."""
+    parsers = {}
+    status = 0
+    sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
+    for number, line in enumerate(sys.stdin.buffer, 1):
+        try:
+            argv = json.loads(line.decode("utf-8-sig"))
+            require(isinstance(argv, list) and argv and all(isinstance(a, str) and "\0" not in a for a in argv),
+                    "expected a nonempty JSON array of command arguments")
+            cmd = argv[0]
+            require(cmd in QUERIES, "unsupported query command. See query --help")
+            if cmd not in parsers:
+                parser = Parser(prog="ltr " + cmd, add_help=False, allow_abbrev=cmd in ABBREVIATE)
+                configure(parser, cmd)
+                parser.set_defaults(command=cmd)
+                parsers[cmd] = parser
+            args = parsers[cmd].parse_args(argv[1:])
+            require(args.format != "text" and not getattr(args, "cache_counts", False),
+                    "query requires JSON output and does not support --cache-counts")
+            require(getattr(args, "file", None) != "-" and getattr(args, "plan", None) != "-",
+                    "query reserves stdin. Pass a file path")
+            args.format = "json"
+            code = dispatch(args)
+            if code and status != 1:
+                status = code
+        except CLI_ERRORS as exc:
+            print(json.dumps(dict(line=number, error=type(exc).__name__, message=str(exc)), separators=(",", ":")))
+            status = 1
+    return status
+
+
+def main():
+    global ROOT
+    parser = Parser(prog="ltr" if INSTALLED else None, description=__doc__, allow_abbrev=False,
+                    epilog="Use COMMAND --help for details. Reports use text in a terminal and "
+                           "JSON in pipes. Override with COMMAND --format text or --format json.")
+    parser.add_argument("--version", action="version", version="ltr " + VERSION)
+    parser.add_argument("--home-dir", type=Path, help="absolute state directory for this call")
+    parser.add_argument("--home", action="store_true", help="print the absolute state directory")
+    commands = parser.add_subparsers(dest="command", title="commands", metavar="COMMAND")
+
+    # For global help and invalid commands retain argparse's full catalogue.
+    selected = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in COMMANDS else None
+    for cmd, description in COMMANDS.items():
+        if selected and cmd != selected:
+            continue
+        p = commands.add_parser(cmd, allow_abbrev=cmd in ABBREVIATE, help=description, description=description)
+        configure(p, cmd)
     # Only exec forwards a literal argv. argparse may retain the delimiter
     # among extras when optional flags follow the batch ID.
     args, extras = parser.parse_known_args()
-    inline = args.command == "exec"
-    if inline:
+    program = None
+    if args.command == "exec":
         argv = sys.argv[1:]
         boundary = argv.index("--") if "--" in argv else len(argv)
         if extras and extras not in (argv[boundary:], argv[boundary + 1:]):
             parser.error(f"unexpected exec argument {extras[0]!r}. Put --home-dir before exec and worker options after --")
         require(boundary + 1 < len(argv),
                 "use exec BATCH -- PROGRAM [ARG ...]")
+        program = argv[boundary + 1:]
         args.command = "run"
     elif extras:
         parser.error("unrecognized arguments: " + " ".join(extras))
@@ -1589,6 +1686,13 @@ def main():
         return
     if not args.command:
         parser.error("specify a command, or use --help")
+    if args.command == "query":
+        return query()
+    return dispatch(args, program)
+
+
+def dispatch(args, program=None):
+    inline = program is not None
     if args.command == "host":
         host = win.host_job() or "none"
         display.emit(args, display.render(args, dict(host_job=host, background_survival="unknown",
@@ -1609,9 +1713,10 @@ def main():
         report = guidance.init(args.action, args.host)
         display.emit(args, display.render(args, report))
         if args.action == "check" and not report["installed"]:
-            sys.exit(1)
+            return 1
         return
     if args.command == "usage":
+        import reporting
         display.emit(args, display.render(args, reporting.usage(args.file, unique_fields)))
         return
     if args.command in ("normalize", "schema", "explain", "validate-result", "audit", "export", "handoff", "reconcile"):
@@ -1623,10 +1728,10 @@ def main():
         if args.command == "audit" and args.strict:
             batches = report["batches"]
             if any(b["state"] in ("running", "owner_unverified") for b in batches):
-                sys.exit(3)
+                return 3
             if (not batches or report.get("unknown") or any(report["skipped"].values())
                     or any(not b["complete"] or b["legacy_results_without_digest"] for b in batches)):
-                sys.exit(1)
+                return 1
         return
     if args.command == "validate":
         spec, _ = load_plan(args.file)
@@ -1684,18 +1789,12 @@ def main():
             positive(args.limit, 256, "--limit")
     folder = ROOT.resolve() / ("b-" + name(args.batch))
     require(folder.resolve() == folder, "batch directory cannot be a link")
-    if args.command == "_run":
-        lock_path = folder / "owner.lock"
-        regular_file(lock_path, must_exist=False, message="invalid owner lock")
-        with lock_path.open("a+b") as lease:
-            supervise(folder, lease)
-        return
     data = {}
     context = {}
     if args.command == "submit" and not args.wait:
         require(not args.collect and not args.brief and args.timeout is None and args.limit is None, "use --wait for event options")
     if inline:
-        raw = command_plan(args, argv[boundary + 1:])
+        raw = command_plan(args, program)
         source = evidence.fingerprint(raw)
         data = submit(folder, plan(raw, ROOT.resolve()), source)
     elif args.command == "submit" or (args.command == "run" and args.file is not None):
@@ -1706,6 +1805,7 @@ def main():
         args.command = "wait_any"
     wait_ms = 0
     if command == "logs":
+        import reporting
         if args.match_file:
             with args.match_file.open("rb") as stream:
                 needle = stream.read(65537)
@@ -1748,19 +1848,19 @@ def main():
     meter_reply(folder, command, line, wait_ms)
     display.emit(args, line)
     if data.get("timed_out") or data.get("owner_unverified") or data.get("state") == "owner_unverified":
-        sys.exit(3)
+        return 3
     if args.command == "cancel" and args.wait and data.get("active"):
-        sys.exit(3)
+        return 3
     if data.get("receipt_error"):
-        sys.exit(1)
+        return 1
     if args.command == "run" and data["state"] != "succeeded":
-        sys.exit(3 if data["active"] else 1)
+        return 3 if data["active"] else 1
 
 
 if __name__ == "__main__":
     try:
-        main()
+        sys.exit(main())
     except BatchConflict as exc:
         sys.exit(json.dumps(exc.data, separators=(",", ":")))
-    except (ValueError, KeyError, TypeError, OSError, sqlite3.Error, RuntimeError) as exc:
-        sys.exit(json.dumps(dict(error=type(exc).__name__, message=str(exc)), separators=(",", ":")))
+    except CLI_ERRORS as exc:
+        fail(exc)

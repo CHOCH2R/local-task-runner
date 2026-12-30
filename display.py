@@ -1,10 +1,8 @@
 """Terminal views over the same reports returned to JSON clients."""
 import json
 import os
-import shutil
 import sys
 import time
-import unicodedata
 
 
 def add_format(parser):
@@ -57,11 +55,15 @@ def counts(items):
 
 
 def width(text):
+    import unicodedata
+
     return sum(2 if unicodedata.east_asian_width(c) in ("F", "W") else 1
                for c in text if not unicodedata.combining(c))
 
 
 def table(lines, headers, rows, *, rule=False):
+    import shutil
+
     rows = [[safe(str(cell)) for cell in row] for row in rows]
     if not rows:
         return
@@ -148,6 +150,8 @@ def shares(lines, label, entries, field, total, column, *, limit=None):
 
 
 def gain(d, show_all=False):
+    import shutil
+
     title = "LTR  ·  Estimated token savings"
     if "batch" in d:
         title += "  /  " + d["batch"]
