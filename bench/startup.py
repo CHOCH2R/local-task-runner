@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import statistics
 import subprocess
 import sys
@@ -16,8 +17,12 @@ def compare(root, baseline, count):
     env = dict(os.environ, LTR_HOME=str(root / "state"), TEMP=str(root), TMP=str(root))
     env.pop("LTR_RESOURCE_HOME", None)
     clients = []
+    versions = {}
     for side, source in enumerate((baseline, Path(__file__).resolve().parents[1])):
         target = root / str(side)
+        text = (source / "runner.py").read_text(encoding="utf-8")
+        version, = re.findall(r'^VERSION = "([^"]+)"$', text, re.MULTILINE)
+        versions[side] = f"ltr {version}\r\n".encode()
         stage(target, source)
         clients.append(target / "tool/bin/ltr.exe")
 
@@ -77,7 +82,10 @@ def compare(root, baseline, count):
                     timings[side].append(seconds)
                     print(json.dumps(dict(case=case, pair=pair, side=side, seconds=seconds,
                                           requests=count if case == "reports" else 1)), file=log, flush=True)
-                assert replies[0] == replies[1], case
+                if case == "--version":
+                    assert replies == versions, (replies, versions)
+                else:
+                    assert replies[0] == replies[1], case
             a, b = map(statistics.median, timings)
             print(case, a, b, round(a / b, 2), flush=True)
 
