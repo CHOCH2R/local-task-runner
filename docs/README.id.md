@@ -53,6 +53,8 @@ Gunakan hasil sementara hanya dalam sesi yang tetap aktif. Jika ragu, biarkan `l
 
 [`ltr exec BATCH -- PROGRAM`](../README.md#run-without-a-plan-file) · `--stages "a,b c"` · `wait_any BATCH --brief --limit 16` · `more:true` → `collect BATCH ID...` → `wait_any BATCH --brief` · `recover BATCH ID --results`
 
+`ltr query` membaca satu larik JSON per baris. Jika direktori berubah, periksa proyek dengan `ltr summary BATCH --brief` sebelum menggunakan `--expect-plan PLAN_ID`.
+
 `ltr host` · `host_job` · `LTR_HOME` · `fresh_artifacts: true` · `--match-file` · `checks_required` · `checks_passed`
 
 `timed_out: true` → `3` · `active` / `batch_active` · `ltr cancel BATCH ID --wait --timeout 30`

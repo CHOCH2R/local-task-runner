@@ -51,6 +51,8 @@ python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 
 [`ltr exec BATCH -- PROGRAM`](../README.md#run-without-a-plan-file) · `--stages "a,b c"` · `wait_any BATCH --brief --limit 16` · `more:true` → `collect BATCH ID...` → `wait_any BATCH --brief` · `recover BATCH ID --results`
 
+`ltr query` читает по одному массиву JSON в каждой строке. После смены каталога проверьте проект с помощью `ltr summary BATCH --brief`, прежде чем указывать `--expect-plan PLAN_ID`.
+
 `ltr host` · `host_job` · `LTR_HOME` · `fresh_artifacts: true` · `--match-file` · `checks_required` · `checks_passed`
 
 `timed_out: true` → `3` · `active` / `batch_active` · `ltr cancel BATCH ID --wait --timeout 30`

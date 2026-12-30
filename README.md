@@ -8,9 +8,7 @@
 
 **[Download for Windows · v1.4.0](https://github.com/CHOCH2R/ltr/releases/download/v1.4.0/ltr-1.4.0-windows.zip)** · [![CI](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml/badge.svg)](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml) · [Release notes](https://github.com/CHOCH2R/ltr/releases/latest) · [Benchmarks & Validation](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT License](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
-**New in v1.4.0** · Send multiple checks through one `ltr query` process. [Windows measurements](https://github.com/CHOCH2R/ltr/blob/v1.4.0/VALIDATION.md) cover both individual commands and a stream of 256 reports.
-
-**v1.3.4 planning trial.** In three sessions per version with the same 24-million-row workload, median total usage dropped from 190,662 to 133,552 tokens. Two revised sessions used `exec --stages` without writing a plan. [Results, failures and limits](https://github.com/CHOCH2R/ltr/blob/v1.4.0/VALIDATION.md).
+**New in v1.4.0** · Send multiple checks through one `ltr query` process. [Windows measurements](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) cover both individual commands and a stream of 256 reports.
 
 ![The quick job finishes after about one second. The slow job continues to five seconds.](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
@@ -20,7 +18,9 @@ A coding agent starts three jobs. The first takes seconds, the second takes minu
 
 - **One decision at the end.** `ltr run nightly plan.json --brief` waits inside one tool call, collects the results and leaves a detailed receipt on disk. Dependencies advance locally. A failed prerequisite blocks its dependents while independent work continues.
 - **One decision in the middle.** Only in a persistent host, use `ltr submit nightly plan.json --wait --brief`. Collect handled IDs before the next wait. Otherwise split the work at decision points.
-- **A session ends.** In a new shell, use `ltr summary nightly --brief` and rejoin with `ltr run nightly --brief`. The ledger distinguishes work that finished from results nobody has collected. Rejoining launches nothing.
+- **A session ends.** Start with `ltr summary nightly --brief` and `ltr recover nightly`. Both leave outstanding events unacknowledged. Resume event delivery with `ltr wait_any nightly` and the same selection. For whole-batch work, `ltr run nightly --brief` waits and acknowledges **every** result, including outstanding events.
+
+If submission returns an error, inspect the same ID before retrying. `registered:true` means that a batch exists. A lost reply alone cannot tell you whether a worker ran. Rejoining a live supervisor continues the wait. Interrupted workers do not restart automatically.
 
 The Windows supervisor records outcomes in SQLite before signaling a waiting client. Local checks for missed events cost no model calls. Keep the host tool call open through the wait. LTR cannot wake a Codex thread after its turn ends. A single blocking shell command can also wait without polling. Use it for quick checks.
 
@@ -31,13 +31,13 @@ The Windows supervisor records outcomes in SQLite before signaling a waiting cli
 | Media conversion and batch exports | Which outputs are missing or invalid? |
 | FPGA and digital design | Which simulation failed, and may synthesis start under the shared license limit? |
 
-A quiet command can cost more tokens through LTR. [Measurements and limits](https://github.com/CHOCH2R/ltr/blob/v1.4.0/VALIDATION.md) separate generated replies from actual model usage.
+A quiet command can cost more tokens through LTR. [Measurements and limits](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) separate generated replies from actual model usage.
 
 ## What we measured
 
 **Can a client disconnect without repeating work?** We terminated two waiting clients during a 120-million-row CSV job, once while writing compressed data and once while checking it. Four worker identities matched the final receipt. The full job took 232 seconds from first worker start to last worker finish. All six checks passed. In a separate project, a direct pytest run and a rejoined LTR batch passed the same 626 test cases across 12 modules.
 
-**Does waiting locally reduce model usage?** In [18 Codex sessions](https://github.com/CHOCH2R/ltr/blob/v1.4.0/VALIDATION.md), each interface ran three clean and three faulty 24-million-row jobs. In faulty runs a validator exited zero with a failed check. Every interface blocked publication and every agent reported the correct row.
+**Does waiting locally reduce model usage?** In [18 Codex sessions](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md), each interface ran three clean and three faulty 24-million-row jobs. In faulty runs a validator exited zero with a failed check. Every interface blocked publication and every agent reported the correct row.
 
 | Interface | Correct | Status queries | Shell commands | Total tokens | Excluding cached input |
 |---|---:|---:|---:|---:|---:|
@@ -47,7 +47,7 @@ A quiet command can cost more tokens through LTR. [Measurements and limits](http
 
 LTR used **24.1% fewer total tokens** than the immediate-return interface and **2.8% more** than the custom blocking script. Both blocking interfaces avoided explicit status queries. PowerShell returned a smaller summary. LTR also kept the batch ledger, dependency decisions, process identities and receipts available after disconnects.
 
-The model was `gpt-6.1-terra` at high effort. Total usage includes cached input. These are repeated measurements of two workloads with prepared plans. They cannot predict billing or prove general superiority. [Protocol](https://github.com/CHOCH2R/ltr/blob/v1.4.0/bench/README.md) · [Measurements](https://github.com/CHOCH2R/ltr/blob/v1.4.0/bench/results/pipeline.jsonl) · [Recovery checks](https://github.com/CHOCH2R/ltr/blob/v1.4.0/bench/results/recovery.jsonl)
+The model was `gpt-6.1-terra` at high effort. Total usage includes cached input. Each interface ran both scenarios three times using prepared plans. [Protocol](https://github.com/CHOCH2R/ltr/blob/v1.4.0/bench/README.md) · [Measurements](https://github.com/CHOCH2R/ltr/blob/v1.4.0/bench/results/pipeline.jsonl) · [Recovery checks](https://github.com/CHOCH2R/ltr/blob/v1.4.0/bench/results/recovery.jsonl)
 
 ## Install for the current user
 
@@ -162,7 +162,7 @@ Use `run --receipt auto` for the regular summary with a receipt. Use `summary --
 
 - `ltr audit BATCH` or `ltr audit --project NAME --all` compares worker identities and retained log, input, checkpoint and successful artifact hashes against current files. Check issues, supervisor status and skipped batches. A complete comparison can include failed tasks. Missing historical hashes are unknown. Hashing large artifacts takes time and counts toward the task check deadline.
 - `ltr export BATCH --output FILE` saves a snapshot without collecting. The private `ltr.receipt/1` document contains owner and task records, validation results, normalized plan metadata, and SHA-256 fingerprints. Times are Unix seconds except monotonic ticks and Windows process creation IDs. Arguments are hashed, environment overrides record names only. Keep the original plan. Paths, checks and metrics may be sensitive. Exports require a fresh path.
-- `ltr handoff --project NAME --output handoff.json` saves a project summary. `ltr reconcile handoff.json` compares it to the same home, including new, missing and changed batches. Audit files separately. Neither command launches, acknowledges or retries tasks.
+- `ltr handoff --project NAME --output handoff.json` saves a project summary. Version 2 lists decision, failure, blocked and uncollected IDs separately. `has_failed_checks` marks rejected checks. `has_result_error` marks a missing or invalid report. Both can accompany `needs_input`. Version 1 files remain comparable on their original fields. `ltr reconcile handoff.json` compares it to the same home, including new, missing and changed batches. Audit files separately. Neither command launches, acknowledges or retries tasks.
 - `ltr schema plan`, `ltr schema result`, `ltr explain invalid_result` and `ltr normalize PLAN` show fields, diagnostics and the fingerprints used for matching. `ltr validate-result FILE` checks the result format. Add `--plan PLAN --task ID` to enforce declared artifact names and required checks. File contents are verified by the running job.
 - For Python producers, copy [ltr.py](ltr.py) beside your script or put the installed `app` directory on the import path. Declare `"result":"report.json","required_checks":["complete"]` in the task. Managed `Result` writes metrics and false checks on normal block exit. The producer can continue. LTR rejects the report as `invalid_result` and blocks dependents. The helper writes `status: failed` for false checks. Older producers can still emit `success` with false checks, which also fail acceptance. After the block, `report.require_passed()` reads the saved report and checks all reported and plan-required names. The supervisor supplies `LTR_REQUIRED_CHECKS` to managed producers. Do not override it. If `require_passed()` raises after the block, the saved report survives a nonzero exit. An exception escaping the block itself prevents publication of a partial report. The helper cannot certify artifacts or process cleanup. Standalone checks raise after writing. Place publication in a gated downstream task.
 
@@ -191,6 +191,8 @@ When you already need multiple reports, pipe one UTF-8 JSON argument array per l
 '["logs","nightly","compile","--stderr","--tail","10"]',
 '["validate-result","reports/timing.json"]' | ltr query
 ```
+
+Use `ltr query --status` to get the physical `line` number, `exit_code` and `result` for each request. Rejected requests include `error` and `message`. Blank lines produce no reply. PowerShell can serialize an argument array with `ConvertTo-Json -Compress -InputObject $argv`. Use forward slashes in hand-written JSON paths or escape backslashes.
 
 Read replies in order. Each is flushed before the next request. A malformed or rejected line returns `line`, `error` and `message` on stdout. Later requests continue. At EOF the process exits 1 if any request failed, otherwise 3 if any returned 3, otherwise 0. Check each result, including `complete` and `state`.
 
@@ -229,6 +231,7 @@ Use `ltr run nightly plan.json --brief` to submit work and wait for the whole ba
 
 - `list` and `stats` scan local batch databases without acknowledging results or changing states. `unrecovered` means the owner is gone but recovery has not committed the interruption yet. Run `recover BATCH` to reconcile. Check `skipped` for unreadable or busy databases.
 - `stats --since 7d` uses registration time, excluding undated older batches. Ages accept hours or days. State counts include active tasks. Resource totals cover terminal tasks. `seconds` sums monotonic time from the process creation call until the guard observes exit or termination (older versions included cleanup), `batch_wall_seconds` sums completed batch durations even when overlapping. `queue_seconds` includes dependency waits. `delivery_seconds` sums delays to the first CLI pickup of each task, excluding any subsequent merge wait. It cannot confirm output delivery or model activity. `averages` returns `null` without samples. Byte totals measure emitted output, including bytes discarded during truncation.
+- If audit reports `prune_pending` after an interruption, repeat the same authorized `prune --logs-only` command with its age filter. It reconciles a completed deletion or resumes for the same file. Reappeared or replaced logs are protected.
 - Preview `prune --older-than 30d --dry-run`, then use `prune --older-than 30d --logs-only` only when the evidence is no longer needed. Age starts at the latest recorded registration, completion, pickup or acknowledgement. Pruning requires recognized terminal states and valid timestamps. Successive timestamps can differ by up to one second in reverse order to accommodate small clock adjustments. It skips unknown states, interrupted work and unverified cleanup. Check `skipped` for retained batches. Only regular task stdout/stderr logs are removed. The ledger, duplicate protection, supervisor log, temporary directories and outputs remain. Historical log paths may no longer exist.
 
 ### Estimated token savings
@@ -302,16 +305,18 @@ If a task writes a machine-readable JSON report (say `result.json`), declare `"r
 - Caps: 64 KiB max, up to 128 finite numeric `metrics` and 128 boolean `checks` (all `true`), keys 1–64 chars (`a-z`, `A-Z`, `0-9`, `_`, `.`, `-`). Duplicate keys, unknown fields, failed checks, or undeclared artifact names trigger `invalid_result` and block downstream tasks.
 - All plan `artifacts` are still verified independently. Use `run --results` or `summary --results` for successful tasks. Use `recover BATCH ID --results` for one saved report, including failure evidence.
 
-### Execution and evidence in v1.4.0
+### Execution and evidence
 
-The [v1.3.2 vs v1.3.1 validation timings](https://github.com/CHOCH2R/ltr/blob/v1.4.0/VALIDATION.md) are historical. See the separate v1.3.4 measurements for event reply sizes and elapsed time, including slower cases.
+Use `ltr schema plan` for field types, defaults and units. `--parallel` sets a ceiling. When the memory budget is tighter, `memory_parallel_upper_bound` gives the smaller ceiling. For trusted batch scripts use `cmd.exe /d /c build.cmd`, for PowerShell use `pwsh -NoProfile -File build.ps1`. Only `exec --stages` expands `"{id}"`. Quote it in PowerShell.
+
+`ltr cancel BATCH ID --wait --brief` reports counts for the selection. Check `active` and any cleanup warnings before reuse. `owner_unverified` returns exit 3. For per-task evidence use `ltr recover BATCH ID --results`.
 
 - `execution: submitted` means a new batch was registered. Compare `project` when set and `plan_id` (the first 12 hex digits of the plan fingerprint). `cwd_changed:true` means the caller is outside the original submission directory. The field is absent for a match and null for older records. A plan may use several task directories.
 
-Before delivery, collection, cancellation or rejoining from another directory, inspect `ltr summary BATCH --brief`. Confirm the original project and supply `--expect-plan PLAN_ID` on `run` without a file, `wait_any`, `collect` or `cancel`. Older batches without directory records show `cwd_changed:null`. A fingerprint does not cover unlisted code or environment values. Acknowledge handled IDs across pages with `ltr collect BATCH ID ... --counts-only`.
+Before delivery, collection, cancellation or rejoining from another directory, inspect `ltr summary BATCH --brief`. Check `submitted_from` on newer batches. Use the full summary if the brief omits a long path. Confirm the original project and supply `--expect-plan PLAN_ID` on `run` without a file, `wait_any`, `collect` or `cancel`. Older batches without directory records show `cwd_changed:null`. A fingerprint does not cover unlisted code or environment values. Acknowledge handled IDs across pages with `ltr collect BATCH ID ... --counts-only`.
 - Check `has_failure` and `needs_input` independently. Both can be true. `drained:true` describes event consumption. Check `batch_state` when present, otherwise use `summary BATCH --brief` before reporting an outcome.
-- `execution: replayed` means an existing terminal batch was read. `rejoined` means work was active on entry. Neither starts new work. Use a new ID for a fresh verification. The fingerprint does not track undeclared source files, inherited variable values or tools replaced at the same path. Omit the plan to rejoin after a policy change.
-- `cancel BATCH ID --grace 15 --wait --timeout 30` waits only for selected tasks without collecting. Exit 3 means work remains active. Verify terminal states and checkpoints before deleting files.
+- `execution: replayed` means an existing terminal batch was read. A replayed `run` can still publish a receipt and acknowledge outstanding results. `rejoined` means work was active on entry. Neither starts new work. Use a new ID for a fresh verification. The fingerprint does not track undeclared source files, inherited variable values or tools replaced at the same path. Omit the plan to rejoin after a policy change.
+- `cancel BATCH ID --grace 15 --wait --timeout 30` waits only for selected tasks without collecting. Exit 3 means work remains active or supervisor identity is uncertain. Verify terminal states and checkpoints before deleting files.
 - `audit BATCH --strict` exits 1 for missing or inconsistent evidence, 3 for active or uncertain ownership, and 0 for complete coverage. A failed task can have complete evidence. Single-batch audit and export replies count toward gain. Project-wide replies have no single batch owner. Project audits count uncommitted registrations separately. Registered receipts require matching size and digest. Intentionally pruned logs are labeled `pruned` and still fail strict audit. Pruning preserves logs awaiting token counts unless the batch is already excluded by `gain.incomplete`. Run `gain --encoding ENCODING --cache-counts` first.
 - Both forms of `validate-result` share task, dependency and output declarations. `FILE --plan PLAN --task ID` reads only the supplied report. `--plan PLAN --all` reads each declared report once. Neither requires launch environment checks or input hashing.
 - To consume a generated file, use `after`, declare the file in the producer's `artifacts` with `fresh_artifacts: true`, and reference it in the consumer's `inputs` or by explicit executable path, e.g. `.\\build\\sim.exe` in JSON. The consumer may use a directory created for that artifact. Launch checks the producer digest. Existing inputs shared by tasks are hashed once per plan and again before each launch.

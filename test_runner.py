@@ -137,7 +137,7 @@ class Integration(unittest.TestCase):
         self.assertEqual(drained["batch_state"], data["state"])
         self.assertEqual(data["verification"]["business_checks"]["failed"], 2)
         self.assertEqual(self.run_cli("recover", "missing")["tasks"][0]["error"],
-                         "missing required check")
+                         "missing required check: timing")
         self.assertTrue((self.root / "alias").samefile(self.root / "old"))
         self.assertEqual(data["collected_now"], len(tasks))
         self.assertFalse((self.root / "bad").exists())
@@ -229,6 +229,17 @@ class Integration(unittest.TestCase):
         self.assertIn("ltr: truncated", marker["text"])
         self.assertTrue((self.folder / "t-wide/stdout.log").read_bytes().decode("utf-16").endswith("END"))
         self.assertTrue(self.run_cli("audit", "--strict")["batches"][0]["complete"])
+
+        # The 4 MiB tail starts inside a character on a line that is discarded.
+        path = self.folder / "t-wide/stdout.log"
+        for enc, char, cut in (("gbk", "\u6f22", 1), ("gb18030", "\U0001f600", 2),
+                               ("utf-16-le", "\U0001f600", 2)):
+            end = (char + "\nEND\n").encode(enc)
+            path.write_bytes(end + b"x\x00" * ((4194304 + cut - len(end)) // 2) +
+                             b"x" * ((cut - len(end)) % 2))
+            excerpt = self.run_cli("logs", "wide", "--encoding", enc, "--match", "END")
+            self.assertNotIn("decode_loss", excerpt)
+            self.assertEqual(excerpt["text"].strip(), "END")
 
     def test_task_environment_and_temp_isolation(self):
         self.env.pop("PYTHONDONTWRITEBYTECODE", None)
@@ -382,8 +393,28 @@ class Integration(unittest.TestCase):
         audit = self.run_cli("audit")["batches"][0]
         self.assertFalse(audit["complete"])
         self.assertEqual([i["reason"] for i in audit["issues"]], ["pruned", "pruned"])
+        log.write_text("new")
+        for options in (["--dry-run"], ["--logs-only"]):
+            result = self.run_cli(*prune, *options)
+            self.assertEqual(result["skipped"]["reappeared_after_prune"], 1)
+            self.assertEqual(log.read_text(), "new")
         self.assertTrue(self.submit(tasks)["duplicate"])
         self.assertEqual(self.run_cli("stats")["totals"]["delivery_samples"], 1)
+
+    def test_prune_reconciles_interrupted_unlink(self):
+        self.run_cli("run", "-", data=dict(tasks=[task("one", "print(123)")]))
+        self.wait_for_supervisor()
+        prune = ("prune", "--older-than", "0h", "--logs-only")
+        with closing(sqlite3.connect(self.folder / "state.db")) as db:
+            db.execute("CREATE TABLE pruned(task TEXT,stream TEXT,stamp REAL,PRIMARY KEY(task,stream))")
+            db.execute("CREATE TRIGGER stop BEFORE INSERT ON pruned BEGIN SELECT RAISE(ABORT,'stop'); END")
+            self.assertEqual(self.run_cli(*prune)["skipped"]["io_error"], 1)
+            self.assertFalse((self.folder / "t-one/stdout.log").exists())
+            self.assertEqual(self.run_cli("audit")["batches"][0]["issues"][0]["reason"], "prune_pending")
+            db.execute("DROP TRIGGER stop")
+            self.assertEqual(self.run_cli(*prune)["files"], 1)
+            self.assertEqual(db.execute("SELECT count(*) FROM pruned").fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT count(*) FROM pruning").fetchone()[0], 0)
 
     def test_shared_reservations_are_atomic(self):
         limits = {"memory_mb": 100, "resource/license": 1}
@@ -545,12 +576,31 @@ class Integration(unittest.TestCase):
         calls = self.run_cli("gain", "--batch", "test")["by_command"]
         self.assertEqual((calls["summary"]["calls"], calls["logs"]["calls"]), (2, 1))
 
+        request = b'\r\n["summary","test","--format","text"]\n["audit","test","--strict"]\n\n'
+        p = subprocess.run([sys.executable, "-I", "-S", "-B", ROOT / "runner.py", "query", "--status"],
+                           cwd=self.root, env=self.env, input=request, capture_output=True, timeout=15)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        bad, good = map(json.loads, p.stdout.splitlines())
+        self.assertEqual((bad["line"], bad["exit_code"], good["line"], good["exit_code"]), (2, 1, 3, 0))
+        self.assertTrue(good["result"]["batches"][0]["complete"])
+        (self.folder / "t-one/stdout.log").write_bytes(b"x" * 2000)
+        result = subprocess.check_output([sys.executable, "-I", "-S", "-B", ROOT / "runner.py", "query", "--status"],
+                                         cwd=self.root, env=self.env, timeout=15,
+                                         input=b'["logs","test","one","--max-tokens","512"]')
+        self.assertLessEqual(len(result.rstrip()), 512)
+        self.assertTrue(json.loads(result)["result"]["clipped"])
+
     def test_report_contract(self):
         file = self.root / "result"
         file.write_text('{"status":"success","checks":{"ok":true}}')
         one = task("one", "pass", result="result", required_checks=["ok"], inputs=["gone"])
         self.assertTrue(self.run_cli("validate-result", file, "--plan", "-", "--task", "one",
                                      data=dict(tasks=[one]))["valid"])
+        for path in ("nul", "aux.txt", "sub/COM1.log", "con.json"):
+            self.assertIn("reserved", self.run_cli("validate", "-", error=True,
+                          data=dict(tasks=[dict(one, inputs=["result"], result=path)])))
+        self.assertIn("directory", self.run_cli("validate", "-", error=True,
+                      data=dict(tasks=[dict(one, inputs=["result"], result="result/out")])))
         alias = task("two", "pass", result="result", artifacts={"result": None})
         first = task("first", "pass", artifacts={"result": None})
         self.assertIn("conflicts", self.run_cli("validate", "-", data=dict(tasks=[first, alias]),
@@ -576,7 +626,11 @@ class Integration(unittest.TestCase):
         client = self.start("submit", "-", "--wait", "--timeout", "0", data=dict(tasks=tasks))
         out, err = client.communicate(timeout=15)
         self.assertEqual(client.returncode, 3, err or out)
+        probe = subprocess.run([sys.executable, "-S", "-B", ROOT / "runner.py", "query", "--status"],
+                               input=b'["audit","test","--strict"]\n', env=self.env, cwd=self.root,
+                               capture_output=True, timeout=10)
         (self.root / "go").touch()
+        self.assertEqual((probe.returncode, json.loads(probe.stdout)["exit_code"]), (3, 3))
         self.assertTrue(json.loads(out)["batch_active"])
         self.assertIn("host_job", json.loads(out))
         self.wait_for_supervisor()
@@ -585,7 +639,12 @@ class Integration(unittest.TestCase):
         self.assertEqual(wrong.returncode, 1)
         self.assertIn(b"--expect-plan", wrong.stderr)
         self.assertEqual(self.run_cli("summary")["uncollected"], 2)
+        self.assertTrue(all(t["consumed"] is None for t in self.run_cli("recover")["tasks"]))
         plan_id = json.loads(out)["plan_id"]
+        summary = json.loads(subprocess.check_output(
+            [sys.executable, "-S", "-B", ROOT / "runner.py", "summary", "test", "--brief"],
+            cwd=self.folder, env=self.env, timeout=15))
+        self.assertEqual(Path(summary["submitted_from"]), self.root)
         self.assertIn("unexpected plan", self.run_cli("collect", "a", "--expect-plan", "wrong", error=True))
         with closing(sqlite3.connect(self.folder / "state.db")) as db:
             self.assertEqual(db.execute("SELECT count(received),count(consumed) FROM task").fetchone(), (0, 0))
@@ -620,6 +679,23 @@ class Integration(unittest.TestCase):
             self.assertEqual(report["groups"]["demo"]["batches"], 1)
         with self.assertRaisesRegex(ValueError, "registration"):
             runner.receipt(self.root / "b-pending", audit=True)
+
+    def test_exec_boundary_and_extended_home(self):
+        self.env["LTR_HOME"] = "\\\\?\\" + str(self.root)
+        for tail in (["hostname"], ["python", "-V"]):
+            p = subprocess.run([sys.executable, "-S", "-B", ROOT / "runner.py", "exec", "--", *tail],
+                               env=self.env, cwd=self.root, capture_output=True, timeout=10)
+            self.assertEqual(p.returncode, 1)
+            self.assertIn("batch", json.loads(p.stderr)["message"])
+        self.assertFalse(list(self.root.glob("b-*")))
+        report = self.run_cli("exec", "--stages", "a,b,c,d", "--parallel", "4", "--",
+                              sys.executable, "-S", "-c", "print(123)")
+        self.assertEqual(report["memory_parallel_upper_bound"], 2)
+        self.assertEqual(self.run_cli("audit", "--strict")["batches"][0]["receipt"], "verified")
+        self.assertEqual(self.run_cli("logs", "a")["text"].strip(), "123")
+        self.assertEqual(self.run_cli("gain", "--batch", "test")["calls"], 3)
+        self.env["LTR_HOME"] = str(self.root)
+        self.assertEqual(self.run_cli("run", "--brief")["collected_now"], 0)
 
     def test_exec_stages(self):
         program = ("import sys,json; key=sys.argv[1]; assert sys.argv[2:]==['--','--help']; "
@@ -704,7 +780,7 @@ class Integration(unittest.TestCase):
         src.write_bytes(b"v1")
         code = ("open('gate','w').write('{\"status\":\"failed\",\"checks\":{\"ok\":false}}'); "
                 "raise SystemExit(42)")
-        plan = dict(tasks=[task("gate", code, inputs=["shared"], result="gate", required_checks=["ok"],
+        plan = dict(project="chips", tasks=[task("gate", code, inputs=["shared"], result="gate", required_checks=["ok"],
                                 decision_exit=42), task("peer", "pass", inputs=["shared"]),
                            task("publish", "open('sent','x')", after=["gate", "peer"])])
         self.run_cli("run", "-", "--brief", data=plan, error=True)
@@ -720,6 +796,13 @@ class Integration(unittest.TestCase):
         for report in (summary, replayed, self.wait()):
             self.assertTrue(report["needs_input"] and report["has_failure"] and report["has_failed_checks"])
         self.assertEqual(self.run_cli("audit", "--strict")["batches"][0]["files_checked"], 7)
+        handoff = json.loads(subprocess.check_output(
+            [sys.executable, "-S", "-B", ROOT / "runner.py", "handoff", "--project", "chips"],
+            env=self.env, cwd=self.root, timeout=15))["batches"]["test"]
+        self.assertTrue(handoff["has_failed_checks"] and handoff["has_failure"] and handoff["needs_input"])
+        self.assertEqual((handoff["decisions"], handoff["failed"], handoff["blocked"]),
+                         (["gate"], ["gate"], ["publish"]))
+        self.assertEqual(handoff["plan_id"], summary["plan_id"])
         stamp = src.stat().st_mtime_ns
         src.write_bytes(b"v2")
         os.utime(src, ns=(stamp, stamp))
@@ -727,6 +810,14 @@ class Integration(unittest.TestCase):
         self.assertFalse(audit["complete"])
         self.assertCountEqual([(i["task"], i["reason"]) for i in audit["issues"]],
                               [("gate", "changed"), ("peer", "changed")])
+
+    def test_missing_decision_report(self):
+        decision = task("ask", "raise SystemExit(42)", decision_exit=42, result="missing", required_checks=["ok"])
+        self.run_cli("run", "-", "--brief", data=dict(tasks=[decision]), error=True)
+        for report in (self.run_cli("summary", "--brief"), self.wait()):
+            self.assertTrue(report["needs_input"] and report["has_result_error"])
+            self.assertNotIn("has_failed_checks", report)
+        self.assertEqual(self.run_cli("recover")["tasks"][0]["result_error"], "result_not_produced")
 
     def test_process_gate_and_failure_evidence(self):
         tasks = []
@@ -878,6 +969,11 @@ class Integration(unittest.TestCase):
         self.assertTrue(all(t["state"] == "succeeded" for t in r["tasks"]))
         self.assertLess(r["tasks"][0]["received"], r["tasks"][1]["ended"])
         self.assertTrue(r["active"])
+        # A full page must not wait for c or the remaining merge interval.
+        page = self.start("wait_any", "--limit", "1", "--merge-ms", "30000")
+        out, err = page.communicate(timeout=5)
+        self.assertEqual(page.returncode, 0, err)
+        self.assertEqual(len(json.loads(out)["tasks"]), 1)
         self.run_cli("collect", "a", "b")
         (self.root / "last").touch()
         last = self.wait()["tasks"][0]

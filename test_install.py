@@ -107,6 +107,10 @@ class Installer(unittest.TestCase):
         env.pop("LTR_HOME", None)
         home = subprocess.check_output([self.root / "bin/ltr.exe", "--home"], env=env)
         self.assertEqual(Path(home.decode("utf8").strip()), state)
+        broken = self.root.parent / "missing-python.exe"
+        broken.write_bytes(install.launcher(str(self.root / "missing.exe")))
+        p = subprocess.run([broken, "--version"], capture_output=True, timeout=10)
+        self.assertEqual((p.returncode, json.loads(p.stderr)["error"]), (1, "launcher_error"))
         other = self.root.with_name("other")
         with self.assertRaisesRegex(ValueError, "another ltr command"):
             install.run("install", other, self.key, "cli")
@@ -156,7 +160,13 @@ class Installer(unittest.TestCase):
             install.run("check", self.root, self.key)
         custom.write_bytes(b"# Tools\n- E:\\Tools\\local-task-runner\n")
         self.assertTrue(install.guidance.init("install")["installed"])
+        custom.write_text("Run LTR.EXE run nightly plan.json --brief")
+        self.assertEqual(install.guidance.init("install")["instructions"]["codex"], "manual")
+        custom.write_text("In LTR list views, align icons left.")
+        self.assertTrue(install.guidance.init("install")["installed"])
         custom.write_bytes(before)
+        created = claude / "CLAUDE.md"
+        created.write_bytes(created.read_bytes().replace(b"\n", b"\r\n"))
         install.run("install", self.root, self.key, "cli")
         self.assertFalse((claude / "CLAUDE.md").exists())
         self.assertEqual(prompt.read_bytes(), raw)

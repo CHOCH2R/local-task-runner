@@ -21,7 +21,8 @@ def name(value):
 def check_program(program):
     require(program and re.split(r"[/\\]", program)[-1] not in ("", ".", ".."), "missing executable")
     require(Path(program).suffix.lower() not in (".bat", ".cmd"),
-            f"{program}: batch scripts require an explicit command interpreter")
+            f"{program}: batch scripts require an explicit command interpreter, e.g. cmd.exe /d /c build.cmd")
+    require(Path(program).suffix.lower() != ".ps1", f"{program}: use pwsh -NoProfile -File script.ps1")
     require(not Path(program).anchor or Path(program).is_absolute(),
             "use a fully qualified or relative executable path")
 
@@ -32,7 +33,7 @@ def executable(program, cwd, env, generated):
     if os.path.dirname(program):
         candidates = [cwd / program]
     else:
-        dirs = (Path(p.strip('"')) for p in os.get_exec_path(env if "PATH" in env else None))
+        dirs = (Path(p.strip().strip('"')) for p in os.get_exec_path(env if "PATH" in env else None))
         candidates = (d / program for d in dirs if d.is_absolute())
     for path in candidates:
         suffixes = ("",) if path.suffix.lower() in (".exe", ".com") else (".exe", ".com")
@@ -40,7 +41,7 @@ def executable(program, cwd, env, generated):
             file = path.with_name(path.name + suffix)
             if file.is_file() or (os.path.dirname(program) and output_identity(file.resolve()) in generated):
                 return str(file.absolute())
-    raise ValueError(f"executable not found: {program!r} (use an .exe or explicit interpreter)")
+    raise ValueError(f"executable not found: {program!r} (use .exe/.com, cmd.exe /d /c for .cmd/.bat or pwsh -File for .ps1)")
 
 
 def positive(value, maximum, field="value"):
@@ -62,10 +63,40 @@ def input_digest(cwd, relative, stop=None):
         return digest.hexdigest()
 
 
-PLAN_KEYS = "tasks parallel memory_mb log_mb reserve_mb log_overflow project resource_group".split()
-TASK_KEYS = ("id argv cwd after timeout memory_mb artifacts decision_exit env result required_checks "
-             "queue_timeout check_timeout fresh_artifacts inputs requires_env resources cpu_slots "
-             "exclusive exclusive_cwd checkpoint").split()
+# The field catalogue is also the allowlist used by both validators.
+PLAN_FIELDS = {
+    "tasks": "array of 1..256 tasks, any order, acyclic after edges",
+    "parallel": "integer 1..32, default 2",
+    "memory_mb": "integer 1..1048576, total budget, default 4096",
+    "log_mb": "integer 1..1024 per stream, default 16",
+    "reserve_mb": "integer 1..1048576 free on task and state volumes, default 256",
+    "log_overflow": "truncate (default) or terminate",
+    "project": "optional ID for history and handoff",
+    "resource_group": "optional group ID configured in limits.json",
+}
+TASK_FIELDS = {
+    "id": "unique ID",
+    "argv": "nonempty string array, .exe or .com. Use cmd.exe /d /c for .cmd/.bat or pwsh -File for .ps1",
+    "cwd": "directory string relative to submission or absolute, default submission directory",
+    "after": "array of prerequisite IDs, all must succeed, default []",
+    "timeout": "runtime seconds, default 86400",
+    "memory_mb": "integer 1..batch memory_mb, default min(2048, batch memory_mb)",
+    "artifacts": "object mapping paths to SHA-256 or null (nonempty file), default {}",
+    "decision_exit": "optional integer 1..255 requests human input and blocks dependents",
+    "env": "object of string overrides, default inherited environment, managed variables reserved",
+    "result": "optional fresh JSON path, see schema result",
+    "required_checks": "1..128 distinct check names, requires result",
+    "queue_timeout": "registration to launch seconds, default unlimited",
+    "check_timeout": "seconds per preflight or finalization, default 3600",
+    "fresh_artifacts": "boolean, require absent before launch, default false",
+    "inputs": "nonempty path array or path to SHA-256 map. Generated inputs require after and fresh artifacts",
+    "requires_env": "array of required nonempty variable names, default []",
+    "resources": "object mapping limits.json resource IDs to integers 1..1048576",
+    "cpu_slots": "integer 1..1048576, default 1, explicit value requires limits.json",
+    "exclusive": "array of shared lock IDs, default []",
+    "exclusive_cwd": "boolean, reserve the working directory, default false",
+    "checkpoint": "optional fresh path for cooperative cancellation",
+}
 
 
 def sort_tasks(data):
@@ -77,7 +108,7 @@ def sort_tasks(data):
         require(isinstance(task, dict) and "id" in task, f"tasks[{i}]: missing id")
         key = name(task["id"])
         require(key not in by_id, f"duplicate task ID: {key}")
-        unknown = set(task) - set(TASK_KEYS)
+        unknown = set(task) - TASK_FIELDS.keys()
         require(not unknown, f"{key}: unknown task fields: {', '.join(sorted(unknown))}")
         require("argv" in task, f"{key}: missing argv")
         argv = task["argv"]
@@ -156,21 +187,31 @@ def check_layout(tasks, fresh, artifacts, readers):
     outputs = fresh.keys() | artifacts.keys()
     if not outputs:
         return
-    for path in outputs:
-        require(outputs.isdisjoint(path.parents), f"output also required as a directory: {path}")
+    files = outputs | {path for path, _ in readers}
+    for path in files:
+        require(files.isdisjoint(path.parents), f"file also required as a directory: {path}")
     for t in tasks:
         cwd = output_identity(Path(t["cwd"]))
-        require(cwd not in outputs and outputs.isdisjoint(cwd.parents),
+        require(cwd not in files and files.isdisjoint(cwd.parents),
                 f"{t['id']}: output conflicts with working directory")
     for path, key in readers:
         require(path not in outputs, f"{key}: input or executable overlaps output {path}. "
                 "Declare after on the consumer and fresh_artifacts on the producer, or use separate files")
 
 
+def generated_inputs(task, parents, artifacts, fresh):
+    ancestors = parents[task["id"]] = set(task["after"])
+    for dep in task["after"]:
+        ancestors.update(parents[dep])
+    return {path: ref for path, ref in artifacts.items()
+            if ref[0] in ancestors and fresh.get(path) == ref[0]}
+
+
 def report_tasks(data):
     """Validate declarations even when the original execution environment is gone."""
     tasks = ordered_tasks(data)
     fresh, artifacts, output_names = {}, {}, {}
+    parents, readers = {}, []
     for task in tasks:
         directory = task.get("cwd", ".")
         require(isinstance(directory, str) and directory, f"{task['id']}: invalid working directory")
@@ -178,14 +219,19 @@ def report_tasks(data):
         inputs = task.get("inputs", ())
         require(len({artifact_path(k, "input") for k in inputs}) == len(inputs), f"{task['id']}: duplicate input")
         coordination.demand(task, data.get("resource_group"), None)
+        generated = generated_inputs(task, parents, artifacts, fresh)
+        for path in inputs:
+            full = output_identity((Path(task["cwd"]) / path).resolve())
+            if full not in generated:
+                readers.append((full, task["id"]))
         register_outputs(task, fresh, artifacts, output_names)
-    check_layout(tasks, fresh, artifacts, ())
+    check_layout(tasks, fresh, artifacts, readers)
     return tasks
 
 
 def ordered_tasks(data):
     require(isinstance(data, dict), "expected a plan object")
-    unknown = set(data) - set(PLAN_KEYS)
+    unknown = set(data) - PLAN_FIELDS.keys()
     require(not unknown, "unknown plan fields: " + ", ".join(sorted(unknown)))
     require(data.get("log_overflow", "truncate") in ("truncate", "terminate"), "invalid log_overflow")
     positive(data.setdefault("parallel", 2), 32, "parallel")
@@ -233,6 +279,7 @@ def ordered_tasks(data):
 
 def command_plan(args, argv):
     """Expand repeated invocations to ordinary plan data before validation."""
+    require(not args.check or args.result, "--check requires --result FILE")
     stages = args.stages.split() if args.stages is not None else ["main"]
     require(stages, "expected at least one stage")
     tasks, previous = [], []
@@ -286,11 +333,7 @@ def plan(data, home):
     has_outputs = any(t.get("artifacts") or "result" in t or "checkpoint" in t for t in tasks)
     for t in tasks:
         key = t["id"]
-        ancestors = parents[key] = set(t["after"])
-        for dep in t["after"]:
-            ancestors.update(parents[dep])
-        generated = {path: ref for path, ref in artifacts.items()
-                     if ref[0] in ancestors and fresh.get(path) == ref[0]}
+        generated = generated_inputs(t, parents, artifacts, fresh)
         argv = t["argv"]
         directory = t.get("cwd", ".")
         require(isinstance(directory, str) and directory, f"{key}: invalid working directory")

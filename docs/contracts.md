@@ -28,4 +28,10 @@ Use this checklist when changing the Windows supervisor, command responses or st
 
 An audit is a sequence of file observations. For each batch it reads an identical input path once under the same root and link policy, and compares every task's expected digest independently. `files_checked` counts successful comparisons. Different paths, policies and subsequent audits get separate reads. Keep inputs stable during a scan. The filesystem has no cross-file snapshot here.
 
+## Recovery across versions
+
+A whole-batch `run` acknowledges every terminal result after any requested receipt is saved. Resume event mode with the original `wait_any` selection. `summary` and `recover` leave acknowledgements unchanged. A client error after registration can include `registered:true`, `batch` and `plan_id`. Check that batch before starting new work.
+
+Version 1 handoffs compare the original state, counts, start time, pending and unsuccessful IDs, and uncollected count. Version 2 separates decisions and blocked tasks, includes the plan ID, and records failed checks and report errors. Receipt replay still requires an exact byte match, including legacy fields when present. A missing historical result digest remains unknown to strict audit.
+
 Timing comparisons use the [command benchmark](../bench/README.md). Keep the original exit codes, output limits, task count, durable commits, receipt checks and negative cases. A speedup for one workload only describes that workload.

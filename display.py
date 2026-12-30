@@ -243,6 +243,8 @@ def listing(d):
             labels.append("failed")
         if b.get("needs_input") and b["state"] != "needs_input":
             labels.append("needs_input")
+        if b.get("has_result_error"):
+            labels.append("result error")
         return " + ".join(labels)
 
     rows = d["batches"]
@@ -276,7 +278,7 @@ def details(lines, data, indent="  "):
                     details(lines, row, indent + "  ")
             else:
                 lines.append(f"{indent}{label}  " + ", ".join(map(str, value)))
-        elif value is None and indent != "  ":
+        elif value is None:
             lines.append(f"{indent}{label}  null")
         elif value is not None:
             lines.append(f"{indent}{label}  {value}")
@@ -311,6 +313,9 @@ def workflow(d, recover):
         if "collected_now" in d:
             lines.append(f"Collected now  {d['collected_now']}")
         warnings(lines, d)
+        details(lines, {k: d[k] for k in ("active", "checks_required", "checks_passed", "has_failure",
+                        "has_failed_checks", "has_result_error", "needs_input", "artifacts_fresh", "artifacts_pinned",
+                        "submitted_from", "memory_parallel_upper_bound") if k in d})
         for k, v in d["verification"].items():
             lines.append(f"{k.replace('_', ' '):<17} {counts(v)}")
         if d.get("memory_limit_hits"):
@@ -332,6 +337,10 @@ def workflow(d, recover):
                      else "No active tasks remain in this selection.")
     if d.get("batch_active") and not d.get("active"):
         lines.append("This batch still has active tasks.")
+    if "selected" in d:
+        lines.append(f"Selected  {d['selected']}  |  {counts(d['counts'])}")
+        details(lines, {k: d[k] for k in ("temp_retained", "temp_unverified", "checkpoint_error",
+                        "has_failure", "has_failed_checks", "has_result_error", "needs_input") if k in d})
     if d.get("owner_unverified"):
         lines.append("Supervisor identity is uncertain. Reconcile before proceeding.")
     for task in d.get("tasks", d.get("failures", [])):
@@ -450,6 +459,11 @@ def render(args, data):
         table(lines, ("Batch", "State", "Uncollected", "Pending", "Failed"),
               ((k, b["state"], b["uncollected"], ", ".join(b["pending"]) or "-", ", ".join(b["failed"]) or "-")
                for k, b in data["batches"].items()))
+        for key, batch in data["batches"].items():
+            lines.append(f"{key}  /  Plan {batch['plan_id']}")
+            details(lines, {k: batch[k] for k in ("has_failure", "has_failed_checks", "has_result_error",
+                            "decisions", "blocked", "uncollected_ids", "cleanup_unverified", "temp_retained")
+                            if batch.get(k)})
         if data["unknown"]:
             lines.append("Unavailable batches  " + ", ".join(data["unknown"]))
     elif cmd == "explain":
@@ -463,19 +477,9 @@ def render(args, data):
             lines.append(f"Reports  {data['reports']}")
     elif cmd == "schema":
         lines = [f"{args.kind.capitalize()} fields"]
-        if args.kind == "plan":
-            for key, required in (("fields", "required"), ("task_fields", "task_required")):
-                lines.append("")
-                lines.append("Batch" if key == "fields" else "Task")
-                lines.append("  Required  " + ", ".join(data[required]))
-                optional = [v for v in data[key] if v not in data[required]]
-                for i in range(0, len(optional), 4):
-                    lines.append("  " + ", ".join(optional[i:i + 4]))
-            lines.append("")
-        else:
+        if args.kind == "result":
             table(lines, ("Field", "Constraint"), data["fields"].items())
-        details(lines, {k: v for k, v in data.items()
-                        if k not in ("fields", "required", "task_fields", "task_required")})
+        details(lines, {k: v for k, v in data.items() if k not in ("fields", "task_fields")})
     elif cmd == "reconcile":
         lines = [f"Project  {data['project']}  ·  {len(data['changed'])} changed"]
         for field in ("unknown", "missing", "added"):
@@ -487,7 +491,7 @@ def render(args, data):
         details(lines, data)
     elif getattr(args, "brief", False) and cmd in ("summary", "run"):
         lines = [f"{data['batch']}  /  {data['state']}  /  {duration(data['seconds'])}",
-                 f"Tasks {data['tasks']}  |  Tasks with required checks passed {data['verified']}"]
+                 f"Tasks {data['tasks']}  |  Checks passed {data['checks_passed']}  |  Required {data['checks_required'] if data['checks_required'] is not None else 'unknown'}"]
         if data.get("failures"):
             table(lines, ("Task", "State", "Exit", "Reason"),
                   ((f["id"], f["state"], f.get("exit_code", "-"), f.get("error", "-")) for f in data["failures"]))
@@ -497,7 +501,7 @@ def render(args, data):
                         lines.append(f"{failure['id']}  {k}  {value}")
             lines.append(f"Details  ltr recover {data['batch']} ID --results")
         details(lines, {k: v for k, v in data.items() if k not in
-                        ("batch", "state", "active", "seconds", "tasks", "verified", "checks_passed", "failures",
+                        ("batch", "state", "seconds", "tasks", "verified", "checks_required", "checks_passed", "failures",
                          "host_job", "client_job", "cwd_changed", "execution")})
     elif cmd == "logs":
         flags = [k for k in ("scan_limited", "more_lines", "clipped") if data[k]]
@@ -544,6 +548,8 @@ def render(args, data):
         lines.append("Pending registration  " + ", ".join(data["pending_registration"]))
     if data.get("batch_state"):
         lines.append("Batch outcome  " + data["batch_state"])
+        if data.get("has_result_error"):
+            lines.append("Declared result missing or invalid.")
         if data.get("needs_input") and data.get("has_failure"):
             lines.append("Both failure and a pending decision were recorded.")
     if data.get("cwd_changed"):

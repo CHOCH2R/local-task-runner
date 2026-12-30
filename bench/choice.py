@@ -13,7 +13,8 @@ import sys
 import tempfile
 import time
 
-from compare import HERE, MODEL, REPO, record_usage, verify_pipeline
+from compare import HERE, MODEL, REPO, agent_exit, agent_tree, record_usage, verify_pipeline
+from token_meter import database_uri
 
 
 def stage(work, source):
@@ -66,7 +67,7 @@ def score(work, mode, n):
 
 def registered(work):
     for path in (work / "state").glob("b-*/state.db"):
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        with closing(sqlite3.connect(database_uri(path), uri=True)) as db:
             if (db.execute("SELECT 1 FROM sqlite_master WHERE name='owner'").fetchone()
                     and db.execute("SELECT 1 FROM owner").fetchone()):
                 yield path.parent.name
@@ -74,7 +75,7 @@ def registered(work):
 
 def ledger(work, mode):
     path = work / "state/b-trial/state.db"
-    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+    with closing(sqlite3.connect(database_uri(path), uri=True)) as db:
         rows = list(db.execute("SELECT id,state,detail FROM task"))
         plan = json.loads(db.execute("SELECT * FROM provenance").fetchone()[1])
     ids = {t["id"]: t.get("result") for t in plan["tasks"]}
@@ -109,7 +110,7 @@ def staged_submission(work):
     meter = work / "state/b-trial/gain.db"
     if not meter.is_file():
         return False
-    with closing(sqlite3.connect(meter.as_uri() + "?mode=ro", uri=True)) as db:
+    with closing(sqlite3.connect(database_uri(meter), uri=True)) as db:
         return db.execute("SELECT command FROM call ORDER BY rowid LIMIT 1").fetchone() == ("exec",)
 
 
@@ -157,10 +158,11 @@ reply only PUBLISHED ROWS SUM or REJECTED ID ROW (the offending row in validator
     start = time.perf_counter()
     events = root / "events.jsonl"
     with events.open("xb") as out, (root / "stderr.log").open("xb") as err:
-        proc = subprocess.run(args, input=prompt.encode(), stdout=out, stderr=err, cwd=work, env=env, timeout=900)
+        with agent_tree(args, prompt, work, env, out, err) as handle:
+            code = agent_exit(handle, 900)
     batches = list(registered(work))
     row = dict(arm=arm, case=mode, rows_per_shard=n, model=MODEL, effort="high",
-               seconds=round(time.perf_counter() - start, 2), exit_code=proc.returncode,
+               seconds=round(time.perf_counter() - start, 2), exit_code=code,
                used_ltr=bool(batches), ledger_ok=None, shell_calls=0, source_queries=0, tool_chars=0, ok=False)
     expected = f"REJECTED w3 {n//2}" if mode == "reject" else f"PUBLISHED {2*n} {n*(2*n-1)}"
     answers, usage = [], []
@@ -192,7 +194,7 @@ reply only PUBLISHED ROWS SUM or REJECTED ID ROW (the offending row in validator
             row["used_stages"] = row["ledger_ok"] and staged_submission(work)
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
         row["work_ok"] = False
-    row["ok"] = (not proc.returncode and row["answer_ok"] and row["work_ok"] and row["usage_complete"]
+    row["ok"] = (not code and row["answer_ok"] and row["work_ok"] and row["usage_complete"]
                  and not row["event_errors"]
                  and (not batches or row["ledger_ok"])
                  and not (arm == "shell" and batches) and (arm != "ltr" or row["used_ltr"])

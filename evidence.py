@@ -11,32 +11,34 @@ from history import inventory, linked
 from ltr import require
 
 
+EXPLANATIONS = {
+    "invalid_result": "Use a fresh, regular UTF-8 result file up to 64 KiB. Inspect ltr recover BATCH ID --results. With a plan, use ltr validate-result FILE --plan PLAN --task ID.",
+    "invalid_artifact": "Check the declared relative path, freshness, nonempty content and any expected SHA-256.",
+    "input_changed": "A pinned input changed or became unavailable. Inspect the file before submitting a new ID.",
+    "queue_timeout": "The task exhausted its registration-to-launch deadline. Check dependencies and shared limits.",
+    "timeout": "The running process reached the task deadline. Inspect logs and side effects before retrying.",
+    "check_timeout": "Preflight or final checks exceeded check_timeout. Inspect retained files before retrying.",
+    "blocked": "A prerequisite did not succeed. Inspect its result first.",
+    "interrupted": "The supervisor exited early. Audit recorded identities and outputs before doing more work.",
+    "owner_unverified": "Use the submitting account to check the supervisor. Do not resubmit uncertain work.",
+    "needs_input": "The producer returned its declared decision code. Inspect its evidence before continuing.",
+    "failed": "Inspect the task exit code and use ltr logs BATCH ID --stderr --tail 20.",
+    "cancelled": "Cancellation may follow execution. Check graceful_exit, checkpoint and any side effects.",
+    "cleanup_error": "Process cleanup could not be confirmed. Check recorded identities and the working directory.",
+    "check_unavailable": "Both check workers were unavailable or a check failed internally. Inspect error, temp_unverified, logs and outputs before retrying.",
+    "disk_limit": "Free space on the state or task drive dropped below reserve_mb. Free space or adjust reserve_mb before submitting a new ID.",
+    "log_limit": "Task stdout or stderr exceeded log_mb under log_overflow=terminate. Inspect retained logs or use log_overflow=truncate.",
+    "launch_error": "Process creation failed before user code started. Inspect error, executable path, working directory and permissions.",
+    "invalid_checkpoint": "Checkpoint preflight failed because the declared path already existed or was unsafe. Use a fresh, link-free relative path inside cwd.",
+    "unrecovered": "The supervisor exited before committing unfinished tasks. Run ltr recover BATCH to reconcile them as interrupted, then audit outputs.",
+}
+
+
 def explain(state):
-    help_text = {
-        "invalid_result": "Use a fresh, regular UTF-8 result file up to 64 KiB. Use ltr validate-result FILE --plan PLAN --task ID to check its fields and required checks.",
-        "invalid_artifact": "Check the declared relative path, freshness, nonempty content and any expected SHA-256.",
-        "input_changed": "A pinned input changed or became unavailable. Inspect the file before submitting a new ID.",
-        "queue_timeout": "The task exhausted its registration-to-launch deadline. Check dependencies and shared limits.",
-        "timeout": "The running process reached the task deadline. Inspect logs and side effects before retrying.",
-        "check_timeout": "Preflight or final checks exceeded check_timeout. Inspect retained files before retrying.",
-        "blocked": "A prerequisite did not succeed. Inspect its result first.",
-        "interrupted": "The supervisor exited early. Audit recorded identities and outputs before doing more work.",
-        "owner_unverified": "Use the submitting account to check the supervisor. Do not resubmit uncertain work.",
-        "needs_input": "The producer returned its declared decision code. Inspect its evidence before continuing.",
-        "failed": "Inspect the task exit code and use ltr logs BATCH ID --stderr --tail 20.",
-        "cancelled": "Cancellation may follow execution. Check graceful_exit, checkpoint and any side effects.",
-        "cleanup_error": "Process cleanup could not be confirmed. Check recorded identities and the working directory.",
-        "check_unavailable": "Both check workers were unavailable or a check failed internally. Inspect error, temp_unverified, logs and outputs before retrying.",
-        "disk_limit": "Free space on the state or task drive dropped below reserve_mb. Free space or adjust reserve_mb before submitting a new ID.",
-        "log_limit": "Task stdout or stderr exceeded log_mb under log_overflow=terminate. Inspect retained logs or use log_overflow=truncate.",
-        "launch_error": "Process creation failed before user code started. Inspect error, executable path, working directory and permissions.",
-        "invalid_checkpoint": "Checkpoint preflight failed because the declared path already existed or was unsafe. Use a fresh, link-free relative path inside cwd.",
-        "unrecovered": "The supervisor exited before committing unfinished tasks. Run ltr recover BATCH to reconcile them as interrupted, then audit outputs.",
-    }
     if isinstance(state, str) and state.startswith("log_error:"):
         return "Writing task stdout or stderr failed with an OS error. Inspect disk space, permissions and supervisor.log before retrying."
-    require(state in help_text, "available explanations: " + ", ".join(help_text))
-    return help_text[state]
+    require(state in EXPLANATIONS, "available explanations: " + ", ".join(EXPLANATIONS))
+    return EXPLANATIONS[state]
 
 
 def fingerprint(spec):
@@ -156,7 +158,7 @@ def event_task(task):
     return result
 
 
-def brief(data):
+def brief(data, query_line=None):
     checks = data["verification"]["business_checks"]
     result = dict(state=data["state"], active=data["active"], tasks=data["total"],
                   seconds=data["resources"]["wall_seconds"])
@@ -167,10 +169,11 @@ def brief(data):
     for field in ("checks_required", "checks_passed", "verified", "succeeded",
                   "collected_now", "execution", "host_job", "client_job",
                   "plan_id", "project", "cwd_changed", "has_failure", "needs_input",
-                  "has_failed_checks", "artifacts_fresh", "artifacts_pinned", "background_survival", "host_warning"):
+                  "has_failed_checks", "has_result_error", "memory_parallel_upper_bound", "limiting_factor",
+                  "submitted_from", "artifacts_fresh", "artifacts_pinned", "background_survival", "host_warning"):
         if field in data:
             result[field] = data[field]
-    for field in ("duplicate", "timed_out", "truncated", "truncated_tasks", "truncated_omitted", "temp_retained", "temp_unverified",
+    for field in ("duplicate", "registered", "timed_out", "truncated", "truncated_tasks", "truncated_omitted", "temp_retained", "temp_unverified",
                   "stderr_without_required_checks", "stderr_omitted",
                   "uncollected", "pending", "pending_omitted", "failures_omitted", "memory_limit_hits",
                   "memory_limit_hits_omitted", "receipt", "receipt_error"):
@@ -186,18 +189,26 @@ def brief(data):
             result["failures"].append(failure)
     if any(k not in ("passed", "not_declared") for k in checks):
         result["business_checks"] = checks
-    bound_summary(result)
+    bound_summary(result, query_line)
     return result
 
 
-def bound_summary(result):
+def bound_summary(result, query_line=None):
     """Reserve space for the batch ID. Retain outcomes and counts under pressure."""
+    budget = 4096 - 80
+    if query_line is not None:
+        budget -= 40 + len(str(query_line))
+
     def fits():
-        return len(json.dumps(result, separators=(",", ":"))) <= 4096 - 80
+        return len(json.dumps(result, separators=(",", ":"))) <= budget
 
     if fits():
         return
     result["details_omitted"] = True
+    if "submitted_from" in result:
+        del result["submitted_from"]
+        if fits():
+            return
     # Keep at least one representative per warning and the first root cause.
     for field, omitted in (("pending", "pending_omitted"), ("stderr_without_required_checks", "stderr_omitted"),
                            ("truncated_tasks", "truncated_omitted"), ("memory_limit_hits", "memory_limit_hits_omitted")):
@@ -303,6 +314,9 @@ def audit(receipt, version, owner, receipt_state, pruned):
                 continue
             log = Path(task[side + "_log"])
             stamp = pruned.get((task["id"], side))
+            if stamp is None and (task["id"], side) in pruned:
+                errors.append(dict(task=task["id"], kind=side, path=str(log), reason="prune_pending"))
+                continue
             if stamp is not None:
                 errors.append(dict(task=task["id"], kind=side, path=str(log), pruned_at=stamp,
                                    reason="reappeared_after_prune" if os.path.lexists(log) else "pruned"))
@@ -381,28 +395,44 @@ def audit(receipt, version, owner, receipt_state, pruned):
                 files_checked=checked, issues=issues, complete=not issues and not receipt["summary"]["active"])
 
 
-def project(root, name, read_batch):
+def project(root, name, read_batch, *, legacy=False):
     skipped = Counter()
     rows = {}
     unknown = []
     for _, batch, tasks in inventory(root, read_batch, skipped, unknown=unknown):
         if batch["project"] == name:
-            rows[batch["batch"]] = dict(state=batch["state"], counts=batch["counts"],
-                                        uncollected=batch["uncollected"], started=batch["started"],
-                                        failed=[t["id"] for t in tasks if t["ended"] and t["state"] != "succeeded"],
-                                        pending=[t["id"] for t in tasks if not t["ended"]])
-    return dict(schema="ltr.handoff/1", home=str(root), project=name, batches=rows,
+            if legacy:
+                # Compare a v1 file using the same fields and classification it saved.
+                rows[batch["batch"]] = dict(state=batch["state"], counts=batch["counts"],
+                                            uncollected=batch["uncollected"], started=batch["started"],
+                                            failed=[t["id"] for t in tasks if t["ended"] and t["state"] != "succeeded"],
+                                            pending=[t["id"] for t in tasks if not t["ended"]])
+                continue
+            item = {k: batch[k] for k in ("state", "counts", "plan_id", "uncollected", "started",
+                    "needs_input", "has_failure", "has_failed_checks", "has_result_error",
+                    "temp_unverified", "temp_retained") if k in batch}
+            item.update(pending=[t["id"] for t in tasks if not t["ended"]],
+                        uncollected_ids=[t["id"] for t in tasks if t["ended"] and not t["consumed"]],
+                        decisions=[t["id"] for t in tasks if t["state"] == "needs_input"],
+                        blocked=[t["id"] for t in tasks if t["state"] == "blocked"],
+                        failed=[t["id"] for t in tasks if t["ended"] and
+                                (t["state"] not in ("succeeded", "needs_input", "blocked") or
+                                 t.get("verification", {}).get("business_checks") == "failed")],
+                        cleanup_unverified=[t["id"] for t in tasks if t.get("temp_unverified") or
+                                            t["state"] in ("interrupted", "cleanup_error")])
+            rows[batch["batch"]] = item
+    return dict(schema="ltr.handoff/1" if legacy else "ltr.handoff/2", home=str(root), project=name, batches=rows,
                 unknown=sorted(unknown), skipped=skipped)
 
 
 def reconcile(path, root, read_batch, unique_fields):
     before = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_fields)
-    require(isinstance(before, dict) and before.get("schema") == "ltr.handoff/1"
+    require(isinstance(before, dict) and before.get("schema") in ("ltr.handoff/1", "ltr.handoff/2")
             and before.get("home") == str(root) and isinstance(before.get("project"), str)
             and isinstance(before.get("batches"), dict) and isinstance(before.get("unknown"), list)
             and all(isinstance(k, str) for k in before["unknown"]),
-            "use an ltr.handoff/1 file from this LTR_HOME")
-    now = project(root, before["project"], read_batch)
+            "use an LTR handoff file from this LTR_HOME")
+    now = project(root, before["project"], read_batch, legacy=before["schema"] == "ltr.handoff/1")
     old, current = before["batches"], now["batches"]
     unknown = set(before["unknown"]) | set(now["unknown"])
     return dict(schema="ltr.reconcile/1", project=before["project"], unknown=sorted(unknown),

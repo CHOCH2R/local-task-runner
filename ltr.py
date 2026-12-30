@@ -9,7 +9,7 @@ import sys
 
 
 RESULT_KEY = re.compile(r"[a-zA-Z0-9_.-]{1,64}")
-RESULT_FIELDS = {"status": "success for acceptance; failed preserves false checks", "metrics": "up to 128 finite numbers",
+RESULT_FIELDS = {"status": "success or failed. Failed requires a false check. Any false check rejects either status", "metrics": "up to 128 finite numbers",
                  "checks": "up to 128 booleans, all true for acceptance", "artifacts": "distinct declared relative paths"}
 
 
@@ -36,6 +36,10 @@ def artifact_path(value, field="artifact"):
             f"{field} outside working directory or invalid {field} path. Use a relative path inside cwd")
     require(not any(part.endswith((".", " ")) for part in path.parts),
             "ambiguous Windows path ending in a dot or space")
+    for part in path.parts:
+        stem = part.partition(".")[0].rstrip(" ").upper()
+        require(not re.fullmatch(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]", stem),
+                f"reserved Windows device name in {field} path: {part}")
     return path
 
 
@@ -68,10 +72,15 @@ def validate_structure(doc, task=None):
 
 def check_values(doc, required):
     checks = doc.get("checks", {})
-    if not all(checks.values()):
-        raise CheckFailure("result check failed")
-    if not checks.keys() >= set(required):
-        raise CheckFailure("missing required check")
+    failed = [key for key, passed in checks.items() if not passed]
+    missing = sorted(set(required) - checks.keys())
+    reasons = []
+    for label, keys in (("result check failed", failed), ("missing required check", missing)):
+        if keys:
+            suffix = f" (+{len(keys) - 4} more)" if len(keys) > 4 else ""
+            reasons.append(f"{label}: {', '.join(keys[:4])}{suffix}")
+    if reasons:
+        raise CheckFailure(". ".join(reasons))
 
 
 def validate(doc, task=None):

@@ -4,9 +4,9 @@
 
 ## Installed CLI startup and streamed queries
 
-Windows x64, CPython 3.11.9. The baseline is [78ad67b](https://github.com/CHOCH2R/ltr/commit/78ad67b4e63a91ad1cde22f47d5b4d43924fd987), the candidate from the core contracts comparison below. Both clients used isolated copies of the installer payload and its real `bin\ltr.exe` launcher. No global installation or agent sessions were needed. See the [driver](bench/startup.py), [instructions](bench/README.md) and [86 observations](bench/results/startup.jsonl).
+On Windows x64 with CPython 3.11.9, we compared [78ad67b](https://github.com/CHOCH2R/ltr/commit/78ad67b4e63a91ad1cde22f47d5b4d43924fd987) and [39c4ad1](https://github.com/CHOCH2R/ltr/commit/39c4ad1dc0ccfe0561d126b32192ba2c6d9490b4) using separate installations of `bin\ltr.exe`. [Driver](bench/startup.py) · [Reproduction steps](bench/README.md) · [86 observations](bench/results/startup.jsonl)
 
-Each ordinary command starts a new process. Medians use five pairs with alternating order, including command handling, stdout and shutdown. These are fresh processes with normal filesystem caching. The `exec` case launches a short worker and uses a new ID every time. System load varied, so small changes may be noise.
+Each sample starts a fresh process and includes command handling, output and shutdown. The table shows medians from five pairs, alternating which version ran first. Filesystem caching was enabled. Each `exec` call used a new batch ID and launched a short worker.
 
 | Installed command | Before (ms) | After (ms) | Ratio |
 |---|---:|---:|---:|
@@ -19,13 +19,22 @@ Each ordinary command starts a new process. Medians use five pairs with alternat
 | `logs fixture main` | 671.46 | 486.09 | 1.38× |
 | `exec` | 1233.05 | 1019.17 | 1.21× |
 
-For 256 independent JSON reports, the baseline ran one `validate-result` process per file. The candidate ran those requests through one `ltr query` process. Both read every file and identified the same 240 passes and 16 failed checks in order. The median of three alternating pairs fell from 104.05658 s to 0.54903 s (189.53×). These figures include input serialization, launch, validation and output parsing. **This is a workflow speedup.** It includes changing the number of process starts from 256 to one. It does not predict a 100× improvement for individual commands or a comparison with `validate-result --all` for reports in a single plan.
+### Validating 256 independent reports
+
+| Method | CLI launches | Median elapsed time |
+|---|---:|---:|
+| One `validate-result` call per file | 256 | 104.05658 s |
+| One `query` stream | 1 | 0.54903 s |
+
+Both methods returned the same 240 passes and 16 failed checks in order. Reusing one process reduced elapsed time by a factor of 189.53. The three paired runs alternated execution order and included input serialization, startup, validation and output parsing.
+
+For reports declared in a single plan, use `ltr validate-result --plan PLAN --all`.
 
 ## Core contracts and command latency
 
-Compared with [8ae74b4](https://github.com/CHOCH2R/ltr/commit/8ae74b40e08e5097785268ddd4ab3e10ab142d5d) on Windows x64 with CPython 3.11.9. Each row shows the median of three timings per side, alternating order by pair. Ratios divide baseline median by candidate median. Timings include a fresh `python -I -S -B runner.py` process, command handling and reply delivery. They exclude the installed launcher and model time. The local machine was also running integration tests during part of the comparison. Small differences should be treated as noise.
+The following measurements compare [8ae74b4](https://github.com/CHOCH2R/ltr/commit/8ae74b40e08e5097785268ddd4ab3e10ab142d5d) with [78ad67b](https://github.com/CHOCH2R/ltr/commit/78ad67b4e63a91ad1cde22f47d5b4d43924fd987) on Windows x64 with CPython 3.11.9. Each sample starts `python -I -S -B runner.py` directly and includes command handling and reply delivery. The tables show medians from three alternating pairs. Integration tests ran concurrently during part of the measurement.
 
-| CLI scenario | Baseline (s) | Candidate (s) | Ratio |
+| CLI scenario | 8ae74b4 (s) | 78ad67b (s) | Ratio |
 |---|---:|---:|---:|
 | Single empty Python worker via `exec` | 0.82876 | 0.83438 | 0.99× |
 | Root failure with 255 descendants | 3.95199 | 1.01115 | 3.91× |
@@ -36,11 +45,11 @@ Compared with [8ae74b4](https://github.com/CHOCH2R/ltr/commit/8ae74b40e08e509778
 
 The audit fixture has 256 real readers of one 256 MiB file. The measured command rechecks 512 logs and 256 input bindings. Within one audit it now reads the shared file once, reducing input hashing from 64 GiB to 256 MiB. The workload setup and launch-time digest checks are outside the audit timing. After timing, changing one input byte and one log produced all 257 expected findings and exit 1 on both versions. The ratio depends on how much input data tasks share.
 
-The blocked DAG runs only its failing root. Both versions acknowledge 256 terminal results. The candidate commits newly blocked descendants with the root. In a separate local observation of 255 related tasks plus an independent peer, a SQLite reader sampled 0 then 255 terminal related rows on failure. When a leaf was also explicitly cancelled, the samples were 1 then 255. The peer succeeded in both cases.
+In the 256-task DAG, only the failing root ran. Both versions acknowledged all 256 terminal results. LTR now commits the root and newly blocked descendants in one transaction. In a separate run with 255 related tasks and an independent peer, a SQLite reader observed the terminal count jump from 0 to 255, or from 1 to 255 when one leaf had already been cancelled. The independent task succeeded in both runs.
 
 ### Read-only command sample
 
-| CLI scenario | Baseline (s) | Candidate (s) | Ratio |
+| CLI scenario | 8ae74b4 (s) | 78ad67b (s) | Ratio |
 |---|---:|---:|---:|
 | `list --limit 5` | 0.74854 | 0.75685 | 0.99× |
 | `stats` | 1.68542 | 0.85228 | 1.98× |
@@ -65,7 +74,7 @@ Can an agent set up a gated batch without reading LTR source? We ran the same re
 
 All six reported the correct row, ran each eligible worker once and blocked both downstream tasks. Two of three revised sessions used `exec --stages` without generating a plan file. One still chose JSON. None of the six shell transcripts showed a direct LTR implementation query. All three original sessions consulted the README, compared with zero revised sessions. The older trial below had exposed the source tree in a different layout and omitted the README. Its source-reading behavior cannot be attributed to the CLI alone.
 
-These are small, exploratory samples. Pair numbers group comparable sessions, not randomized simultaneous trials. Some runs overlapped local verification. Cache effects, shell startup diagnostics and model decisions vary. The revised median used about 30% fewer total tokens and 45% fewer excluding cached input. This comparison does not establish an advantage over a good shell driver. One direct Python/PowerShell observation used 111,412 total tokens. In the free-choice observation, the agent chose Python and wrote `--B` instead of `-B`. It failed before worker startup. The failure remains in the dataset.
+These are small, exploratory samples. Pair numbers group comparable sessions, not randomized simultaneous trials. Some runs overlapped local verification. Cache effects, shell startup diagnostics and model decisions vary. The revised median used about 30% fewer total tokens and 45% fewer excluding cached input. One direct Python/PowerShell observation used 111,412 total tokens. In the free-choice observation, the agent chose Python and wrote `--B` instead of `-B`. It failed before worker startup. The failure remains in the dataset.
 
 [All eleven observations](bench/results/planning.jsonl) include the six above, two earlier Skill iterations (`short_skill` and `first_stages`), one explicitly requested shortcut (`explicit_stages`), one shell trial and one free choice. The explicit shortcut used five shell calls. The first two iterations preceded the final advice to use stages for repeated workers. All trials were checked against the final ledger rules and original worker witnesses. Source queries are inferred from command text. The trial did not test automatic Skill discovery or third-party agent hosts. See [reproduction details](bench/README.md).
 
@@ -86,7 +95,7 @@ On Windows x64 with CPython 3.11.9 we compared [81d0a86](https://github.com/CHOC
 
 Events compare the JSON bodies of `submit --wait` plus `collect` with one `submit --wait --brief --collect`. Both paths require a matching report, input hashes and one acknowledgement. The candidate acknowledges before delivery. Use explicit collection if acknowledgement must follow processing. Capacity measures one dispatch pass with two pool objects in one process and real SQLite leases. It measures repeated denials while a license is held. Other demands and the next dispatch pass must still be admitted when eligible.
 
-**End-to-end time varied.** For the three event rows above, median seconds changed from 1.93 to 4.15, 2.43 to 3.75 and 2.36 to 2.08. These short runs include Windows process startup. There is no general 15× runtime or token claim. All 36 offline checks passed. Measurements preceded final declaration, SDK status and display refinements. The event fixture writes reports directly. These reply sizes predate the addition of the paging flag.
+Median elapsed time, including Windows process startup, changed from 1.93 s to 4.15 s for one input, from 2.43 s to 3.75 s for 128 inputs and from 2.36 s to 2.08 s for a rejected event. The fixture wrote reports directly. The recorded replies predate the paging flag. All 36 offline checks passed.
 
 ### Original agent planning trial
 
@@ -258,7 +267,7 @@ On one Windows machine, we ran the same two test suites twice. Both approaches r
 | PowerShell with `Start-Process` and `Wait-Process -Any` | 14 | 26.13 s | 0 |
 | `ltr` with a shell change, recovery, resubmission and acknowledgements | 14 | 31.53 s | 0 |
 
-This was a single functional comparison, with PowerShell first. The second run included extra shell launches and checks. The time difference does not isolate the cost of the runner. The baseline did not implement its own recovery ledger. The results support neither a speedup claim nor a universal reduction in token usage.
+This was a single functional comparison, with PowerShell first. The second run included extra shell launches and checks. The time difference does not isolate the cost of the runner. The baseline did not implement its own recovery ledger.
 
 ### Reproduce the comparison
 

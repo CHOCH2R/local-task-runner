@@ -90,9 +90,16 @@ class Launcher {
         string app = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"..\app\__main__.py"));
         var info = new ProcessStartInfo(PYTHON, "-X utf8 -I -S -B \"" + app + "\"" + line.Substring(i));
         info.UseShellExecute = false;
-        using (var child = Process.Start(info)) {
-            child.WaitForExit();
-            return child.ExitCode;
+        // Python receives the same console interrupt and owns CLI cleanup.
+        Console.CancelKeyPress += delegate(object sender, ConsoleCancelEventArgs e) { e.Cancel = true; };
+        try {
+            using (var child = Process.Start(info)) {
+                child.WaitForExit();
+                return child.ExitCode;
+            }
+        } catch (System.ComponentModel.Win32Exception e) {
+            Console.Error.WriteLine("{\"error\":\"launcher_error\",\"message\":\"Cannot start Python. Run install.cmd to refresh the interpreter.\",\"winerror\":" + e.NativeErrorCode + "}");
+            return 1;
         }
     }
 }

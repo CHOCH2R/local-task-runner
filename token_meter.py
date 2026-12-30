@@ -17,6 +17,15 @@ ENCODINGS = {
 MAX_BYTES = 4 * 1024 * 1024
 
 
+def database_uri(path, mode="ro"):
+    # SQLite requires an empty authority. Keep UNC and extended Windows
+    # prefixes in the path, including the escaped '?' in a device path.
+    uri = path.as_uri()
+    if not uri.startswith("file:///"):
+        uri = uri.replace("file://", "file:////", 1)
+    return uri + "?mode=" + mode
+
+
 def measure(root, encoding, line, pending):
     """Stream the reply first, then complete task counts. Never persist text."""
     import subprocess
@@ -28,6 +37,8 @@ def measure(root, encoding, line, pending):
     if line is not None and len(line.encode("utf-8")) > MAX_BYTES:
         yield "reply", None, None, "reply_too_large"
         line = None
+    if line is None and not pending:
+        return
     payload = json.dumps([line, pending]).encode()
     # Launch the real interpreter. Killing a Windows venv redirector would
     # leave its Python child holding both pipes beyond the timer.
@@ -147,7 +158,7 @@ def count_finished(folder, pending, encoder):
                 (finfo.st_file_attributes | dinfo.st_file_attributes)
                 & stat.FILE_ATTRIBUTE_REPARSE_POINT):
             raise OSError("linked state database")
-        uri = db_path.as_uri() + "?mode=ro"
+        uri = database_uri(db_path)
         with closing(sqlite3.connect(uri, uri=True, timeout=3)) as db:
             marks = ",".join("?" for _ in pending)
             rows = list(db.execute(f"SELECT id,detail FROM task WHERE ended IS NOT NULL AND id IN ({marks})",

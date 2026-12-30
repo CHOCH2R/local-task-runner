@@ -12,6 +12,10 @@ import tempfile
 import time
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from token_meter import database_uri
+
+
 def measure(folder, runner, compact, inputs, failed):
     folder.mkdir()
     expected = {}
@@ -44,9 +48,9 @@ def measure(folder, runner, compact, inputs, failed):
     assert ack["state"] == event["state"] == ("invalid_result" if failed else "succeeded")
     assert event["verification"]["business_checks"] == ("failed" if failed else "passed")
     if failed:
-        assert event["error"] == "result check failed"
+        assert event["error"] == ("result check failed: ready" if compact else "result check failed")
     assert (folder / "witness").read_bytes() == b"once"
-    db = sqlite3.connect((folder / "state/b-probe/state.db").as_uri() + "?mode=ro", uri=True)
+    db = sqlite3.connect(database_uri(folder / "state/b-probe/state.db"), uri=True)
     try:
         hashes, consumed, detail = db.execute("SELECT input_hashes,consumed,detail FROM task").fetchone()
         assert consumed and json.loads(hashes) == expected

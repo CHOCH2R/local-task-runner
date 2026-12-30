@@ -15,7 +15,7 @@ import time
 import display
 import winjob
 from runner import VERSION
-from token_meter import ENCODINGS
+from token_meter import ENCODINGS, database_uri
 
 HERE = Path(__file__).resolve().parent
 PROFILES = {"short": 1, "wait": 30, "long": 600, "parallel": .1, "noisy": 0,
@@ -81,7 +81,7 @@ def sample(root, profile, mode, interval):
             submission = subprocess.check_output(
                 [*runner, "submit", "trial", str(spec), *flags], cwd=root, timeout=60)
             submit_seconds = time.monotonic() - start
-            db = sqlite3.connect((batch / "state.db").as_uri() + "?mode=ro", uri=True)
+            db = sqlite3.connect(database_uri(batch / "state.db"), uri=True)
             try:
                 state = db.execute("SELECT state FROM task").fetchone()[0]
             finally:

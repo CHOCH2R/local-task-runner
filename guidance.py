@@ -8,25 +8,29 @@ import tempfile
 
 START = b"<!-- LTR_START -->"
 END = b"<!-- LTR_END -->"
+RECOVERY = b"""
+  In terminals add --format json after the command, before -- PROGRAM.
+  If delivery is uncertain, use ltr recover BATCH first. Resume event waits with wait_any.
+  Rejoin whole batches with ltr run BATCH --brief only when ready to acknowledge all results."""
 RULES = {
-    "codex": b"""- Use the local-task-runner skill for recoverable Windows jobs or long waits.
-  Use ltr exec BATCH -- PROGRAM for one job or ltr run BATCH PLAN --brief for a DAG.
-  A shell session ID means continue the same call. Wait in the tool layer, avoid model polling.
-  LTR cannot resume an ended turn. Rejoin the same batch after a disconnect. Use a new ID for retests.""",
+    "codex": b"""- Keep simple Windows jobs in one shell call. Continue the same session ID without model polling.
+  Use the local-task-runner skill for recovery, quotas, process trees or gates.
+  Use ltr exec BATCH -- PROGRAM or ltr run BATCH PLAN --brief. Keep the call alive.
+  LTR cannot resume an ended turn. Use a new ID for retests.""" + RECOVERY,
     "antigravity": b"""- Prefer native background tasks with completion notifications for ordinary work.
   Use local-task-runner for DAGs, quotas, process cleanup, evidence or recovery.
-  Run the entire ltr exec BATCH -- PROGRAM or ltr run BATCH PLAN --brief as one native background task.
-  Await its completion notification. If command exit reaps children, avoid submit and client --timeout.""",
+  Background the entire ltr exec BATCH -- PROGRAM or ltr run BATCH PLAN --brief.
+  Use a short initial wait and await notification. Avoid submit and client --timeout on ephemeral hosts.""" + RECOVERY,
     "claude": b"""- Prefer native shell tasks for simple work. Use local-task-runner for Windows
   dependencies, quotas, receipts or recovery. Use background completion events
-  when available, otherwise one blocking ltr run BATCH PLAN --brief. Confirm outcomes.""",
+  when available, otherwise one blocking ltr run BATCH PLAN --brief. Confirm outcomes.""" + RECOVERY,
 }
 HOSTS = tuple(RULES)
 FILES = dict(codex="AGENTS.md", antigravity="GEMINI.md", claude="CLAUDE.md")
 CREATED = b"<!-- LTR_CREATED -->\n"
 SEPARATOR = b"<!-- LTR_JOIN -->"
 MANUAL = re.compile(
-    rb"(?<![/\\])\blocal-task-runner\b(?![/\\])|\bltr(?:\.cmd|\.exe)?[ \t]+(?:--[\w-]+|exec|run|submit|wait_any|collect|"
+    rb"(?<![/\\])\blocal-task-runner\b(?![/\\])|\b(?:ltr\.(?:cmd|exe)|(?-i:ltr)|ltr(?=[ \t]+(?:--|exec|run|submit|wait_any|cancel|recover|collect)\b))[ \t]+(?:--[\w-]+|exec|run|submit|wait_any|collect|"
     rb"cancel|summary|recover|validate(?:-result)?|logs|list|stats|gain|usage|prune|audit|export|"
     rb"handoff|reconcile|schema|explain|normalize|host|query|init)\b", re.I)
 
@@ -152,8 +156,12 @@ def update(action, rollback, host):
         after = edit(path, raw, action == "uninstall", host)
         if before is None and action == "install":
             after = CREATED + after
-        if action == "uninstall" and raw.startswith(CREATED + START):
-            after = after.removeprefix(CREATED) or None
+        if action == "uninstall":
+            created = re.match(rb"(\xef\xbb\xbf)?(<!-- LTR_CREATED -->\r?\n)" + START, raw)
+            if created:
+                bom = created[1] or b""
+                rest = after.removeprefix(bom + created[2])
+                after = bom + rest if rest else None
         if after == raw:
             continue
         if action == "check":

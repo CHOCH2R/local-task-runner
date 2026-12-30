@@ -16,13 +16,18 @@ from choice import stage
 def compare(root, baseline, count):
     env = dict(os.environ, LTR_HOME=str(root / "state"), TEMP=str(root), TMP=str(root))
     env.pop("LTR_RESOURCE_HOME", None)
+    sources = (baseline, Path(__file__).resolve().parents[1])
     clients = []
     versions = {}
-    for side, source in enumerate((baseline, Path(__file__).resolve().parents[1])):
+    schemas = {}
+    for side, source in enumerate(sources):
         target = root / str(side)
         text = (source / "runner.py").read_text(encoding="utf-8")
         version, = re.findall(r'^VERSION = "([^"]+)"$', text, re.MULTILINE)
         versions[side] = f"ltr {version}\r\n".encode()
+        schemas[side] = subprocess.check_output(
+            [sys.executable, "-I", "-S", "-B", source / "runner.py", "schema", "plan"],
+            cwd=root, env=env, timeout=60)
         stage(target, source)
         clients.append(target / "tool/bin/ltr.exe")
 
@@ -45,6 +50,16 @@ def compare(root, baseline, count):
             checks["check0"] = False
         (root / path).write_text(json.dumps(dict(status="success", checks=checks, metrics=dict(index=i))))
         requests.append(["validate-result", path])
+
+    # Failure diagnostics evolve independently of the plan schema. Verify
+    # each installed client's diagnostic against its corresponding source.
+    failures = {}
+    for side, source in enumerate(sources):
+        p = subprocess.run([sys.executable, "-I", "-S", "-B", source / "runner.py", *requests[7]],
+                           cwd=root, env=env, capture_output=True, timeout=60)
+        assert p.returncode == 1 and json.loads(p.stderr)["error"] == "CheckFailure"
+        failures[side] = json.loads(p.stderr)["message"]
+    assert failures[1] == "result check failed: check0"
 
     def reports(side):
         if side:
@@ -71,6 +86,7 @@ def compare(root, baseline, count):
                         for i, item in enumerate(result):
                             if i % 16 == 7:
                                 assert item["error"] == "CheckFailure"
+                                assert item.pop("message") == failures[side]
                                 if side:
                                     assert item.pop("line") == i + 1
                             else:
@@ -84,6 +100,13 @@ def compare(root, baseline, count):
                                           requests=count if case == "reports" else 1)), file=log, flush=True)
                 if case == "--version":
                     assert replies == versions, (replies, versions)
+                elif case == "schema plan":
+                    assert replies == schemas
+                    old, new = (json.loads(schemas[i]) for i in (0, 1))
+                    for key in ("fields", "task_fields", "required", "task_required", "example"):
+                        assert old[key] == new[key], key
+                    assert set(new["task_rules"]) == set(new["task_fields"])
+                    assert set(new["batch_rules"]) == set(new["fields"])
                 else:
                     assert replies[0] == replies[1], case
             a, b = map(statistics.median, timings)

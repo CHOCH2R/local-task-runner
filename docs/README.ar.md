@@ -55,6 +55,8 @@ python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 
 [`ltr exec BATCH -- PROGRAM`](../README.md#run-without-a-plan-file) · `--stages "a,b c"` · `wait_any BATCH --brief --limit 16` · `more:true` → `collect BATCH ID...` → `wait_any BATCH --brief` · `recover BATCH ID --results`
 
+يقرأ `ltr query` مصفوفة JSON واحدة في كل سطر. عند تغيير المجلد، راجع `ltr summary BATCH --brief` وتحقق من المشروع قبل استخدام `--expect-plan PLAN_ID`.
+
 `ltr host` · `host_job` · `LTR_HOME` · `fresh_artifacts: true` · `--match-file` · `checks_required` · `checks_passed`
 
 `timed_out: true` → `3` · `active` / `batch_active` · `ltr cancel BATCH ID --wait --timeout 30`

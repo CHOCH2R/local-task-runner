@@ -12,7 +12,7 @@ import stat
 import sys
 import time
 
-from token_meter import MAX_BYTES, measure
+from token_meter import MAX_BYTES, database_uri, measure
 
 
 def receipt_status(folder, binding):
@@ -110,6 +110,70 @@ def valid_times(started, task, now):
             and all(earlier <= later + 1 for earlier, later in zip(stamps, stamps[1:])))
 
 
+def prune_records(db):
+    tables = {name for name, in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    records = {}
+    if "pruned" in tables:
+        records.update(((task, side), stamp) for task, side, stamp in db.execute("SELECT * FROM pruned"))
+    if "pruning" in tables:
+        records.update(((task, side), None) for task, side in db.execute("SELECT task,stream FROM pruning"))
+    return records
+
+
+def prune_stream(db, path, key, dry_run, skipped):
+    # Commit the intent before unlinking. After interruption, resume only for
+    # the same file, or finish recording an already completed unlink.
+    with db:
+        db.execute("BEGIN" if dry_run else "BEGIN IMMEDIATE")
+        tables = {name for name, in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            info = None
+        if "pruned" in tables and db.execute(
+                "SELECT 1 FROM pruned WHERE task=? AND stream=?", key).fetchone():
+            if info:
+                skipped["reappeared_after_prune"] += 1
+            return None
+        intent = None
+        if "pruning" in tables:
+            intent = db.execute("SELECT identity FROM pruning WHERE task=? AND stream=?", key).fetchone()
+        if info:
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or
+                    info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                skipped["unmanaged_file"] += 1
+                return None
+            identity = f"{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}"
+            if intent and intent[0] != identity:
+                skipped["replaced_during_prune"] += 1
+                return None
+        elif not intent:
+            return None
+        if dry_run:
+            return info.st_size if info else None
+        if not intent:
+            db.execute("CREATE TABLE IF NOT EXISTS pruning (task TEXT, stream TEXT, identity TEXT,"
+                       "PRIMARY KEY(task,stream))")
+            db.execute("INSERT INTO pruning VALUES (?,?,?)", (*key, identity))
+            db.commit()
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT 1 FROM pruning WHERE task=? AND stream=?", key).fetchone():
+                return None  # Another client finished the same intent.
+        if info:
+            current = path.lstat()
+            if (not os.path.samestat(info, current) or current.st_nlink != 1 or
+                    current.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                    or (current.st_size, current.st_mtime_ns) != (info.st_size, info.st_mtime_ns)):
+                skipped["replaced_during_prune"] += 1
+                return None
+            path.unlink()
+        db.execute("CREATE TABLE IF NOT EXISTS pruned (task TEXT, stream TEXT, stamp REAL,"
+                   "PRIMARY KEY(task,stream))")
+        db.execute("INSERT INTO pruned VALUES (?,?,?)", (*key, time.time()))
+        db.execute("DELETE FROM pruning WHERE task=? AND stream=?", key)
+        return info.st_size if info else None
+
+
 def prune_logs(folder, batch, tasks, cutoff, dry_run, skipped):
     if (batch["active"] or batch["uncollected"] or batch["state"] == "interrupted"
             or batch["temp_unverified"]):
@@ -132,7 +196,7 @@ def prune_logs(folder, batch, tasks, cutoff, dry_run, skipped):
         try:
             if linked(meter) or meter.lstat().st_nlink != 1:
                 raise ValueError("invalid meter")
-            with closing(sqlite3.connect(meter.as_uri() + "?mode=ro", uri=True, timeout=3)) as db:
+            with closing(sqlite3.connect(database_uri(meter), uri=True, timeout=3)) as db:
                 if meter_encoding(db) and not os.path.lexists(folder / "gain.incomplete"):
                     pending = {r[0] for r in db.execute("SELECT id FROM output WHERE tokens IS NULL AND reason IS NULL")}
                     if any(t["id"] in pending and "stdout_bytes" in t for t in tasks):
@@ -142,35 +206,22 @@ def prune_logs(folder, batch, tasks, cutoff, dry_run, skipped):
             skipped["unreadable_meter"] += 1
             return 0, 0
     files = size = 0
-    for task in tasks:
-        if "pid" not in task:
-            continue
-        directory = folder / ("t-" + task["id"])
-        try:
-            if not directory.is_dir() or linked(directory):
-                continue
-            for stream in ("stdout.log", "stderr.log"):
-                path = directory / stream
-                if not os.path.lexists(path):
+    uri = database_uri(folder / "state.db", "ro" if dry_run else "rw")
+    try:
+        with closing(sqlite3.connect(uri, uri=True, timeout=3)) as db:
+            for task in tasks:
+                if "pid" not in task:
                     continue
-                info = path.lstat()
-                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or
-                        info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
-                    skipped["unmanaged_file"] += 1
+                directory = folder / ("t-" + task["id"])
+                if not directory.is_dir() or linked(directory):
                     continue
-                if not dry_run:
-                    with closing(sqlite3.connect((folder / "state.db").as_uri() + "?mode=rw",
-                                                 uri=True, timeout=3)) as db, db:
-                        db.execute("BEGIN IMMEDIATE")
-                        db.execute("CREATE TABLE IF NOT EXISTS pruned (task TEXT, stream TEXT, stamp REAL,"
-                                   "PRIMARY KEY(task,stream))")
-                        db.execute("INSERT INTO pruned VALUES (?,?,?)",
-                                   (task["id"], stream[:-4], time.time()))
-                        path.unlink()
-                files += 1
-                size += info.st_size
-        except (OSError, sqlite3.Error):
-            skipped["io_error"] += 1
+                for side in ("stdout", "stderr"):
+                    amount = prune_stream(db, directory / (side + ".log"), (task["id"], side), dry_run, skipped)
+                    if amount is not None:
+                        files += 1
+                        size += amount
+    except (OSError, sqlite3.Error):
+        skipped["io_error"] += 1
     return files, size
 
 
@@ -201,7 +252,7 @@ def check_encoding(folder, encoding):
         info = path.lstat()
         if (stat.S_ISREG(info.st_mode) and info.st_nlink == 1
                 and not info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
-            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=3)) as db:
+            with closing(sqlite3.connect(database_uri(path), uri=True, timeout=3)) as db:
                 if meter_encoding(db) == encoding:
                     return
     raise ValueError("batch already registered with a different or unavailable token meter")
@@ -216,7 +267,7 @@ def start_meter(folder, tasks, encoding=None):
             # A lost submitter may have committed the meter but not the owner.
             # Reuse only an empty matching meter. Never rewrite another file.
             if not linked(path) and path.lstat().st_nlink == 1:
-                with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=3)) as db:
+                with closing(sqlite3.connect(database_uri(path), uri=True, timeout=3)) as db:
                     if (meter_encoding(db) == encoding
                             and not db.execute("SELECT 1 FROM call LIMIT 1").fetchone()
                             and dict(db.execute("SELECT id,program FROM output")) == programs):
@@ -246,7 +297,7 @@ def record_usage(folder, command, line, wait_ms):
         raise OSError("linked gain database")
     size = len(line.encode("utf-8"))
     # A lost reply cannot be reconstructed. Allow competing collectors to commit.
-    with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=5)) as db, db:
+    with closing(sqlite3.connect(database_uri(path, "rw"), uri=True, timeout=5)) as db, db:
         encoding = meter_encoding(db)
         if encoding is None:
             db.execute("INSERT INTO call(command,returned,wait_ms) VALUES (?,?,?)",
@@ -279,7 +330,7 @@ def record_usage(folder, command, line, wait_ms):
 
 
 def cacheable(value, issue):
-    return value is not None or issue in ("binary", "truncated", "too_large", "invalid_utf8")
+    return value is not None or issue in ("binary", "truncated", "too_large", "invalid_utf8", "log_error")
 
 
 def estimate(raw, returned, raw_tokens, returned_tokens):
@@ -340,7 +391,7 @@ def count_pending(group, encoding, persist, skipped):
                 try:
                     if linked(path) or path.lstat().st_nlink != 1:
                         raise OSError("invalid meter")
-                    with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=3)) as db, db:
+                    with closing(sqlite3.connect(database_uri(path, "rw"), uri=True, timeout=3)) as db, db:
                         db.executemany("""UPDATE output SET tokens=?,reason=? WHERE id=? AND encoding=?
                                           AND tokens IS NULL AND reason IS NULL""",
                                        [(value, issue, key, encoding) for key, (value, issue) in counts.items()
@@ -359,7 +410,7 @@ def read_meter(folder, batch, rows, args):
         incomplete = os.path.lexists(folder / "gain.incomplete")
         if incomplete or not path.is_file() or linked(path) or path.lstat().st_nlink != 1:
             return dict(meter_error="incomplete" if incomplete else "unmetered")
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=3)) as db:
+        with closing(sqlite3.connect(database_uri(path), uri=True, timeout=3)) as db:
             db.execute("BEGIN")
             recorded = meter_encoding(db)
             if args.batch and encoding is None:

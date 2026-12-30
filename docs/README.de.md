@@ -51,6 +51,8 @@ Nur in einer dauerhaften Sitzung können Sie Zwischenergebnisse einzeln abrufen.
 
 [`ltr exec BATCH -- PROGRAM`](../README.md#run-without-a-plan-file) · `--stages "a,b c"` · `wait_any BATCH --brief --limit 16` · `more:true` → `collect BATCH ID...` → `wait_any BATCH --brief` · `recover BATCH ID --results`
 
+`ltr query` liest pro Zeile ein JSON-Array. Prüfen Sie nach einem Verzeichniswechsel das Projekt mit `ltr summary BATCH --brief`, bevor Sie `--expect-plan PLAN_ID` verwenden.
+
 `ltr host` · `host_job` · `LTR_HOME` · `fresh_artifacts: true` · `--match-file` · `checks_required` · `checks_passed`
 
 `timed_out: true` → `3` · `active` / `batch_active` · `ltr cancel BATCH ID --wait --timeout 30`

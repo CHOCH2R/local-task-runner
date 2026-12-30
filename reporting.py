@@ -46,12 +46,28 @@ def logs(folder, args, task):
         previous = source.read(width) if offset else b""
         partial = offset > (2 if bom and width == 2 else 0) and previous != "\n".encode(encoding)
         raw = source.read(window)
-    if offset and encoding == "utf-8":
-        # Ignore only the incomplete leading code point. The line is partial.
-        for _ in range(3):
-            if not raw or raw[0] & 0xc0 != 0x80:
-                break
-            raw = raw[1:]
+    if partial:
+        # Discard the incomplete line before decoding any split code point.
+        # A single very long line still needs a bounded excerpt.
+        newline = "\n".encode(encoding)
+        end = raw.find(newline)
+        while end >= 0 and end % width:
+            end = raw.find(newline, end + 1)
+        if 0 <= end < len(raw) - width:
+            raw = raw[end + width:]
+        elif width == 2 and len(raw) >= 2 and 0xdc <= raw[1] <= 0xdf:
+            raw = raw[2:]
+        elif width == 1:
+            # A clipped line may start inside a multibyte sequence.
+            for skip in range(4 if encoding != "gbk" else 2):
+                try:
+                    raw[skip:].decode(encoding)
+                except UnicodeDecodeError as exc:
+                    if exc.start >= 4:
+                        break
+                else:
+                    raw = raw[skip:]
+                    break
     decoder = codecs.getincrementaldecoder(encoding)
     try:
         decoded = decoder().decode(raw, final=tail or size <= window)
@@ -63,9 +79,7 @@ def logs(folder, args, task):
         decoded = decoded.removeprefix("\ufeff")
     lines = decoded.splitlines(keepends=True)
     if size > window and len(lines) > 1:
-        if tail and partial:
-            lines.pop(0)
-        elif not tail and not lines[-1].endswith(("\r", "\n")):
+        if not tail and not lines[-1].endswith(("\r", "\n")):
             lines.pop()
     if args.match is not None:
         lines = [line for line in lines if args.match in line]
@@ -91,8 +105,10 @@ def logs(folder, args, task):
         data["source_status"] = "unknown"
     # UTF-8 JSON consumes at most one ordinary byte-level BPE token per byte.
     # Include the outer batch envelope, escaping, and the truncation indicator.
-    budget = args.max_tokens - len(json.dumps(dict(batch=args.batch, **data, text=""),
-                                              separators=(",", ":"), ensure_ascii=False).encode())
+    envelope = dict(batch=args.batch, **data, text="")
+    if hasattr(args, "query_line"):
+        envelope = dict(line=args.query_line, exit_code=0, result=envelope)
+    budget = args.max_tokens - len(json.dumps(envelope, separators=(",", ":"), ensure_ascii=False).encode())
     def part(length):
         return text[len(text) - length:] if tail else text[:length]
 

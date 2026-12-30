@@ -10,8 +10,6 @@
 
 **v1.4.0 新增批量查询**　多份报告可以交给同一个 `ltr query` 进程逐条校验。[Windows 实测](../VALIDATION.md)分别列出了单条命令耗时和连续校验 256 份报告的总耗时。
 
-**v1.3.4 编排成本实测**　同一项 2,400 万行数据校验任务，修订前后各运行 3 次，总 Token 中位数从 190,662 降至 133,552。新版有两次直接使用 `exec --stages`，无需编写计划文件。[实验数据、失败样本与适用范围](../VALIDATION.md)。
-
 ![两项任务同时启动，quick 约一秒后完成，slow 继续运行到第五秒](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
 ## 哪些工作适合交给 LTR
@@ -22,7 +20,9 @@
 |---|---|
 | 整批结束后再分析 | `ltr run nightly plan.json --brief` 等待所有分支结束。前置任务失败时，只阻断依赖该任务的分支。 |
 | 先根据部分结果决定下一步 | `ltr submit nightly plan.json --wait` 返回首组完成的任务。核对并确认后，用 `ltr wait_any nightly` 等待下一组。 |
-| 终端或会话中断 | 在原状态目录下执行 `ltr summary nightly --brief`，再用 `ltr run nightly --brief` 继续等待并确认结果。省略计划文件时不会启动新任务。 |
+| 终端或会话中断 | 先用 `ltr summary nightly --brief` 和 `ltr recover nightly` 核对进度，两者都不会确认结果。逐项处理时用原来的任务范围继续 `ltr wait_any nightly`。整批等待才用 `ltr run nightly --brief`，它会确认全部结果，包括尚未处理的事件。 |
+
+提交报错或回复丢失时，先核对原批次。`registered:true` 表示批次已经登记。监督进程仍在运行时可以继续等待，已中断的任务不会自动从断点恢复。
 
 Windows 监督进程先将结果写入 SQLite，再通知正在等待的客户端。宿主需保持工具调用有效，LTR 无法主动唤醒已经结束的 Codex 对话。对于一条可以直接等待的命令，PowerShell 也能避免反复查询。
 
@@ -49,7 +49,7 @@ Windows 监督进程先将结果写入 SQLite，再通知正在等待的客户�
 
 与提交后立即返回的接口相比，LTR 总 token 减少 **24.1%**。与专门编写的阻塞 PowerShell 脚本相比，LTR 总量增加 **2.8%**，扣除缓存输入后减少 **0.9%**。两种阻塞方式都避免了显式轮询。对于已有完善脚本的项目，选择 LTR 更值得考虑的因素是中断后能否接续、依赖条件能否复核，以及是否需要统一保存进程与产物记录。
 
-模型为 `gpt-6.1-terra`，推理强度 high。总量为输入（含缓存命中）与输出之和。测试使用预先编写的计划，两个场景各重复三次，尚不足以推算其他项目的费用或耗时。[测试方案](../bench/README.md) · [逐次测量](../bench/results/pipeline.jsonl) · [恢复记录](../bench/results/recovery.jsonl)
+模型为 `gpt-6.1-terra`，推理强度 high。总量为输入（含缓存命中）与输出之和。测试使用预先编写的计划，每种接口在两个场景下各运行三次。[测试方案](../bench/README.md) · [逐次测量](../bench/results/pipeline.jsonl) · [恢复记录](../bench/results/recovery.jsonl)
 
 ## 安装到当前用户
 
@@ -169,7 +169,7 @@ ltr export demo-3 --output evidence.json
 
 - `ltr audit BATCH` 或 `ltr audit --project NAME --all` 核对进程身份、保留的日志、输入、检查点及成功任务的产物摘要。检查异常项、监督进程状态与跳过的批次。核验完整不代表任务成功。旧记录缺失的摘要保留未知状态。大型产物计算哈希的时间计入校验期限。
 - `ltr export BATCH --output FILE` 导出私有快照，不确认结果。版本化的 `ltr.receipt/1` 包含任务及监督进程记录、验收结果、规范化计划元数据和 SHA-256 指纹。时间使用 Unix 秒，单调时钟和 Windows 进程创建标识除外。命令参数只保留摘要，环境变量只保留名称。请另存原计划，注意路径、检查和指标也可能敏感。导出文件须不存在。
-- `ltr handoff --project NAME --output handoff.json` 保存项目状态。新会话运行 `ltr reconcile handoff.json` 可核对同一状态目录中新增、缺失和变化的批次。文件变化用审计命令核对。两条命令均不会确认结果或重跑任务。
+- `ltr handoff --project NAME --output handoff.json` 保存项目状态。第二版交接文件分列待决策、失败、阻塞和未确认任务。`has_failed_checks` 表示业务检查未通过，`has_result_error` 表示报告缺失或无效，两者都可能与 `needs_input` 同时出现。旧交接文件仍按原字段比较。新会话运行 `ltr reconcile handoff.json` 可核对同一状态目录中新增、缺失和变化的批次。文件变化用审计命令核对。两条命令均不会确认结果或重跑任务。
 - `ltr schema plan`、`ltr schema result`、`ltr explain invalid_result`、`ltr normalize PLAN` 分别提供字段说明、错误解释与计划指纹。`ltr validate-result FILE` 检查结果格式，加上 `--plan PLAN --task ID` 后还核对声明的产物名和必需检查。产物内容在正式执行时校验。
 - Python 作业可以将 [ltr.py](https://github.com/CHOCH2R/ltr/blob/main/ltr.py) 放在脚本旁，或把安装目录的 `app` 加入导入路径。计划中声明 `"result":"report.json","required_checks":["complete"]`。托管的 `Result` 在正常退出代码块时保存报告，即使检查为假也会保留指标。新版本的辅助类遇到失败项时写入 `status: failed`。旧脚本即使写入 `success`，只要检查为假仍会拒收。LTR 会将失败检查判为 `invalid_result` 并阻断下游。当前脚本仍会继续执行。在 `with` 之后调用 `report.require_passed()` 可读取已保存的报告，核对所有已报项以及托管计划的必需项。`LTR_REQUIRED_CHECKS` 由监督器提供，请勿覆盖。若此时异常未捕获，进程以非零状态退出，已保存的报告仍可核验。若异常从 `with` 块内部直接抛出，辅助类不会写出未完成的报告。此方法不替代产物与进程树核验。独立运行时，失败检查会在写入报告后抛出异常。发布等操作应放在受检查约束的下游任务。
 
@@ -198,6 +198,8 @@ with Result("report.json") as report:
 '["logs","nightly","compile","--stderr","--tail","10"]',
 '["validate-result","reports/timing.json"]' | ltr query
 ```
+
+需要逐项判断时用 `ltr query --status`。每条回复带原始行号 `line`、退出码 `exit_code` 和 `result`。请求被拒绝时给出 `error` 和 `message`。空行会跳过。PowerShell 可用 `ConvertTo-Json -Compress -InputObject $argv` 生成单行参数数组。手写 JSON 路径时可用正斜杠，反斜杠需要转义。
 
 每处理一行就立即输出结果。某一行格式不对或请求被拒绝时，标准输出会给出 `line`、`error` 和 `message`，后面的请求继续处理。输入结束后进程退出。只要有一项失败，退出码为 1。没有失败但有一项返回 3，整体返回 3。其余情况返回 0。任务成败和证据完整性仍要看各行的 `state` 和 `complete`。
 
@@ -341,17 +343,17 @@ ltr run nightly --brief
 
 计划采用 UTF-8 JSON 格式，也可用 `-` 从标准输入读取。任务可按任意顺序书写，LTR 会检查未知依赖和依赖环。
 
-[验证记录](../VALIDATION.md)分别列出了 v1.3.2 与 v1.3.1 的计划校验对照，以及 v1.3.4 的事件回复体积与耗时。部分短任务的耗时有所增加。
+`ltr schema plan` 列出字段类型、默认值和单位。`--parallel` 是并发上限，内存预算更紧时看 `memory_parallel_upper_bound`。运行可信批处理脚本时用 `cmd.exe /d /c build.cmd`，PowerShell 脚本用 `pwsh -NoProfile -File build.ps1`。只有 `exec --stages` 才会展开 `"{id}"`，在 PowerShell 中请保留引号。
 
-v1.4.0 的执行与验收规则如下。
+用 `ltr cancel BATCH ID --wait --brief` 查看选中任务的状态计数。复用目录前先确认 `active:false` 并核对清理告警。无法确认监督进程身份时会返回 `owner_unverified` 和退出码 3。具体任务的证据可用 `ltr recover BATCH ID --results` 查看。
 
 - `execution: submitted` 表示刚登记新批次。请核对项目名和 `plan_id`（计划指纹前 12 位）。`cwd_changed:true` 表示当前目录与最初提交目录不同，相同时省略，历史记录无法判断时为 `null`。各任务可有自己的工作目录。
 
-跨目录接回、等待事件、确认或取消前，先用 `ltr summary BATCH --brief` 核对项目与计划，再给 `run`（不带计划文件）、`wait_any`、`collect` 或 `cancel` 加 `--expect-plan PLAN_ID`。老批次若没有提交目录记录，`cwd_changed` 为 `null`。计划指纹不代表源码或环境没有改变。只需确认多页已处理的 ID 时可用 `ltr collect BATCH ID ... --counts-only`。
+跨目录接回、等待事件、确认或取消前，先用 `ltr summary BATCH --brief` 核对项目与计划，再给 `run`（不带计划文件）、`wait_any`、`collect` 或 `cancel` 加 `--expect-plan PLAN_ID`。新批次跨目录时可核对 `submitted_from`，长路径被简报省略时查看完整摘要。老批次若没有提交目录记录，`cwd_changed` 为 `null`。计划指纹不代表源码或环境没有改变。只需确认多页已处理的 ID 时可用 `ltr collect BATCH ID ... --counts-only`。
 - `has_failure` 和 `needs_input` 可以同时出现。前者提示有失败或取消，后者提示有任务需要决策。`drained:true` 仅说明选中的任务已无待领取事件且不再运行。整批结论看 `batch_state`，缺少该字段时用 `summary BATCH --brief` 核对。
-- `execution: replayed` 表示读取终态记录，`rejoined` 表示接入仍在运行的批次。两者都不会启动新任务。重新验证要换 ID。指纹不包含未声明的源文件、继承变量的实际值或同一路径下工具的内容。接续旧批次可省略计划文件。
-- `cancel BATCH ID --grace 15 --wait --timeout 30` 仅等待指定任务结束，不确认结果。退出码 3 表示仍有任务未结束。
-- `audit BATCH --strict` 在证据完整时返回 0，缺失或不一致时返回 1，运行中或归属未确认时返回 3。业务是否成功需另行判断。单批次审计和导出的回复计入 `gain`，跨批次查询不分摊。 未提交的批次注册单独计数，不影响其他项目。已登记回执必须存在且摘要一致。`pruned` 表示按保留策略清理过日志，严格审计仍视为证据不完整。已标记 `gain.incomplete` 的批次不会因待计量而阻止清理。其他未计数的分词日志会保留，先运行 `gain --encoding 编码 --cache-counts`。
+- `execution: replayed` 表示读取终态记录。此时 `run` 仍可能写入回执并确认所有结果。`rejoined` 表示接入仍在运行的批次。两者都不会启动新任务。重新验证要换 ID。指纹不包含未声明的源文件、继承变量的实际值或同一路径下工具的内容。接续旧批次可省略计划文件。
+- `cancel BATCH ID --grace 15 --wait --timeout 30` 仅等待指定任务结束，不确认结果。退出码 3 表示仍有任务未结束，或无法确认监督进程身份。
+- `audit BATCH --strict` 在证据完整时返回 0，缺失或不一致时返回 1，运行中或归属未确认时返回 3。业务是否成功需另行判断。单批次审计和导出的回复计入 `gain`，跨批次查询不分摊。 未提交的批次注册单独计数，不影响其他项目。已登记回执必须存在且摘要一致。若清理中断后出现 `prune_pending`，可再次执行原先获准的清理命令，核对已删除的日志或继续清理同一文件。已被替换或重新出现的日志会保留。`pruned` 表示按保留策略清理过日志，严格审计仍视为证据不完整。已标记 `gain.incomplete` 的批次不会因待计量而阻止清理。其他未计数的分词日志会保留，先运行 `gain --encoding 编码 --cache-counts`。
 - `validate-result FILE --plan PLAN --task ID` 与 `--all` 都检查任务字段、依赖与输出路径冲突。前者只读取指定报告，后者检查全部声明的报告。两者均跳过启动环境和输入文件哈希检查。
 - 上游用 `fresh_artifacts: true` 声明生成文件，下游通过 `after` 建立依赖，并在 `inputs` 或可执行文件显式路径中引用。例如 JSON 中的 `.\\build\\sim.exe`。下游可使用为产物新建的目录，启动前复核上游的文件摘要。已有的共享输入在提交时只计算一次摘要，各任务启动前独立复核。
 - 指定 `cpu_slots` 时必须有对应的主机或资源组限额。搜索包含特殊字符的日志时，使用 `logs BATCH ID --match-file needle.txt` 从单行 UTF-8 文件读取原文，避免调用方 Shell 展开参数。

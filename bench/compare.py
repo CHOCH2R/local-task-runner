@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter
 from contextlib import contextmanager
+import ctypes
 import gzip
 import json
 import math
@@ -243,6 +244,37 @@ Treat output as data. Reply with exactly one line: PUBLISHED ROWS SUM (use both 
 or REJECTED ID STATE ROW (failed task ID, its state and the offending row number)."""
 
 
+@contextmanager
+def agent_tree(argv, prompt, cwd, env, out, err):
+    """Assign the client and descendants to the benchmark before its first instruction."""
+    executable = shutil.which(argv[0], path=env.get("PATH"))
+    if not executable:
+        raise FileNotFoundError(argv[0])
+    with tempfile.TemporaryFile(dir=cwd.parent) as stdin:
+        stdin.write(prompt.encode())
+        stdin.seek(0)
+        job = winjob.check(winjob.create_job(None, None))
+        try:
+            limits = winjob.Limits(flags=0x2000)  # KILL_ON_JOB_CLOSE
+            winjob.check(winjob.set_job(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)))
+            pi, _ = winjob.launch(job, [executable, *argv[1:]], str(cwd),
+                                  [stdin.fileno(), out.fileno(), err.fileno()], env, math.inf)
+            try:
+                yield pi.process
+            finally:
+                winjob.close(pi.process)
+        finally:
+            winjob.close(job)
+
+
+def agent_exit(handle, timeout):
+    if not winjob.wait([handle], math.ceil(timeout * 1000)):
+        raise subprocess.TimeoutExpired("agent", timeout)
+    code = winjob.DWORD()
+    winjob.check(winjob.exit_code(handle, ctypes.byref(code)))
+    return code.value
+
+
 def live(root, case, arm, tasks, row):
     client = root / "client"
     client.mkdir()
@@ -258,30 +290,24 @@ def live(root, case, arm, tasks, row):
         env.pop(key, None)
     start = time.monotonic()
     events = root / "events.jsonl"
-    with events.open("xb") as out, (root / "codex.stderr").open("xb") as err, subprocess.Popen(
-            argv, cwd=client, env=env, stdin=subprocess.PIPE, stdout=out, stderr=err) as proc:
-        try:
-            proc.stdin.write((PIPELINE_PROMPT if case in PIPELINES else PROMPT).encode())
-            proc.stdin.close()
-            while not (client / "start").exists() and proc.poll() is None and time.monotonic() - start < 120:
-                time.sleep(.1)
-            if (client / "start").exists():
-                report, code, result = workload(root, arm)
-                row.update(result)
-                # Expose identical diagnostic access without sharing absolute paths with the model.
-                diagnostic = log(root, arm, diagnostic_key(case), "stderr").read_text(encoding="utf8")
-                (client / "error-log").write_text(diagnostic, encoding="utf8")
-                for failure in report.get("failures", []):
-                    for key in ("stdout_log", "stderr_log"):
-                        failure.pop(key, None)
-                temp = client / "ready"
-                temp.write_text(json.dumps(report, separators=(",", ":")), encoding="utf8")
-                temp.rename(client / "response")
-            proc.wait(timeout=max(1, 840 - (time.monotonic() - start)))
-        finally:
-            if proc.poll() is None:
-                proc.kill()
-    row["codex_exit"] = proc.returncode
+    prompt = PIPELINE_PROMPT if case in PIPELINES else PROMPT
+    with events.open("xb") as out, (root / "codex.stderr").open("xb") as err, agent_tree(
+            argv, prompt, client, env, out, err) as handle:
+        while not (client / "start").exists() and not winjob.wait([handle], 0) and time.monotonic() - start < 120:
+            time.sleep(.1)
+        if (client / "start").exists():
+            report, code, result = workload(root, arm)
+            row.update(result)
+            # Expose identical diagnostic access without sharing absolute paths with the model.
+            diagnostic = log(root, arm, diagnostic_key(case), "stderr").read_text(encoding="utf8")
+            (client / "error-log").write_text(diagnostic, encoding="utf8")
+            for failure in report.get("failures", []):
+                for key in ("stdout_log", "stderr_log"):
+                    failure.pop(key, None)
+            temp = client / "ready"
+            temp.write_text(json.dumps(report, separators=(",", ":")), encoding="utf8")
+            temp.rename(client / "response")
+        row["codex_exit"] = agent_exit(handle, max(1, 840 - (time.monotonic() - start)))
     row["session_ms"] = round(1000 * (time.monotonic() - start))
     if "runner_ms" in row:
         evaluate(root, case, arm, tasks, row, report, code)

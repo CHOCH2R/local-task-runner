@@ -157,7 +157,7 @@ def launch(job, argv, cwd, fds, environment, queue_deadline):
         pi = ProcessInfo()
         command = c.create_unicode_buffer(subprocess.list2cmdline(argv))
         block = c.create_unicode_buffer("".join(
-            f"{k}={v}\0" for k, v in sorted(environment.items())))
+            f"{k}={v}\0" for k, v in sorted(environment.items(), key=lambda item: item[0].upper())))
         started = time.monotonic()
         if started >= queue_deadline:
             raise QueueExpired()
@@ -198,6 +198,7 @@ class Job:
         if "checkpoint" in task:
             env["LTR_CHECKPOINT"] = os.path.normpath(os.path.join(task["cwd"], task["checkpoint"]))
         self.job = None
+        self.job_lock = threading.Lock()
         self.port = None
         self.readers = []
         self.logs = {}
@@ -290,7 +291,11 @@ class Job:
                     total += len(chunk)
                     if total > limit and self.overflow == "terminate":
                         self.termination_reason = self.problem = "log_limit"
-                        check(terminate(self.job, 1))  # Terminate before closing the pipe.
+                        # A late reader can outlive the supervisor's cleanup deadline.
+                        with self.job_lock:
+                            if self.job and not terminate(self.job, 1):
+                                self.guard_error = c.WinError(c.get_last_error())
+                                self.problem = "termination_error"
                         break
                     if total > limit - 65536:
                         tail = chunk if len(chunk) == 65536 else tail[len(chunk) - 65536:] + chunk
@@ -395,6 +400,8 @@ class Job:
             if time.monotonic() >= self.deadline:
                 raise TimeoutError("process tree or log pipe still active")
             return None
+        if self.guard_error:
+            raise self.guard_error
         code = DWORD()
         check(exit_code(self.process, c.byref(code)))
         # Measure through the guard's observation, not delayed DB writes or pipe cleanup.
@@ -420,9 +427,10 @@ class Job:
 
     def close(self):
         self.stop_guard()
-        if self.job:
-            close(self.job)
-            self.job = None
+        with self.job_lock:
+            if self.job:
+                close(self.job)
+                self.job = None
         if self.port:
             close(self.port)
             self.port = None

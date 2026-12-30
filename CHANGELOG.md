@@ -4,7 +4,9 @@
 
 ### Added
 
-- Pipe UTF-8 JSON argument arrays into `ltr query` to run multiple independent checks in one process. Each line gets a reply, including invalid requests. Later requests continue after an error.
+- Pipe UTF-8 JSON argument arrays into `ltr query` to run multiple independent checks in one process. Each nonblank line gets a reply, including invalid requests. Add `--status` for line numbers and per-request exit codes.
+- Use `cancel --brief` for selection counts and `schema plan` for field constraints, defaults and units.
+- Project handoffs distinguish decisions, blocked tasks, failed checks and missing reports. `reconcile` reads both versions of the handoff format.
 - Document [execution and delivery contracts](docs/contracts.md) with regression cases for cancellation, replay, evidence and event acknowledgement.
 
 ### Changed
@@ -12,6 +14,14 @@
 - Load command-specific modules and argument parsers on demand. See the [installed CLI measurements](VALIDATION.md) for individual launches and streamed requests.
 - Commit newly blocked descendants with the failing prerequisite. Preserve pending cancellations, queue deadlines and independent branches.
 - Reuse shared input reads within a single audit while checking every binding. Bound parallel log verification and reduce repeated work in history reports.
+
+### Fixed
+
+- Reject `exec` without a batch ID before starting a worker. Use extended Windows paths consistently across submission, receipts, audits and token counting.
+- Report registration details after a failed response and exit 3 when supervisor identity is uncertain. Return a full event page without waiting out the merge window.
+- Reject conflicting file and directory declarations and Windows device names. Identify failed and missing checks by name.
+- Keep incomplete multibyte lines out of log searches. Reconcile interrupted log cleanup and protect files that reappear.
+- Handle console interrupts and missing Python installations in the Windows launcher. Preserve manual host instructions when updating or removing managed blocks.
 
 ## [1.3.4] - 2026-12-29
 
