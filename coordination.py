@@ -145,6 +145,23 @@ def available_mb():
     return status[2] // winjob.MIB
 
 
+def ticket_info(token):
+    # Legacy opaque tokens have normal priority. Labels are explicitly public.
+    parts = token.split("|")
+    if len(parts) not in (2, 5) or parts[0] not in ("high", "normal", "low"):
+        return 1, {}
+    labels = dict(zip(("project", "batch", "task"), parts[2:]))
+    return ("high", "normal", "low").index(parts[0]), dict(priority=parts[0], **labels)
+
+
+def ordered_tickets(rows):
+    # Older supervisors obey rowid alone. A different order can make
+    # two generations wait on each other indefinitely.
+    if any("|" not in row[1] for row in rows):
+        return rows, False
+    return sorted(rows, key=lambda row: ticket_info(row[1])[0]), True
+
+
 def resources(home, unique_fields, process=None):
     """A read-only snapshot. Uncoordinated process observations cannot grant a lease."""
     from token_meter import database_uri
@@ -160,7 +177,8 @@ def resources(home, unique_fields, process=None):
             for table, rows in (("lease", holders), ("waiter", queue)):
                 if table not in tables:
                     continue
-                for pid, born, raw in db.execute(f"SELECT pid,born,demand FROM {table} ORDER BY rowid"):
+                entries = list(db.execute(f"SELECT batch,task,pid,born,demand FROM {table} ORDER BY rowid"))
+                for _, token, pid, born, raw in ordered_tickets(entries)[0]:
                     try:
                         if winjob.identity(pid) != born:
                             continue
@@ -174,12 +192,14 @@ def resources(home, unique_fields, process=None):
                     else:
                         waiting.update(visible.keys())
                     if visible:
-                        entry = dict(pid=pid, alive=alive, demand=visible)
+                        entry = dict(pid=pid, alive=alive, demand=visible, **ticket_info(token)[1])
                         if table == "waiter":
                             entry["position"] = waiting[next(iter(visible))]
+                            entry["positions"] = {k: waiting[k] for k in visible}
                         rows.append(entry)
     result = dict(root=str(root), available_mb=available_mb(), min_free_mb=limits.pop("min_free_mb", 0),
-                  resources={k: dict(capacity=limits.get(k, 1), used=used[k], waiting=waiting[k])
+                  resources={k: dict(capacity=limits.get(k, 1), used=used[k], waiting=waiting[k],
+                                     available=max(0, limits.get(k, 1) - used[k]))
                              for k in sorted(limits.keys() | used.keys() | waiting.keys())},
                   holders=holders, queue=queue)
     if process:
@@ -196,7 +216,9 @@ def resources(home, unique_fields, process=None):
 
 class Pool:
     """All dimensions are claimed in one transaction. Never hold it while launching."""
-    def __init__(self, folder, limits, root=None):
+    def __init__(self, folder, limits, root=None, *, tasks=(), project=None):
+        self.priorities = {t["id"]: t.get("priority", "normal") for t in tasks}
+        self.public = (project or "", folder.name[2:]) if os.getenv("LTR_SHARE_LABELS") == "1" else None
         self.path = (root or folder.parent) / "reservations.db"
         # An opaque per-supervisor namespace prevents collisions across private homes.
         self.batch = "v2-" + os.urandom(16).hex()
@@ -304,11 +326,15 @@ class Pool:
                 PRIMARY KEY(batch, task))""")
             used, ahead, alive = Counter(), set(), {}
             token = self._task(key)
+            rank = ticket_info(token)[0]
             # A ticket protects the scarce dimension only. Unrelated work
             # stays runnable and queued clients never consume a reservation.
             for table in ("lease", "waiter"):
-                for batch, task, pid, born, request in list(db.execute(
-                        f"SELECT batch,task,pid,born,demand FROM {table} ORDER BY rowid")):
+                entries = list(db.execute(f"SELECT batch,task,pid,born,demand FROM {table} ORDER BY rowid"))
+                by_priority = False
+                if table == "waiter":
+                    entries, by_priority = ordered_tickets(entries)
+                for batch, task, pid, born, request in entries:
                     owner = batch, pid, born
                     if owner not in alive:
                         alive[owner] = self._alive(*owner)
@@ -316,7 +342,7 @@ class Pool:
                         db.execute(f"DELETE FROM {table} WHERE batch=? AND task=?", (batch, task))
                     elif table == "lease":
                         used.update(json.loads(request))
-                    elif batch == self.batch and task == token:
+                    elif (batch == self.batch and task == token) or (by_priority and ticket_info(task)[0] > rank):
                         break
                     else:
                         ahead.update(json.loads(request))
@@ -352,7 +378,11 @@ class Pool:
         return True
 
     def _task(self, key):
-        return hashlib.sha256((self.batch + key).encode()).hexdigest()
+        opaque = hashlib.sha256((self.batch + key).encode()).hexdigest()
+        fields = [self.priorities.get(key, "normal"), opaque]
+        if self.public:
+            fields.extend((*self.public, key))
+        return "|".join(fields)
 
     def release(self, key):
         if key in self.held or key in self.waiting:

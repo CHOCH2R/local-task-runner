@@ -116,7 +116,9 @@ def compare(root, baseline, count):
                     assert replies == schemas
                     old, new = (json.loads(schemas[i]) for i in (0, 1))
                     additions = {"fields": {"parameters"}, "task_fields": {
-                        "conditions", "input_manifests", "reserve_memory_mb", "shards", "stall_warn", "watch"}}
+                        "conditions", "input_manifests", "reserve_memory_mb", "shards", "stall_warn", "watch",
+                        "workload", "retry_of", "process_audit", "priority", "deadline", "estimated_seconds",
+                        "min_host_free_mb", "min_disk_free_mb", "watch_dirs"}}
                     for key, extra in additions.items():
                         assert set(old[key]).isdisjoint(extra) and set(new[key]) == set(old[key]) | extra
                     for key in ("required", "task_required", "example"):

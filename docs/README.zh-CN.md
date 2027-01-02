@@ -6,9 +6,27 @@
 
 构建、回归测试、数据处理和仿真通常要等几分钟甚至几小时。执行顺序和验收条件确定后，LTR 可以在本地完成调度和等待，Agent 只需在结果影响下一步决策时介入。运行器可单独使用，也可由 Codex、Antigravity 和 Claude Code 调用，无需常驻服务、管理员权限、第三方依赖或 API 密钥。
 
-**[下载 Windows 安装包 · v1.4.1](https://github.com/CHOCH2R/ltr/releases/download/v1.4.1/ltr-1.4.1-windows.zip)** · [![CI](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml/badge.svg)](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml) · [发行说明](https://github.com/CHOCH2R/ltr/releases/latest) · [实测与对照记录](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT 许可](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[下载 Windows 安装包 · v1.4.2](https://github.com/CHOCH2R/ltr/releases/download/v1.4.2/ltr-1.4.2-windows.zip)** · [![CI](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml/badge.svg)](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml) · [发行说明](https://github.com/CHOCH2R/ltr/releases/latest) · [实测与对照记录](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT 许可](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
-**v1.4.1 新增实验工作流**　同一份计划可以反复运行。支持共享排队、输入清单、运行提醒和跨批次指标对比。
+**v1.4.2**　支持按需采集进程身份、资源准入和截止时间、跨工作根统计、Python 客户端与回执读取。详见[使用说明](../README.md#managed-workloads)。
+
+Antigravity 可在安装时添加 `--session-start`，移除用 `--no-session-start`。新会话只显示当前提交目录的在途任务和最近 24 小时结束的批号与状态。无匹配时静默。手动查询用 `ltr ps --active-or-recent`。复杂引号可用 `ltr go ID --argv-file args.json` 传入 UTF-8 JSON 参数数组。
+
+简单检查直接运行。宿主已托管且自带断点与日志的 WSL 单脚本，在没有配额、门禁等需求时直接用宿主后台任务。相关短检查可合为一批。
+
+```powershell
+ltr go checks-r1 --light --stages "parse,lint,test" -- python check.py "{id}"
+ltr go route-r1 --workload route --exclusive vivado --memory 17GiB --min-host-free 8GiB --disk-free 75GiB --queue-timeout 2h --log-paths -- python route.py
+ltr go sim-r1 --process-audit --stall-warn 15m --watch-dir checkpoints -- python sim.py
+ltr logs sim-r1 main --stream both --tail 10
+ltr stats --roots public.json --audit --format json
+```
+
+`--light` 跳过新批次的调用计量，保留进程监督与回执。用 `--log-paths` 可从标准错误取得日志绝对路径。默认读取标准输出，也可显式传 `--stdout` 或 `--stderr`。产物任务数看 `artifacts_passed`，文件数看 `artifact_files_passed` 和 `artifact_files_declared`。
+
+Windows 侧只能观测宿主进程树。静默告警反映可见日志和监视路径的变化，WSL 或 Docker 内部进度、资源和清理需在客体中确认。进程总数、身份采集完整性、事件完整性和进程树退出分别记录。
+
+`--deadline 2027-02-03T09:20:00+08:00 --estimate 75m` 在 08:05 停止派发，已运行任务继续。用 `--workload` 标注同类样本。跨目录汇总的 `public.json` 仅列出已授权的状态根，例如 `{"lab":"E:/lab/state"}`。只汇总成本和状态，访问权限由操作系统控制。
 
 ## 本地长任务
 
@@ -123,7 +141,7 @@ Windows 监督进程先将结果写入 SQLite，再通知正在等待的客户�
 
 需要 **64 位 Windows 10/11**、**64 位 CPython 3.11+**（`py -3` 或 `python.exe`）以及本地 NTFS 目录。建议使用长期保留的 Python 解释器安装。各任务可继续使用独立的虚拟环境。
 
-1. 下载并解压 [v1.4.1 Windows ZIP](https://github.com/CHOCH2R/ltr/releases/download/v1.4.1/ltr-1.4.1-windows.zip)。在解压目录打开 PowerShell，以普通用户身份执行 `.\install.cmd`。
+1. 下载并解压 [v1.4.2 Windows ZIP](https://github.com/CHOCH2R/ltr/releases/download/v1.4.2/ltr-1.4.2-windows.zip)。在解压目录打开 PowerShell，以普通用户身份执行 `.\install.cmd`。
 2. 重启终端和 Codex，在新的 PowerShell 窗口中检查版本与状态目录。
    ```powershell
    ltr --version
@@ -134,14 +152,14 @@ Windows 监督进程先将结果写入 SQLite，再通知正在等待的客户�
 也可以通过 Git 获取指定版本，下载成功后再执行安装程序。
 
 ```powershell
-git clone --depth 1 --branch v1.4.1 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.4.2 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
 默认安装目录为 `%LOCALAPPDATA%\local-task-runner`。安装器将专用的 `bin` 目录追加到当前用户的 `PATH`，并在 [Codex 技能目录](https://developers.openai.com/codex/skills/) 创建 NTFS 目录联接。仅更新选中的宿主配置，请将配置目录与项目分开。系统 `PATH` 和 `config.toml` 保持不变。若已有同名命令、技能或非托管目录，安装器会报告冲突。
 
 ### 按宿主安装与等待
 
-安装时使用 Windows 自带的 .NET Framework 编译器生成 `bin\ltr.exe`，替换旧的批处理入口。参数直接交给 Python，调用方 Shell 仍会解析引号，复杂脚本建议存成文件。缺少编译器时可直接运行源码。用 `.\install.cmd --state-dir E:\jobs\state` 可以保存默认目录。它不会迁移旧批次。`--home-dir` 优先于 `LTR_HOME`，再按安装时的设置选择。
+安装时优先用已有的 x64 MSVC 和 Windows SDK，否则用 Windows 自带的 .NET Framework 编译器生成 `bin\ltr.exe`，替换旧的批处理入口。参数直接交给 Python，调用方 Shell 仍会解析引号，复杂脚本建议存成文件。缺少编译器时可直接运行源码。用 `.\install.cmd --state-dir E:\jobs\state` 可以保存默认目录。它不会迁移旧批次。`--home-dir` 优先于 `LTR_HOME`，再按安装时的设置选择。
 
 首次安装默认选择 Codex。升级时省略 `--host` 会沿用原配置，明确指定则替换原选择。
 
@@ -255,7 +273,7 @@ with Result("report.json") as report:
 
 ## 命令速查
 
-直接在终端运行时，多数命令会显示摘要和表格。`go` 和 `events` 默认输出 JSON。通过管道或重定向输出时，默认保留单行 JSON。用 `ltr gain --format json` 可在终端查看机器输出，用 `ltr gain --format text` 可将可读报表重定向到文件。单次报告和 `benchmark.py` 支持这两个选项。除 `query` 的逐行请求外，参数或计划错误向标准错误返回含 `error`、`message` 的单行 JSON 并退出 1。帮助、版本和状态目录使用纯文本。从源码目录执行时，把 `ltr` 换成 `python -I -S -B -X utf8 runner.py`（注意源码版默认状态库在仓库 `.ltr`，安装版在安装目录的 `state`）。
+直接在终端运行时，多数命令会显示摘要和表格。`go` 和 `events` 默认输出 JSON。通过管道或重定向输出时，默认保留单行 JSON。用 `ltr gain --format json` 可在终端查看机器输出，用 `ltr gain --format text` 可将可读报表重定向到文件。单次报告和 `benchmark.py` 支持这两个选项。除 `query` 和 `session` 的逐行请求外，参数或计划错误向标准错误返回含 `error`、`message` 的单行 JSON 并退出 1。帮助、版本和状态目录使用纯文本。从源码目录执行时，把 `ltr` 换成 `python -I -S -B -X utf8 runner.py`（注意源码版默认状态库在仓库 `.ltr`，安装版在安装目录的 `state`）。
 
 ### 多条查询只启动一次
 
@@ -269,7 +287,11 @@ with Result("report.json") as report:
 
 需要逐项判断时用 `ltr query --status`。每条回复带原始行号 `line`、退出码 `exit_code` 和 `result`。请求被拒绝时给出 `error` 和 `message`。空行会跳过。PowerShell 可用 `ConvertTo-Json -Compress -InputObject $argv` 生成单行参数数组。手写 JSON 路径时可用正斜杠，反斜杠需要转义。
 
-每处理一行就立即输出结果。某一行格式不对或请求被拒绝时，标准输出会给出 `line`、`error` 和 `message`，后面的请求继续处理。输入结束后进程退出。只要有一项失败，退出码为 1。没有失败但有一项返回 3，整体返回 3。其余情况返回 0。任务成败和证据完整性仍要看各行的 `state` 和 `complete`。
+默认每处理一行就立即输出结果。某一行格式不对或请求被拒绝时，标准输出会给出 `line`、`error` 和 `message`，后面的请求继续处理。输入结束后进程退出。只要有一项失败，退出码为 1。没有失败但有一项返回 3，整体返回 3。其余情况返回 0。任务成败和证据完整性仍要看各行的 `state` 和 `complete`。
+
+离线生成报告时，`ltr query --status --batch-size 32` 可合并提交同一批次的回复计量。回复超过 65,536 字符时会立即提交整组。一次送完所有输入并关闭标准输入。最多缓存 64 条回复，交互式一问一答请保留默认值 1。
+
+`ltr session` 仅接收**可信**参数数组。它能启动程序、改变状态和写文件，按顺序执行并逐行返回状态。某行失败后仍会继续执行后续行。有依赖或需要并行时用同一份计划。请传计划文件路径，事件流单独运行。输入结束后客户端退出，无常驻服务。
 
 `ltr query --help` 列出支持的命令。计划请传文件路径，整组共用的 `--home-dir` 放在 `query` 前。查询不能提交、等待、取消、确认或清理任务，也不能写入 `--cache-counts`。各项查询仍按原规则计量。监督进程退出后，`summary` 和 `recover` 仍保持批次文件不变。各行都重新读取文件与状态，结果可能来自不同时间。等待任务结束请用 `run` 或 `wait_any`。
 

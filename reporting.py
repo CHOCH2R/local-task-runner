@@ -15,7 +15,16 @@ def logs(folder, args, task):
     limit = 50 if limit is None else limit
     if not 1 <= limit <= 10000:
         raise ValueError("expected 1..10000 lines")
-    stream = "stderr" if args.stderr else "stdout"
+    if args.stream == "both":
+        if args.max_tokens < 1024:
+            raise ValueError("--stream both requires --max-tokens of at least 1024")
+        streams = {s: excerpt(folder, args, task, s, limit, args.max_tokens // 2)
+                   for s in ("stdout", "stderr")}
+        return dict(streams=streams)
+    return excerpt(folder, args, task, args.stream, limit, args.max_tokens)
+
+
+def excerpt(folder, args, task, stream, limit, max_tokens):
     directory = folder / ("t-" + args.task)
     path = directory / (stream + ".log")
     try:
@@ -109,7 +118,10 @@ def logs(folder, args, task):
     envelope = dict(batch=args.batch, **data, text="")
     if hasattr(args, "query_line"):
         envelope = dict(line=args.query_line, exit_code=0, result=envelope)
-    budget = args.max_tokens - len(json.dumps(envelope, separators=(",", ":"), ensure_ascii=False).encode())
+    budget = max_tokens - (24 if args.stream == "both" else 0) - len(json.dumps(envelope, separators=(",", ":"), ensure_ascii=False).encode())
+    if budget < 0:
+        raise ValueError("increase --max-tokens to fit log metadata")
+
     def part(length):
         return text[len(text) - length:] if tail else text[:length]
 

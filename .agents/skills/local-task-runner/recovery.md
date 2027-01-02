@@ -17,7 +17,7 @@ For task details use `ltr recover BATCH`. It reads the ledger without acknowledg
 
 For independent checks pipe UTF-8 JSON arrays to `ltr query --status`, one per line, e.g. `["validate-result","timing.json"]`. Use `ConvertTo-Json -Compress -InputObject $argv` in PowerShell. Blank lines are skipped. Check each `exit_code`. The stream exits 1 on any error, otherwise 3 if unresolved, else 0.
 
-For independent observers use `ltr events BATCH`. Each subscriber gets JSON Lines including existing completions and new warnings without acknowledging tasks. For a single future event add `--live --once`, optionally with `--task ID`. Stop on `drained`. Keep one stream open for continuous observation.
+For independent observers use `ltr events BATCH`. Each subscriber gets JSON Lines including existing completions and new warnings without acknowledging tasks. For a single future event add `--live --once`, optionally with `--task ID`. Save each terminal `sequence` and resume with `--after-seq N` on the same batch and selection. Stop on `drained`. Keep one stream open for continuous observation.
 
 On persistent hosts use `submit BATCH PLAN --wait --brief` then `wait_any BATCH --brief`. Use `collect BATCH ID ... --brief` for each handled page including blocked IDs. Drain `more:true` even if `active:false`. `batch_active` covers all tasks. A single consumer may add `--collect` to both waits if it can reconcile partial or lost replies with `recover`. Windows events wake the client, the host notifies the agent.
 

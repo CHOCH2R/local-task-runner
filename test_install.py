@@ -85,6 +85,14 @@ class Installer(unittest.TestCase):
         summary, audit = map(json.loads, out.splitlines())
         self.assertEqual(summary["succeeded"], 1)
         self.assertTrue(audit["batches"][0]["complete"])
+        import ltr
+        settings = dict(home=self.home / "sdk", cli=self.root / "bin/ltr.exe")
+        command = [sys.executable, "-S", "-c", "pass"]
+        job = ltr.submit("sdk", command, memory="1GiB", audit=True, **settings).wait()
+        self.assertEqual(job.result["cli_exit_code"], 0)
+        self.assertEqual(job.verify()["cli_exit_code"], 0)
+        self.assertEqual(ltr.recover("sdk", **settings).wait().result["execution"], "replayed")
+        self.assertEqual(ltr.run_many("checks", {"a": command, "b": command}, **settings)["succeeded"], 2)
         self.assertEqual(install.read_path(self.key)[0].split(";").count(str(self.root / "bin")), 1)
         install.run("uninstall", self.root.with_name(self.root.name.upper()), self.key)
         self.assertEqual(prompt.read_bytes(), custom)
@@ -141,7 +149,13 @@ class Installer(unittest.TestCase):
         self.home.mkdir()
         custom = self.home / "AGENTS.md"
         custom.write_bytes(b"<!-- LTR_START -->\nlegacy\n<!-- LTR_END -->\nUse ltr run selectively")
-        install.run("install", self.root, self.key, "all")
+        hooks = gemini / "config/hooks.json"
+        hooks.parent.mkdir()
+        existing = b'{\r\n  "other": {"Stop": []}\r\n}\r\n'
+        hooks.write_bytes(existing)
+        install.run("install", self.root, self.key, "all", session_start=True)
+        self.assertIn("--session-start", json.loads(hooks.read_bytes())["local-task-runner"]["SessionStart"][0]["command"])
+        install.run("check", self.root.with_name(self.root.name.upper()), self.key)
         self.assertTrue(custom.read_bytes().endswith(b"Use ltr run selectively"))
         self.assertIn(install.guidance.RULES["codex"], custom.read_bytes())
         before = custom.read_bytes() + b"\n\n"
@@ -175,6 +189,7 @@ class Installer(unittest.TestCase):
         created = claude / "CLAUDE.md"
         created.write_bytes(created.read_bytes().replace(b"\n", b"\r\n"))
         install.run("install", self.root, self.key, "cli")
+        self.assertEqual(hooks.read_bytes(), existing)
         self.assertFalse((claude / "CLAUDE.md").exists())
         self.assertEqual(prompt.read_bytes(), raw)
         self.assertEqual(custom.read_bytes(), b"Use ltr run selectively\n\n")

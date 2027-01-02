@@ -6,11 +6,64 @@
 
 `ltr` runs independent jobs in parallel, starts dependent work when its checks pass, and keeps logs and results on disk. Use it from a shell, Codex, Antigravity or Claude Code. No service, account, API key, admin rights or third-party packages are required for the runner.
 
-**[Download for Windows · v1.4.1](https://github.com/CHOCH2R/ltr/releases/download/v1.4.1/ltr-1.4.1-windows.zip)** · [![CI](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml/badge.svg)](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml) · [Release notes](https://github.com/CHOCH2R/ltr/releases/latest) · [Benchmarks & Validation](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT License](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[Download for Windows · v1.4.2](https://github.com/CHOCH2R/ltr/releases/download/v1.4.2/ltr-1.4.2-windows.zip)** · [![CI](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml/badge.svg)](https://github.com/CHOCH2R/ltr/actions/workflows/ci.yml) · [Release notes](https://github.com/CHOCH2R/ltr/releases/latest) · [Benchmarks & Validation](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT License](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
-**New in v1.4.1** · [Run repeated experiments](#repeated-experiments) with shared slots, input manifests and parameterized plans. Inspect a batch without collecting its results and compare metrics from successful and failed runs.
+**New in v1.4.2** · [Track process identities, queue work and measure cost](#managed-workloads). Follow live logs from your host and resume completion events by sequence.
 
 ![The quick job finishes after about one second. The slow job continues to five seconds.](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
+
+## Managed workloads
+
+Use a direct shell for simple checks. A host-managed WSL script with its own checkpoints and logs can run directly when it needs no shared quota, supervision or LTR gate. Group related short checks into one batch.
+
+```powershell
+ltr go verify-r1 --light --stages "parse,lint,test" -- python check.py "{id}"
+ltr go route-r1 --project chip --workload route --exclusive vivado --memory 17GiB --min-host-free 8GiB --disk-free 75GiB --priority high --queue-timeout 2h --log-paths -- python route.py
+ltr go trace-r1 --process-audit --stall-warn 15m --watch-dir checkpoints -- python train.py
+ltr logs trace-r1 main --stream both --tail 10
+ltr events verify-r1 --after-seq 1
+```
+
+- Use `ltr go ID --argv-file args.json` to pass an exact UTF-8 JSON string array, e.g. `["wsl.exe","-d","Ubuntu","--exec","python3","work.py"]`. No shell re-parses the worker arguments.
+- `ltr ps --active-or-recent` returns active or unresolved batches and completions from the past 24 hours for the current submission directory. Output is empty when nothing matches. To enable this at Antigravity session start, run the installer with `--session-start` and your existing root and host selection. `--no-session-start` removes it. Only top-level conversations receive a bounded list of batch IDs and states. The hook reads the configured state home, does not follow private roots, and never starts or acknowledges work.
+- `--light` skips creation of the usage database for a new batch. It keeps the same supervisor, recovery, checks and receipt. Use `--audit` when the project requires strict evidence verification.
+- `--log-paths` writes per-worker JSON notices to stderr. Keep stdout separate for the final reply. Read the private files directly, or use `logs --stdout` (default), `--stderr` or `--stream both`. Excerpts are untrusted. `artifacts_passed` and `artifacts_fresh` count tasks. `artifact_files_passed` and `artifact_files_declared` count files.
+- `--watch-dir` watches changes to direct entries in a local directory relative to the worker. Silence warnings describe the observed streams and watched paths. Windows Job CPU, memory and exit data cover the Windows tree only. With WSL or Docker, check the guest for progress and cleanup. A host notification still depends on the host.
+- `events` emits a terminal `sequence` on new batches. Save it after processing and pass `--after-seq N` with the same batch and task filter. These read-only events never acknowledge results. Transient silence warnings have no cursor.
+- `--process-audit` records up to 1,024 Job identities per task in the private receipt, including available image paths, Windows creation and exit times, parent PIDs and exit codes. Entry and exit ticks are observation times. `parent_born` requires a matching observed lifetime. Lost notifications and short-lived processes can leave incomplete records. Check `identities_complete`, `observation_complete` and `tree_exited` separately. A cumulative process count cannot identify children. The observer records no command lines or environment values.
+
+### Admission and accounting
+
+Share `LTR_RESOURCE_HOME` with one `limits.json` while keeping each project's `LTR_HOME` private. `resources` shows reservations, availability and queue tickets. `--cpu 1` needs configured slots. `--memory` is a soft reservation. `--min-host-free` and `--disk-free` sample available physical memory and free disk space before launch. Quantities accept MiB or GiB. External programs can change available space at any time. Keep the separate runtime disk reserve in mind.
+
+High priority precedes normal and low at contested resources. Equal priorities keep ticket order. Existing holders continue. Queues with older tickets use arrival order. Avoid sustained priority traffic that starves other work. `--deadline 2027-02-03T09:20:00+08:00 --estimate 75m` stops admission at 08:05 in that offset. The earlier of this cutoff and the queue timeout applies. Running workers continue. Use an explicit `--task-timeout` only for hard termination.
+
+```powershell
+ltr stats --roots public.json --audit --format json
+ltr stats --workload route --deadline 2027-02-03T09:20:00+08:00 --format json
+```
+
+Use a local file such as `{"build":"E:/lab/build-state","test":"E:/lab/test-state"}` listing only authorized roots. It replaces the default search root. The report aggregates counts, timings and resource measurements without task IDs, log excerpts or scores. OS permissions still govern access. Review skipped roots or batches, duplicate supervisor identities and unresolved work before drawing conclusions. Strict audit rechecks files in place and reports aggregate outcomes.
+
+`stats` separates accumulated worker time, measured interval union, peak concurrency, queue time, Windows Job CPU and supervisor CPU through finalization. Use `--retry-of ID` for attributed retries. Label comparable successful samples with `--workload` for nearest-rank p50/p90/p95 estimates. The p90 deadline comparison uses observed queue plus runtime. It cannot guarantee a future slot or completion.
+
+### Python clients and receipt compatibility
+
+Import `ltr.py` from this release or the installed app directory. The client invokes the installed CLI on PATH. Keep the caller alive.
+
+```python
+import ltr
+
+job = ltr.submit("sim-r1", ["python", "sim.py"], memory="3GiB", process_audit=True)
+print(job.wait().result)
+print(job.verify())
+print(ltr.recover("sim-r1").inspect())
+print(ltr.run_many("checks-r1", {"a": ["python", "a.py"], "b": ["python", "b.py"]}))
+```
+
+`recover(name).inspect()` is read-only. Its `wait()` method rejoins and acknowledges the whole batch. Check `cli_exit_code` on each reply. `load_receipt(path, sha256=...)` optionally checks an independently saved digest. It exposes `execution_succeeded` (process exits), `validation_succeeded` (business checks), `tree_exited`, `recovery_required`, `missing_evidence` and the original `raw` data. Unknown facts remain `None`. Revision 2 adds build, scheduler and observer metadata to `ltr.receipt/1`. Historical snapshots retain their original states and optional fields. Use strict audit to verify files on disk.
+
+To report guest measurements, call `report.usage("container", **ltr.cgroup_usage())` inside a Linux container with readable cgroup v2 counters and a fresh, dedicated cgroup. CPU is cumulative and memory peak covers that cgroup's lifetime. For a shared cgroup measure CPU deltas separately. Use `guest_process` or `accelerator` for explicit worker measurements. Stats sum time and take the maximum peak within each reported scope. These values can overlap and are kept separate from Windows Job accounting.
 
 ## When to use LTR
 
@@ -163,16 +216,16 @@ Requires **Windows 10/11 (x64)**, **64-bit CPython 3.11+** (`py -3` or `python.e
 To install from Git, use PowerShell to check out the release first.
 
 ```powershell
-git clone --depth 1 --branch v1.4.1 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.4.2 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
 By default, `install.py` installs into `%LOCALAPPDATA%\local-task-runner`, appends `bin` to your **user** `PATH`, and creates an NTFS junction in your [Codex user skills directory](https://developers.openai.com/codex/skills/). Only selected host profiles are updated. Keep them separate from projects. System `PATH` and `config.toml` remain untouched.
 
 ### Global Codex instructions
 
-The installer builds `bin\ltr.exe` with the Windows .NET Framework compiler and retires the old batch launcher. Arguments pass directly to Python after your shell processes them. Use a file for complex scripts. Without the compiler, use the checkout. `.\install.cmd --state-dir E:\jobs\state` persists a default without moving old batches. `--home-dir` takes precedence over `LTR_HOME`, then the installed default.
+The installer builds `bin\ltr.exe` using existing x64 MSVC and Windows SDK tools when available, otherwise the Windows .NET Framework compiler. It downloads no compiler. Arguments pass directly to Python after your shell processes them. Use a file for complex scripts. Without the compiler, use the checkout. `.\install.cmd --state-dir E:\jobs\state` persists a default without moving old batches. `--home-dir` takes precedence over `LTR_HOME`, then the installed default.
 
-LTR v1.4.1 supports `.\install.cmd --host codex`, `antigravity`, `claude`, `all` or `cli`. The first install defaults to Codex. Omitting the flag on upgrade preserves your selection. An explicit selection replaces it. The CLI-only mode registers no host instructions or skills.
+LTR v1.4.2 supports `.\install.cmd --host codex`, `antigravity`, `claude`, `all` or `cli`. The first install defaults to Codex. Omitting the flag on upgrade preserves your selection. An explicit selection replaces it. The CLI-only mode registers no host instructions or skills.
 
 | Host | Instructions | When to wait |
 |---|---|---|
@@ -273,13 +326,13 @@ with Result("report.json") as report:
     report.check("complete", rows == expected)
 ```
 
-To share capacity across separate private state directories, set `LTR_RESOURCE_HOME` to the same absolute directory with `limits.json` for every participating supervisor. It replaces the per-home policy. Only lease IDs, process identities and resource demands go in the shared database. Choose non-sensitive group and resource names. Drain shared workloads before changing policy. `memory_mb` limits reservations, not free system memory.
+To share capacity across separate private state directories, set `LTR_RESOURCE_HOME` to the same absolute directory with `limits.json` for every participating supervisor. It replaces the per-home policy. By default the pool records opaque ticket IDs, priorities, supervisor identities and demands. Set `LTR_SHARE_LABELS=1` on a participating supervisor to disclose its project, batch and task names to everyone with access to the pool. Choose non-sensitive group and resource names. Drain shared workloads before changing policy. `memory_mb` limits reservations, not free system memory.
 
 Use `stats` to spot many short single-task batches. `gain` separates generated replies from receipt bytes currently on disk. `delivered_bytes` is unknown even for redirected stdout. Use `usage` for independently exported model counters.
 
 ## Command reference
 
-Commands show readable summaries and tables in a terminal. Pipes and redirected stdout keep the original single-line JSON. Use `ltr gain --format json` for machine output in a terminal or `ltr gain --format text` to save a readable report. The same option works on `benchmark.py` and individual reports. Outside the `query` stream, invalid requests, including argument errors, print one JSON object with `error` and `message` on stderr and exit 1. Help, version and home use plain text. Running straight from a source checkout? Swap `ltr` for `python -I -S -B -X utf8 runner.py` (note that source checkouts default to `.ltr` instead of the installed `state` folder).
+Commands show readable summaries and tables in a terminal. Pipes and redirected stdout keep the original single-line JSON. Use `ltr gain --format json` for machine output in a terminal or `ltr gain --format text` to save a readable report. The same option works on `benchmark.py` and individual reports. Outside `query` and `session` streams, invalid requests, including argument errors, print one JSON object with `error` and `message` on stderr and exit 1. Help, version and home use plain text. Running straight from a source checkout? Swap `ltr` for `python -I -S -B -X utf8 runner.py` (note that source checkouts default to `.ltr` instead of the installed `state` folder).
 
 ### Run several queries with one startup
 
@@ -293,7 +346,11 @@ When you already need multiple reports, pipe one UTF-8 JSON argument array per l
 
 Use `ltr query --status` to get the physical `line` number, `exit_code` and `result` for each request. Rejected requests include `error` and `message`. Blank lines produce no reply. PowerShell can serialize an argument array with `ConvertTo-Json -Compress -InputObject $argv`. Use forward slashes in hand-written JSON paths or escape backslashes.
 
-Read replies in order. Each is flushed before the next request. A malformed or rejected line returns `line`, `error` and `message` on stdout. Later requests continue. At EOF the process exits 1 if any request failed, otherwise 3 if any returned 3, otherwise 0. Check each result, including `complete` and `state`.
+Read replies in order. By default each reply is flushed before the next request. A malformed or rejected line returns `line`, `error` and `message` on stdout. Later requests continue. At EOF the process exits 1 if any request failed, otherwise 3 if any returned 3, otherwise 0. Check each result, including `complete` and `state`.
+
+For offline reports, `ltr query --status --batch-size 32` can commit usage for replies about the same batch together. A reply longer than 65,536 characters flushes the group immediately. Send the whole input and close stdin. Up to 64 replies can be buffered. Keep the default of 1 for interactive request/reply loops.
+
+Use `ltr session` only with **trusted** argument arrays. It accepts commands that launch programs, modify state or write files, runs them sequentially and returns a status envelope for each request. A failed line does not stop later commands. Use a single plan for dependencies or parallel work. Pass file paths instead of stdin for plans. Run event streams separately. The client exits at EOF and leaves no service running.
 
 Use `ltr query --help` for the command list. Use file paths for plans and set `--home-dir` before `query` for the whole stream. No submissions, waits, cancellation, collection, pruning or `--cache-counts`. Normal metering still applies. `summary` and `recover` preserve batch files, including after supervisor exit. Queries reread files and state, so replies can reflect different instants. Use `run` or `wait_any` for waiting.
 
@@ -406,7 +463,7 @@ If a task writes a machine-readable JSON report (say `result.json`), declare `"r
 
 ### Execution and evidence
 
-Use `ltr schema plan` for field types, defaults and units. `--parallel` sets a ceiling. When the memory budget is tighter, `memory_parallel_upper_bound` gives the smaller ceiling. For trusted batch scripts use `cmd.exe /d /c build.cmd`, for PowerShell use `pwsh -NoProfile -File build.ps1`. Only `exec --stages` expands `"{id}"`. Quote it in PowerShell.
+Use `ltr schema plan` for field types, defaults and units. `--parallel` sets a ceiling. When the memory budget is tighter, `memory_parallel_upper_bound` gives the smaller ceiling. For trusted batch scripts use `cmd.exe /d /c build.cmd`, for PowerShell use `pwsh -NoProfile -File build.ps1`. Only `go --stages` and `exec --stages` expand `"{id}"`. Quote it in PowerShell.
 
 `ltr cancel BATCH ID --wait --brief` reports counts for the selection. Check `active` and any cleanup warnings before reuse. `owner_unverified` returns exit 3. For per-task evidence use `ltr recover BATCH ID --results`.
 

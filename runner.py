@@ -1,7 +1,7 @@
 """Local Task Runner for Windows. Supervise one batch of commands per ID."""
 import sys
 
-VERSION = "1.4.1"
+VERSION = "1.4.2"
 PLAN_SCHEMA = "ltr.plan/1"
 
 if sys.platform != "win32" or sys.version_info < (3, 11) or sys.maxsize <= 2**32:
@@ -50,11 +50,11 @@ if sys.flags.isolated and str(HERE) not in sys.path:
 import winjob as win
 import coordination
 import evidence
-from ltr import (RESULT_KEY, RESULT_FIELDS, CheckFailure, artifact_path, read_result,
+from ltr import (ACCOUNTING_METRICS, RESULT_KEY, RESULT_FIELDS, CheckFailure, artifact_path, read_result,
                  read_result_evidence, require, unique_fields, read_shard, shard_file, shard_order)
-from history import RegistrationPending, prune_records, receipt_status, age, check_encoding, history, meter_warning, record_usage, start_meter
+from history import RegistrationPending, StreamMeter, prune_records, receipt_status, age, check_encoding, history, meter_warning, record_usage, start_meter
 from token_meter import ENCODINGS, database_uri
-from plans import (PLAN_FIELDS, TASK_FIELDS, check_fresh_outputs, command_plan, expand, input_digest, name,
+from plans import (PRIORITY, deadline_time, PLAN_FIELDS, TASK_FIELDS, check_fresh_outputs, command_plan, expand, input_digest, name,
                    plan, positive, report_path, report_tasks)
 
 ACTIVE = ("queued", "running", "checking")
@@ -142,8 +142,8 @@ def prepare_batch(folder):
     regular_file(folder / "state.db", must_exist=False, message="invalid batch state")
 
 
-def cwd_digest():
-    return hashlib.sha256(os.path.normcase(coordination.output_identity(Path.cwd().resolve())).encode()).hexdigest()
+def cwd_digest(directory=None):
+    return hashlib.sha256(os.path.normcase(coordination.output_identity((directory or Path.cwd()).resolve())).encode()).hexdigest()
 
 
 class BatchConflict(ValueError):
@@ -169,7 +169,18 @@ def validate_outputs(spec):
             raise ValueError(f"{task['id']}: {error[1]['error']}")
 
 
-def submit(folder, spec, source_sha256, encoding=None, *, context, audit=False):
+def runtime_identity():
+    kernel = kernel_digest()
+    launcher = HERE.parent / "bin/ltr.exe" if INSTALLED else Path(__file__)
+    skill = HERE.parent / "skill" if INSTALLED else HERE / ".agents/skills/local-task-runner"
+    return dict(kernel_sha256=kernel, build_id=f"{VERSION}+{kernel[:16]}",
+                runner_binary_sha256=hashlib.sha256(launcher.read_bytes()).hexdigest() if launcher.is_file() else None,
+                skill_sha256=hashlib.sha256((skill / "SKILL.md").read_bytes()).hexdigest() if (skill / "SKILL.md").is_file() else None,
+                scheduler_protocol="ltr.pool/2", plan_schema=PLAN_SCHEMA, receipt_schema="ltr.receipt/1",
+                receipt_revision=2, result_schema="ltr.result/1")
+
+
+def submit(folder, spec, source_sha256, encoding=None, *, context, audit=False, light=False):
     import subprocess
 
     raw = json.dumps(spec, sort_keys=True).encode()
@@ -233,15 +244,14 @@ def submit(folder, spec, source_sha256, encoding=None, *, context, audit=False):
         db.execute("""CREATE TABLE task (
             id TEXT PRIMARY KEY, state TEXT, detail TEXT DEFAULT '{}',
             cancelled INTEGER DEFAULT 0, ended REAL, received REAL, consumed REAL,
-            input_hashes TEXT, grace INTEGER DEFAULT 0)""")
+            input_hashes TEXT, grace INTEGER DEFAULT 0, event_seq INTEGER)""")
         db.executemany("INSERT INTO task(id,state,input_hashes) VALUES (?,'queued',?)",
                        [(t["id"], json.dumps(t["inputs"]) if "inputs" in t else None)
                         for t in spec["tasks"]])
         evidence.register(db, spec, source_sha256)
-        db.execute("CREATE TABLE runtime (submitter TEXT, supervisor TEXT, plan_schema TEXT, "
-                   "kernel_sha256 TEXT, receipt_schema TEXT, result_schema TEXT)")
-        db.execute("INSERT INTO runtime VALUES (?,NULL,?,?,?,?)",
-                   (VERSION, PLAN_SCHEMA, kernel_digest(), "ltr.receipt/1", "ltr.result/1"))
+        runtime = dict(submitter=VERSION, supervisor=None, supervisor_cpu_ms=None, **runtime_identity())
+        db.execute(f"CREATE TABLE runtime ({','.join(runtime)})")
+        db.execute(f"INSERT INTO runtime VALUES ({','.join('?' for _ in runtime)})", tuple(runtime.values()))
         temp = folder / "tmp"
         temp.mkdir(exist_ok=True)
         env = dict(os.environ, TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp))
@@ -259,7 +269,8 @@ def submit(folder, spec, source_sha256, encoding=None, *, context, audit=False):
             child.stdin.write(raw)
         born = win.identity(child.pid)
         require(born, "supervisor failed during startup")
-        start_meter(folder, spec["tasks"], encoding)
+        if not light:
+            start_meter(folder, spec["tasks"], encoding)
         db.execute("INSERT INTO owner VALUES (?,?,?,?,?,NULL,?,'tick64')",
                    (fingerprint, child.pid, born, time.time(), win.ticks() / 1000, spec.get("project")))
         context.update(submission_context(db))
@@ -382,7 +393,15 @@ def check_shards(task, root, stop):
         commits[key] = digest
         files[prefix + "/commit.json"] = digest
         files.update({prefix + "/" + name: value for name, value in members.items()})
-    return dict(shard_commits=commits, shard_files=files, pending_shards=missing)
+    detail = dict(shard_commits=commits, shard_files=files, pending_shards=missing)
+    if task.get("_resume") and (root / "reuse.json").exists():
+        raw = shard_file(root / "reuse.json", small=True, stop=stop)
+        keys = json.loads(raw)
+        require(isinstance(keys, list) and all(isinstance(k, str) and k in commits for k in keys),
+                "invalid shard reuse record")
+        detail["reused_shards"] = len(set(keys))
+        files["reuse.json"] = hashlib.sha256(raw).hexdigest()
+    return detail
 
 
 def finalize(task, tmp, result, stop):
@@ -583,7 +602,8 @@ def supervise(folder, lease):
     observer = event(folder, "observer")
     control = event(folder, "control")
     tasks = {t["id"]: t for t in spec["tasks"]}
-    pool = coordination.Pool(folder, spec.get("_limits", {}), Path(spec.get("_resource_root", folder.parent)))
+    pool = coordination.Pool(folder, spec.get("_limits", {}), Path(spec.get("_resource_root", folder.parent)),
+                             tasks=tasks.values(), project=spec.get("project"))
     demands = {k: coordination.demand(t, spec.get("resource_group"), pool.limits) | coordination.output_locks(t)
                for k, t in tasks.items()}
     reservations = {k: coordination.reservation(t) for k, t in tasks.items()}
@@ -600,11 +620,35 @@ def supervise(folder, lease):
     probe_stalled_since = None
     queue_deadlines = {k: started + t["queue_timeout"] for k, t in tasks.items()
                        if "queue_timeout" in t}
+    deadlines = {}
+    for k, t in tasks.items():
+        if "deadline" in t:
+            latest = deadline_time(t["deadline"]) - t.get("estimated_seconds", 0)
+            deadlines[k] = started + latest - owner["started"]
+            queue_deadlines[k] = min(deadlines[k], queue_deadlines.get(k, math.inf))
+    dispatch_order = sorted(tasks, key=lambda k: (PRIORITY[tasks[k].get("priority", "normal")],
+                                                   queue_deadlines.get(k, math.inf)))
     directories = {cwd: Path(cwd) for cwd in {t["cwd"] for t in tasks.values()}}
     volumes = {key: directories[t["cwd"]] for key, t in tasks.items()}
     reserve = spec["reserve_mb"] * win.MIB
     min_free = pool.limits.get("min_free_mb", 0)
     last_reasons = {}
+    admission = {}
+
+    def admission_block(key, task):
+        required = max(min_free, task.get("min_host_free_mb", 0))
+        if required and (available := coordination.available_mb()) < required:
+            return dict(reason="min_free_mb", required_mb=required, available_mb=available)
+        if required := task.get("min_disk_free_mb"):
+            try:
+                cwd = volumes[key]
+                available = min(shutil.disk_usage(folder).free, shutil.disk_usage(cwd).free) // win.MIB
+            except OSError:
+                available = None
+            if available is None or available < required:
+                return dict(reason="min_disk_free_mb", required_mb=required, available_mb=available)
+        return None
+
     low_since = {}
     next_sample = 0
 
@@ -620,6 +664,14 @@ def supervise(folder, lease):
     def bind_detail(key, detail):
         if key in measurements:
             detail.update(measurements[key])
+        if tasks[key]["artifacts"]:
+            detail["artifact_files_declared"] = len(tasks[key]["artifacts"])
+            if "artifact_sha256" in detail or "artifact_errors" in detail:
+                detail["artifact_files_passed"] = len(detail.get("artifact_sha256", {}).keys()
+                                                      - detail.get("artifact_errors", {}).keys())
+        program = Path(tasks[key]["argv"][0]).stem.lower()
+        if program in ("wsl", "docker", "podman"):
+            detail.update(telemetry_scope="windows_bridge", guest=program, guest_activity="unknown")
         if "conditions" in tasks[key]:
             detail["conditions"] = tasks[key]["conditions"]
         if tasks[key].get("_bound"):
@@ -630,8 +682,20 @@ def supervise(folder, lease):
             if prior and prior["contract"] != detail["shard_contract"]:
                 detail["reuse_skipped"] = "shard_contract_changed"
 
+    sequence = 0
+
     def write_terminal(key, outcome, detail):
+        nonlocal sequence
+        sequence += 1
         bind_detail(key, detail)
+        if outcome == "queue_timeout":
+            if key in deadlines and deadlines[key] == queue_deadlines[key]:
+                detail["error"] = "admission_deadline"
+            if key in last_reasons:
+                detail["admission"] = admission.get(key, dict(reason=last_reasons[key]))
+        for field in ("retry_of", "workload"):
+            if field in tasks[key]:
+                detail[field] = tasks[key][field]
         detail["verification"] = verification(tasks[key], outcome, detail)
         if detail["verification"]["artifacts"] == "passed":
             task = tasks[key]
@@ -639,8 +703,8 @@ def supervise(folder, lease):
                 "result" in task and all(Path(k) == Path(task["result"]) for k in task["artifacts"]))
             detail["artifact_policy"] = dict(fresh=fresh, digest=all(task["artifacts"].values()))
         detail.pop("checks_failed", None)
-        db.execute("UPDATE task SET state=?,detail=?,ended=? WHERE id=?",
-                   (outcome, json.dumps(detail), time.time(), key))
+        db.execute("UPDATE task SET state=?,detail=?,ended=?,event_seq=? WHERE id=?",
+                   (outcome, json.dumps(detail), time.time(), sequence, key))
 
     def block_dependents(terminal):
         # Tasks are topologically ordered. Descendants of a failed task have
@@ -687,6 +751,7 @@ def supervise(folder, lease):
                 block_dependents(terminal)
             if all(k in terminal or s not in ACTIVE for k, s in state.items()):
                 db.execute("UPDATE owner SET wall_seconds=?", (time.monotonic() - started,))
+                db.execute("UPDATE runtime SET supervisor_cpu_ms=?", (round(time.process_time() * 1000, 2),))
         if outcome == "succeeded":
             produced[key] = detail.get("artifact_sha256", {})
         state.update(terminal)
@@ -755,7 +820,8 @@ def supervise(folder, lease):
                 except OSError:
                     stamps.append(None)
             last, previous, warned = activity.get(key, (job.started, stamps, False))
-            last = max(last, job.last_output_tick) if stamps == previous else now
+            changed = job.directory_activity()
+            last = max(last, job.last_output_tick) if stamps == previous and not changed else now
             quiet = now - last >= task["stall_warn"]
             activity[key] = last, stamps, quiet
             if quiet == warned:
@@ -770,7 +836,12 @@ def supervise(folder, lease):
                     continue
                 detail["stall_warning"] = dict(idle_seconds=int(now - last), peak_bytes=peak,
                                                cpu_ms=(accounting.user + accounting.system) // 10000,
-                                               at_tick=win.ticks())
+                                               at_tick=win.ticks(), reason="no_observed_output_or_file_change",
+                                               telemetry_scope=detail.get("telemetry_scope", "windows_job_tree"))
+                if detail.get("guest"):
+                    detail["stall_warning"].update(guest=detail["guest"], guest_activity="unknown")
+                if job.watch_dirs and not all(job.watch_dirs.values()):
+                    detail["stall_warning"]["watch_unavailable"] = True
             else:
                 detail.pop("stall_warning", None)
             db.execute("UPDATE task SET detail=? WHERE id=?", (json.dumps(detail), key))
@@ -837,6 +908,10 @@ def supervise(folder, lease):
             now = time.monotonic()
             if now >= deadline:
                 return "queue_timeout", dict(queue_seconds=round(now - started, 3))
+            if blocked := admission_block(key, task):
+                admission[key] = blocked
+                pool.reasons[key] = blocked["reason"]
+                return "deferred", {}
             dest = folder / ("t-" + key)
             try:
                 if "shards" in task:
@@ -895,8 +970,8 @@ def supervise(folder, lease):
         elif probe_stalled_since is None:
             probe_stalled_since = time.monotonic()
         used = sum(reservations[k] for k in (*jobs, *probes))
-        low_memory = min_free and coordination.available_mb() < min_free
-        for key, task in tasks.items():
+        for key in dispatch_order:
+            task = tasks[key]
             if state[key] != "queued":
                 continue
             if key in cancelled:
@@ -925,13 +1000,20 @@ def supervise(folder, lease):
                     finish(key, result, **detail)
                     continue
             else:
-                if low_memory:
-                    pool.reasons[key] = "min_free_mb"
-                    continue
                 if len(jobs) + len(probes) >= spec["parallel"]:
                     continue
                 if used + reservations[key] > spec["memory_mb"]:
                     continue
+            blocked = admission_block(key, task)
+            if blocked:
+                if key in probes:
+                    probes.pop(key)
+                    used -= reservations[key]
+                pool.release(key)
+                admission[key] = blocked
+                pool.reasons[key] = blocked["reason"]
+                continue
+            admission.pop(key, None)
             if low or volumes[key] in full:
                 # Allow active temp cleanup and one fresh sample before failing a ready task.
                 if (checks or not sampled or now - low_since[volumes[key]] < 1
@@ -979,12 +1061,6 @@ def supervise(folder, lease):
                     probes[key] = probe
                     probe_workers.append(probe)
                     continue
-            if min_free and coordination.available_mb() < min_free:
-                pool.release(key)
-                used -= reservations[key]
-                pool.reasons[key] = "min_free_mb"
-                low_memory = True
-                continue
             # Timer-driven sampling must never authorize a launch on stale
             # space data. Retry admission after a transient dip.
             if (not sampled or time.monotonic() >= next_sample) and (
@@ -996,10 +1072,14 @@ def supervise(folder, lease):
             error = launch_ready(key, task, deadline)
             if error:
                 used -= reservations[key]
-                finish(key, error[0], **error[1])
+                if error[0] == "deferred":
+                    pool.release(key)
+                else:
+                    finish(key, error[0], **error[1])
                 continue
             state[key] = "running"
             win.signal(observer)
+            win.signal(wake)
 
     def wait_for_event():
         running = [j.process for j in jobs.values() if j.deadline is None]
@@ -1054,8 +1134,10 @@ def supervise(folder, lease):
                     for key in last_reasons.keys() | pool.reasons.keys():
                         reason = pool.reasons.get(key)
                         if state[key] == "queued" and reason != last_reasons.get(key):
-                            db.execute("UPDATE task SET detail=? WHERE id=?",
-                                       (json.dumps({"waiting_for": reason} if reason else {}), key))
+                            detail = {"waiting_for": reason} if reason else {}
+                            if reason and key in admission:
+                                detail["admission"] = admission[key]
+                            db.execute("UPDATE task SET detail=? WHERE id=?", (json.dumps(detail), key))
                 last_reasons = pool.reasons.copy()
             if jobs or checks or "queued" in state.values():
                 wait_for_event()
@@ -1121,6 +1203,8 @@ def task_info(r, folder, alive, include_results=False, full=False):
     if "shard_commits" in item:
         item["completed_shards"] = len(item["shard_commits"])
     if not full:
+        if "process_tree" in item:
+            item["process_tree"].pop("records", None)
         item.pop("shard_commits", None)
         item.pop("shard_files", None)
         for field in ("stdout_sha256", "stderr_sha256", "artifact_sha256", "artifact_errors", "result_sha256"):
@@ -1166,12 +1250,16 @@ def record_delivery(db, command, item, grace=0, prior_grace=None, observed=None)
 
 
 def interrupt_unfinished(db, folder):
+    sequenced = any(r[1] == "event_seq" for r in db.execute("PRAGMA table_info(task)"))
     for row in list(db.execute("SELECT id,detail FROM task WHERE ended IS NULL")):
         detail = json.loads(row["detail"])
         if retained_temp(folder, row["id"]):
             detail["temp_retained"] = True
         db.execute("UPDATE task SET state='interrupted',detail=?,ended=? WHERE id=?",
                    (json.dumps(detail), time.time(), row["id"]))
+        if sequenced:
+            db.execute("UPDATE task SET event_seq=(SELECT coalesce(max(event_seq),0)+1 FROM task) WHERE id=?",
+                       (row["id"],))
 
 
 def snapshot(db, folder, command, ids, *, include_results=False, grace=0, collect=False,
@@ -1329,7 +1417,7 @@ def summarize(db, rows, active):
                      cpu_ms=round(sum(r.get("cpu_ms", 0) for r in rows), 2),
                      max_task_peak_bytes=max(r.get("peak_bytes", 0) for r in rows),
                      measured_tasks=sum("cpu_ms" in r for r in rows))
-    fields = ("id", "state", "exit_code", "error", "result_error", "result_evidence", "artifact", "input", "stdout_log", "stderr_log",
+    fields = ("id", "state", "exit_code", "admission", "error", "result_error", "result_evidence", "artifact", "input", "stdout_log", "stderr_log",
               "termination_reason", "exited_during_grace",
               "checkpoint_error", "check_error", "graceful_exit", "memory_limit_hit", "stdout_truncated", "stderr_truncated")
     failures = sorted(failed, key=lambda r: r["state"] == "blocked")
@@ -1367,7 +1455,8 @@ def summarize(db, rows, active):
         elif root["state"] == "input_changed":
             summary["next_action"] = "inspect BATCH --verify-inputs"
         elif root["state"] == "queue_timeout":
-            summary["next_action"] = "resources"
+            summary["next_action"] = "inspect BATCH" if root.get("error") == "admission_deadline" else "resources"
+            summary["action_reason"] = root.get("error") or root.get("admission", {}).get("reason", "queue_timeout")
         elif root.get("pid") and (root.get("stderr_bytes") or root.get("stdout_bytes")):
             stream = " --stderr" if root.get("stderr_bytes") else ""
             summary["next_action"] = f"logs BATCH {root['id']}{stream} --tail 10"
@@ -1381,11 +1470,26 @@ def summarize(db, rows, active):
 
 
 def workflow(db, folder, args, handle):
-    was_active = db.execute("SELECT 1 FROM task WHERE ended IS NULL LIMIT 1").fetchone()
+    was_active = (args.command == "run" and args.file is None and
+                  db.execute("SELECT 1 FROM task WHERE ended IS NULL LIMIT 1").fetchone())
     timeout = args.timeout if args.command == "run" else 0
     deadline = time.monotonic() + timeout if timeout is not None else math.inf
     warned = {}
+    announced = set()
+    submitted = getattr(args, "registration", {}).get("execution") == "submitted"
+
+    def announce(rows):
+        for key, raw in rows:
+            if key not in announced and json.loads(raw).get("pid"):
+                base = folder / ("t-" + key)
+                print(json.dumps(dict(event="started" if submitted else "log_paths", batch=args.batch, task=key,
+                                      stdout_log=str(base / "stdout.log"), stderr_log=str(base / "stderr.log")),
+                                 separators=(",", ":")), file=sys.stderr, flush=True)
+                announced.add(key)
+
     while True:
+        if getattr(args, "log_paths", False):
+            announce(db.execute("SELECT id,detail FROM task WHERE state='running'").fetchall())
         if getattr(args, "monitor", False):
             for key, raw in db.execute("SELECT id,detail FROM task WHERE state='running'"):
                 warning = json.loads(raw).get("stall_warning")
@@ -1403,6 +1507,8 @@ def workflow(db, folder, args, handle):
         # Recheck even if a concurrent client consumed the notification.
         win.wait([handle], math.ceil(min(remaining, 2) * 1000))
 
+    if getattr(args, "log_paths", False) and submitted:
+        announce(db.execute("SELECT id,detail FROM task WHERE ended IS NOT NULL").fetchall())
     data = summarize(db, rows, active)
     if getattr(args, "quick", False) and len(rows) == 1:
         for key in ("exit_code", "peak_bytes"):
@@ -1474,8 +1580,10 @@ def operate(folder, args, context):
     regular_file(folder / "state.db", message="unknown batch")
     cmd = args.command
     db = connect(folder, readonly=cmd in ("summary", "recover"), committed=True)
-    handle = event(folder, "control" if cmd == "cancel" else "result")
+    handle = None
     try:
+        if cmd in ("run", "cancel", "wait_any"):
+            handle = event(folder, "control" if cmd == "cancel" else "result")
         context.update(submission_context(db))
         identity = context["identity"]
         expected = getattr(args, "expect_plan", None)
@@ -1584,7 +1692,8 @@ def operate(folder, args, context):
             # The event is only a hint. Reconcile lost signals and supervisor death locally.
             win.wait([handle], math.ceil(min(remaining, 2) * 1000))
     finally:
-        win.close(handle)
+        if handle is not None:
+            win.close(handle)
         db.close()
 
 
@@ -1628,6 +1737,11 @@ def read_batch(folder, cutoff=None, *, full=False, report=None, project=None):
                     hashes = item.pop("input_hashes", None)
                     if hashes:
                         json.loads(hashes)
+                    if report == "stats":
+                        metrics = item.get("result", {}).get("metrics", {})
+                        item["usage"] = {key: value for key, value in metrics.items()
+                                         if key in ACCOUNTING_METRICS and type(value) in (int, float)
+                                         and 0 <= value <= sys.maxsize}
                     for field in ("result", "artifact_sha256", "artifact_errors", "generated_inputs",
                                   "checkpoint", "artifact", "input"):
                         item.pop(field, None)
@@ -1636,7 +1750,7 @@ def read_batch(folder, cutoff=None, *, full=False, report=None, project=None):
             name(task["id"])
             require(isinstance(task["state"], str) and
                     (task["state"] in ACTIVE) == (task["ended"] is None), "invalid state")
-            for key in ("ended", "received", "consumed", "seconds", "cpu_ms", "queue_seconds",
+            for key in ("ended", "received", "consumed", "seconds", "cpu_ms", "queue_seconds", "launched",
                         "stdout_bytes", "stderr_bytes", "peak_bytes"):
                 if key in task and (key not in ("ended", "received", "consumed") or task[key] is not None):
                     value = task[key]
@@ -1662,6 +1776,10 @@ def read_batch(folder, cutoff=None, *, full=False, report=None, project=None):
             summary["supervisor_pid"] = owner["pid"]
             summary["waiting_for"] = {t["id"]: t["waiting_for"] for t in tasks if t["state"] == "queued" and t.get("waiting_for")}
             summary["stalled"] = [t["id"] for t in tasks if t.get("stall_warning")]
+        if report == "stats":
+            summary["identity"] = (owner["pid"], owner["born"])
+            if any(r[1] == "supervisor_cpu_ms" for r in db.execute("PRAGMA table_info(runtime)")):
+                summary["supervisor_cpu_ms"] = db.execute("SELECT supervisor_cpu_ms FROM runtime").fetchone()[0]
         if report == "gain":
             binding = receipt_binding(db)
             if binding:
@@ -1818,9 +1936,9 @@ class Parser(argparse.ArgumentParser):
         raise ValueError(message)
 
 
-def meter_reply(folder, command, line, wait_ms):
+def meter_reply(folder, command, line, wait_ms, writer):
     try:
-        record_usage(folder, command, line, wait_ms)
+        return record_usage(folder, command, line, wait_ms, writer)
     except (OSError, sqlite3.Error):
         meter_warning(folder)
 
@@ -1862,10 +1980,18 @@ COMMANDS = {
     "cancel": "Cancel selected tasks. Use --wait to confirm termination",
     "recover": "Inspect task state and evidence without collecting",
     "query": "Read independent JSON argument arrays from stdin, one per line",
+    "session": "Execute trusted CLI requests in order over JSON Lines, including writes and job launches",
 }
 QUERIES = {"ps", "capabilities", "resources", "inspect", "compare", "storage", "host", "schema", "explain", "normalize", "validate", "validate-result",
            "list", "stats", "gain", "summary", "recover", "logs", "audit"}
 EXIT_HELP = "Exit 0 on success, 1 on error or a rejected gate, 3 when unresolved."
+
+
+def memory_size(text):
+    import re
+    match = re.fullmatch(r"([0-9]+)(MiB|GiB)?", text, re.I)
+    require(match, "expected MiB or GiB, e.g. 512MiB or 8GiB")
+    return int(match[1]) * (1024 if (match[2] or "").lower() == "gib" else 1)
 
 
 def duration_seconds(text):
@@ -1877,7 +2003,15 @@ def duration_seconds(text):
 
 def configure(p, cmd):
     """One option definition for direct calls and streamed queries."""
+    if cmd == "session":
+        p.set_defaults(status=True)
+        p.epilog = ("One trusted JSON argv array per line. Supports mutations. Each line returns a status envelope. "
+                    "Use files for plans. Use query for read-only input and a separate call for events. "
+                    "The session ends at EOF.")
+        return
     if cmd == "query":
+        p.add_argument("--batch-size", type=int, default=1,
+                       help="buffer up to N metered replies for one commit (1..64). For offline streams only")
         p.add_argument("--status", action="store_true", help="wrap each reply with its line number and exit_code")
         p.epilog = ("Each nonblank UTF-8 input line is a JSON array like [\"summary\", \"build-1\", \"--brief\"]. "
                     "PowerShell: use ConvertTo-Json -Compress -InputObject $argv. At EOF exit 1 if any request failed, "
@@ -1887,7 +2021,9 @@ def configure(p, cmd):
     if cmd == "events":
         p.add_argument("batch", type=name)
         p.add_argument("--timeout", type=duration_seconds, help="stop observing after N seconds without stopping work")
-        p.add_argument("--live", action="store_true", help="skip existing completions and warnings")
+        mode = p.add_mutually_exclusive_group()
+        mode.add_argument("--after-seq", type=int, help="resume after this batch's last terminal sequence number")
+        mode.add_argument("--live", action="store_true", help="skip existing completions and warnings")
         p.add_argument("--task", type=name, help="observe only this task")
         p.add_argument("--once", action="store_true", help="return after the first event, including stall warnings")
         return
@@ -1906,11 +2042,15 @@ def configure(p, cmd):
         p.add_argument("--resume-from", type=name, metavar="OLD_BATCH",
                        help="recover matching committed shards into a new batch with an explicit plan")
     if cmd == "ps":
+        scope = p.add_mutually_exclusive_group()
+        scope.add_argument("--active-or-recent", action="store_true", help="only this directory's active or last-day batches")
+        scope.add_argument("--session-start", action="store_true", help="read an Antigravity SessionStart payload from stdin")
         p.add_argument("--project", type=name)
         p.add_argument("--limit", type=int, default=5, help="recent terminal batches in addition to active work")
         p.add_argument("--process", help="also observe an external process image")
         return
     if cmd in ("run", "exec", "go"):
+        p.add_argument("--log-paths", action="store_true", help="announce local stdout/stderr log paths on stderr for each worker")
         p.add_argument("--audit", action="store_true",
                        help="validate, publish and strictly recheck evidence before acknowledging results")
     if cmd in ("validate", "normalize", "validate-result", "submit", "run"):
@@ -1986,6 +2126,10 @@ def configure(p, cmd):
         p.add_argument("--active", action="store_true", help="show only unfinished batches")
         p.add_argument("--limit", type=int, default=20, help="maximum rows (default 20)")
     elif cmd == "stats":
+        p.add_argument("--roots", type=Path, help="JSON object naming authorized absolute state directories, aggregate only")
+        p.add_argument("--audit", action="store_true", help="count strict local audit outcomes without listing task data")
+        p.add_argument("--workload", type=name, help="estimate successful runtime and peak memory for this workload")
+        p.add_argument("--deadline", help="compare p90 run plus queue with an ISO timestamp with UTC offset")
         p.add_argument("--since", type=age, metavar="AGE", help="registration window, e.g. 12h or 7d")
     elif cmd == "usage":
         p.add_argument("file", type=Path, help="response JSONL")
@@ -1999,7 +2143,11 @@ def configure(p, cmd):
         match.add_argument("--match-file", type=Path, help="read a literal UTF-8 search string without shell expansion")
         match.add_argument("--match", help="literal substring")
         p.add_argument("--encoding", choices=("auto", "utf-8", "utf-16-le", "gbk", "gb18030"), default="auto")
-        p.add_argument("--stderr", action="store_true", help="read stderr instead of stdout")
+        stream = p.add_mutually_exclusive_group()
+        stream.add_argument("--stdout", dest="stream", action="store_const", const="stdout", help="read stdout (default)")
+        stream.add_argument("--stderr", dest="stream", action="store_const", const="stderr")
+        stream.add_argument("--stream", choices=("stdout", "stderr", "both"))
+        p.set_defaults(stream="stdout")
         p.add_argument("--max-tokens", type=int, default=4096, help="excerpt budget (512..65536, default 4096)")
     elif cmd == "gain":
         scope = p.add_mutually_exclusive_group()
@@ -2021,9 +2169,20 @@ def configure(p, cmd):
         p.set_defaults(quick=cmd == "go")
         if cmd == "go":
             p.set_defaults(format="json")
+        p.add_argument("--process-audit", action="store_true", help="observe Job process identities and exits in the private receipt")
+        p.add_argument("--light", action="store_true", help="skip usage metering on new work, keep execution and receipt checks")
+        p.add_argument("--min-host-free", dest="min_host_free_mb", type=memory_size, help="wait for available physical memory, e.g. 8GiB")
+        p.add_argument("--disk-free", dest="min_disk_free_mb", type=memory_size, help="wait for free space on work and state volumes")
+        p.add_argument("--priority", choices=PRIORITY)
+        p.add_argument("--deadline", help="latest start (ISO timestamp with UTC offset), never kills running work")
+        p.add_argument("--estimate", dest="estimated_seconds", type=duration_seconds, help="allow this runtime before --deadline")
+        p.add_argument("--workload", type=name, help="group comparable tasks for historical estimates")
+        p.add_argument("--retry-of", type=name, help="attribute this attempt to a prior batch")
+        p.add_argument("--argv-file", type=Path, help="JSON string array instead of -- PROGRAM, for complex quoting")
         p.add_argument("--gpu", action="store_true", help="reserve the cooperative gpu lock")
         p.add_argument("--threads", type=int, help="set OMP, MKL, OpenBLAS and NumExpr thread counts")
         p.add_argument("--stall-warn", type=duration_seconds, help="warn after inactivity, e.g. 15m. Never terminates a worker")
+        p.add_argument("--watch-dir", dest="watch_dirs", action="append", help="watch changes to direct entries in a relative directory")
         p.add_argument("--watch", action="append", help="also track a relative progress file (repeatable)")
         p.epilog = ("Stages form one gated plan. Each group waits for every task in the preceding group. "
                     "Every task must exit zero and pass all specified checks and artifact requirements. "
@@ -2036,13 +2195,13 @@ def configure(p, cmd):
         p.add_argument("--memory-mb", type=int, help="total memory budget in MiB (default 4096)")
         memory = p.add_mutually_exclusive_group()
         memory.add_argument("--task-memory-mb", "--hard-memory-mb", type=int, help="hard Job memory cap and reservation in MiB")
-        memory.add_argument("--reserve-memory-mb", type=int, help="schedule by estimated MiB without a Job memory cap")
+        memory.add_argument("--reserve-memory-mb", "--memory", type=memory_size, help="schedule by estimated MiB without a Job memory cap")
         p.add_argument("--queue-timeout", type=duration_seconds, help="seconds from registration to launch")
         p.add_argument("--exclusive", action="append", type=name, help="shared lock ID (repeatable)")
         p.add_argument("--exclusive-cwd", action="store_true")
         p.add_argument("--resource", action="append", metavar="NAME=N", help="units from limits.json (repeatable)")
         p.add_argument("--resource-group", type=name)
-        p.add_argument("--cpu-slots", "--slots", type=int)
+        p.add_argument("--cpu-slots", "--slots", "--cpu", type=int)
         p.add_argument("--input", action="append", dest="inputs", help="bind a relative input (repeatable)")
         p.add_argument("--input-manifest", action="append", dest="input_manifests", help="bind a SHA256SUMS list and its files")
         timer = p.add_mutually_exclusive_group()
@@ -2065,7 +2224,9 @@ def configure(p, cmd):
             view.add_argument("--brief", action="store_true", help="omit bulk evidence")
             view.add_argument("--counts-only", action="store_true", help="return acknowledgement totals only")
         if cmd in ("run", "submit"):
-            p.add_argument("--encoding", choices=ENCODINGS, help="opt into token counting for a new batch")
+            meter = p.add_mutually_exclusive_group()
+            meter.add_argument("--encoding", choices=ENCODINGS, help="opt into token counting for a new batch")
+            meter.add_argument("--light", action="store_true", help="skip new usage meter creation")
         if cmd in ("run", "summary"):
             view = p.add_mutually_exclusive_group()
             view.add_argument("--results", action="store_true", help="include validated task results")
@@ -2098,12 +2259,29 @@ def configure(p, cmd):
             p.add_argument("--merge-ms", type=int, default=200, help="group completions within N ms (default 200)")
 
 
-def query(options):
-    """Reuse parsers and imports, never task data, handles or SQLite transactions."""
+def inline_command(args, program):
+    if args.command in ("exec", "go"):
+        if args.argv_file:
+            require(program is None, "choose --argv-file or -- PROGRAM")
+            program = json.loads(args.argv_file.read_text(encoding="utf-8-sig"))
+            require(isinstance(program, list) and all(isinstance(a, str) for a in program), "expected a JSON argv array")
+        require(program, "use go [BATCH] -- PROGRAM [ARG ...]" if args.quick else "use exec BATCH -- PROGRAM [ARG ...]")
+        if not args.batch:
+            args.batch = (args.project or "job")[:32] + time.strftime("-%Y%m%d-%H%M%S-") + os.urandom(6).hex()
+        args.command = "run"
+    return program
+
+
+def query(options, writer):
+    """Reuse the client and usage writer. Read fresh task state for each request."""
+    session = options.command == "session"
+    client = runtime_identity()
+    allowed = (COMMANDS.keys() - {"query", "session", "events"}) if session else QUERIES
     parsers = {}
     status = 0
     sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
     for number, line in enumerate(sys.stdin.buffer, 1):
+        args = None
         try:
             text = line.decode("utf-8-sig").strip()
             if not text:
@@ -2112,27 +2290,46 @@ def query(options):
             require(isinstance(argv, list) and argv and all(isinstance(a, str) and "\0" not in a for a in argv),
                     "expected a nonempty JSON array of command arguments")
             cmd = argv[0]
-            require(cmd in QUERIES, "unsupported query command. See query --help")
+            require(cmd in allowed, f"unsupported {options.command} command. See {options.command} --help")
+            program = None
+            if cmd in ("exec", "go") and "--" in argv:
+                boundary = argv.index("--")
+                program, argv = argv[boundary + 1:], argv[:boundary]
             if cmd not in parsers:
                 parser = Parser(prog="ltr " + cmd, add_help=False, allow_abbrev=False)
                 configure(parser, cmd)
                 parser.set_defaults(command=cmd)
                 parsers[cmd] = parser
             args = parsers[cmd].parse_args(argv[1:])
-            require(getattr(args, "notify_after", None) is None, "query cannot wait for reminders")
-            require(not getattr(args, "csv", None), "query cannot write CSV")
-            require(args.format != "text", "query requires JSON output")
-            require(not getattr(args, "cache_counts", False), "query does not support gain --cache-counts")
+            args.writer = writer
+            args.client_identity = client
+            if writer.pending and (cmd not in ("logs", "summary", "recover", "audit") or
+                                   getattr(args, "batch", None) != writer.folder.name[2:]):
+                writer.flush()
+            if session and (cmd not in QUERIES or getattr(args, "csv", None) or getattr(args, "cache_counts", False)):
+                require(kernel_digest() == client["kernel_sha256"], "runner updated. Restart the session")
+            if not session:
+                require(getattr(args, "notify_after", None) is None, "query cannot wait for reminders")
+                require(not getattr(args, "csv", None), "query cannot write CSV")
+                require(not getattr(args, "cache_counts", False), "query does not support gain --cache-counts")
+            program = inline_command(args, program)
+            require(not getattr(args, "active_or_recent", False) and not getattr(args, "session_start", False),
+                    "use plain ps in query")
+            require(args.format != "text", f"{options.command} requires JSON output")
             if options.status:
                 args.query_line = number
             require(getattr(args, "file", None) != "-" and getattr(args, "plan", None) != "-",
                     "query reserves stdin. Pass a file path")
             args.format = "json"
-            code = dispatch(args)
+            code = dispatch(args, program)
             if code and status != 1:
                 status = code
         except CLI_ERRORS as exc:
+            writer.flush()
             error = dict(line=number, error=type(exc).__name__, message=str(exc))
+            if isinstance(exc, BatchConflict):
+                error.update(exc.data)
+            error.update(getattr(args, "registration", {}))
             if options.status:
                 error["exit_code"] = 1
             print(json.dumps(error, separators=(",", ":")))
@@ -2173,11 +2370,7 @@ def main():
         if args.command in ("exec", "go"):
             parser.error(f"unexpected {args.command} argument {extras[0]!r}. Put --home-dir before {args.command} and worker options after --")
         parser.error("unrecognized arguments: " + " ".join(extras))
-    if args.command in ("exec", "go"):
-        require(program, "use go [BATCH] -- PROGRAM [ARG ...]" if args.quick else "use exec BATCH -- PROGRAM [ARG ...]")
-        if not args.batch:
-            args.batch = (args.project or "job")[:32] + time.strftime("-%Y%m%d-%H%M%S-") + os.urandom(6).hex()
-        args.command = "run"
+    program = inline_command(args, program)
     if args.home_dir:
         ROOT = args.home_dir
     require(ROOT.is_absolute(), "LTR_HOME must be an absolute path")
@@ -2188,8 +2381,9 @@ def main():
         return
     if not args.command:
         parser.error("specify a command, or use --help")
-    if args.command == "query":
-        return query(args)
+    if args.command in ("query", "session"):
+        with closing(StreamMeter(positive(getattr(args, "batch_size", 1), 64, "--batch-size"))) as writer:
+            return query(args, writer)
     try:
         return dispatch(args, program)
     except CLI_ERRORS as exc:
@@ -2209,15 +2403,23 @@ def events(args):
     seen, warned = set(), {}
     with closing(connect(folder, readonly=True, committed=True)) as db, closing_event(folder, "observer") as wake:
         identity = submission_context(db)["identity"]
+        sequenced = any(r[1] == "event_seq" for r in db.execute("PRAGMA table_info(task)"))
+        if args.after_seq is not None:
+            require(sequenced and 0 <= args.after_seq <= db.execute("SELECT coalesce(max(event_seq),0) FROM task").fetchone()[0],
+                    "invalid cursor or legacy batch without event sequences")
+        order = "event_seq" if sequenced else "ended,rowid"
         initial = True
         while True:
             # Pair liveness with the same snapshot. Never hold a read lock while
             # writing to a slow consumer's pipe.
             with db:
                 db.execute("BEGIN")
-                rows = list(db.execute("SELECT id,state,ended FROM task WHERE ? IS NULL OR id=? ORDER BY ended,rowid",
+                rows = list(db.execute(f"SELECT id,state,ended FROM task WHERE ? IS NULL OR id=? ORDER BY {order}",
                                        (args.task, args.task)))
                 require(rows, "unknown task")
+                if initial and args.after_seq is not None:
+                    seen.update(r[0] for r in db.execute("SELECT id FROM task WHERE event_seq<=?", (args.after_seq,))
+                                if args.task is None or r[0] == args.task)
                 if initial and args.live:
                     seen.update(r["id"] for r in rows if r["ended"] is not None)
                     for r in rows:
@@ -2245,7 +2447,11 @@ def events(args):
                 item = evidence.event_task(task_info(row, folder, True))
                 kind = {"succeeded": "completed", "needs_input": "decision",
                         "blocked": "blocked", "cancelled": "cancelled"}.get(state, "failed")
-                print(json.dumps(dict(batch=args.batch, **identity, event=kind, task=item),
+                meta = dict(requires_attention=state != "succeeded",
+                            artifacts_verified=item["verification"]["artifacts"] == "passed")
+                if sequenced:
+                    meta["sequence"] = row["event_seq"]
+                print(json.dumps(dict(batch=args.batch, **identity, event=kind, task=item, **meta),
                                  separators=(",", ":")), flush=True)
                 seen.add(key)
                 if args.once:
@@ -2298,10 +2504,65 @@ def deliver(args, data, code=0, *, folder=None, command=None, wait_ms=0):
     if hasattr(args, "query_line"):
         data = dict(line=args.query_line, exit_code=code, result=data)
     line = display.render(args, data)
-    if folder is not None:
-        meter_reply(folder, command or args.command, line, wait_ms)
+    writer = getattr(args, "writer", None)
+    if folder is not None and meter_reply(folder, command or args.command, line, wait_ms, writer):
+        if len(writer.pending) >= writer.batch_size or len(line) > 65536:
+            writer.flush()
+        return code
+    if writer:
+        writer.flush()
     display.emit(args, line)
     return code
+
+
+def recent(args):
+    """Bound host context to this directory. Never read reports, logs or worker arguments."""
+    from history import inventory
+    cwd = Path.cwd()
+    if args.session_start:
+        payload = json.load(sys.stdin.buffer)
+        if (payload.get("hookEventName") != "SessionStart" or not payload.get("cwd")
+                or payload.get("rootConversationId") not in (None, payload.get("conversationId"))):
+            return 0
+        cwd = Path(payload["cwd"])
+        if not cwd.is_absolute():
+            return 0
+    digest = cwd_digest(cwd)
+    cutoff = time.time() - 86400
+
+    def matching(folder, _):
+        with closing(connect(folder, readonly=True, committed=True)) as db:
+            db.execute("BEGIN")
+            if not db.execute("SELECT 1 FROM context WHERE cwd_digest=?", (digest,)).fetchone():
+                return None
+            owner = db.execute("SELECT * FROM owner").fetchone()
+            if not owner or args.project and owner["project"] != args.project:
+                return None
+            rows = db.execute("SELECT state,ended FROM task").fetchall()
+            if not rows:
+                return None
+            active = any(t["ended"] is None for t in rows)
+            if active:
+                alive = owner_alive(db, folder)
+                state = "running" if alive else "unrecovered" if alive is False else "owner_unverified"
+            else:
+                if max(t["ended"] for t in rows) < cutoff:
+                    return None
+                state = terminal_state(Counter(t["state"] for t in rows))
+            return (active, owner["started"], folder.name[2:], state), []
+
+    items = sorted((r for _, r, _ in inventory(ROOT.resolve(), matching, Counter())), reverse=True)
+    if not items:
+        return 0
+    page = {key: state for _, _, key, state in items[:min(args.limit, 10)]}
+    if args.session_start:
+        line = "LTR in this directory (active or past 24h): " + ", ".join(f"{k}={s}" for k, s in page.items())
+        if len(items) > len(page):
+            line += f" (+{len(items) - len(page)} more)"
+        print(json.dumps(dict(injectSteps=[dict(systemMessage=dict(systemMessage=line))])))
+    else:
+        print(json.dumps(dict(batches=page, omitted=len(items) - len(page)), separators=(",", ":")))
+    return 0
 
 
 def dispatch(args, program=None):
@@ -2325,13 +2586,20 @@ def dispatch(args, program=None):
         return deliver(args, result, 3 if result["active"] else int(not result["complete"]))
     if args.command == "capabilities":
         root = coordination.resource_root(ROOT.resolve())
-        return deliver(args, dict(version=VERSION, kernel_sha256=kernel_digest(), plan_schema=PLAN_SCHEMA, resource_root=str(root),
+        return deliver(args, dict(version=VERSION, **(getattr(args, "client_identity", None) or runtime_identity()),
+                                  resource_root=str(root),
                                   limits=coordination.policy(root, unique_fields),
-                                  features=["shared_resources", "fresh_artifacts", "event_wait", "input_manifests",
+                                  features=["session", "query_batch_size", "session_start", "argv_file", "watch_dirs", "log_paths", "completion_cursor",
+                                            "multi_root_stats", "workload_estimates", "process_audit", "admission_deadlines",
+                                            "light", "shared_resources", "fresh_artifacts", "event_wait", "input_manifests",
                                             "parameters", "matrix", "inspect", "compare", "archive", "query_status",
                                             "soft_reservations", "runtime_reminders", "isolated_meter", "run_audit", "seal", "events", "shard_resume", "go", "ps", "stall_warn"]))
     if args.command == "ps":
         positive(args.limit, 10000, "--limit")
+        if args.active_or_recent or args.session_start:
+            require(not args.process and not getattr(args, "query_line", None) and args.format != "text",
+                    "this compact ps mode emits JSON directly")
+            return recent(args)
         report = history(ROOT.resolve(), args, read_batch)
         report["pool"] = coordination.resources(ROOT.resolve(), unique_fields, args.process)
         return deliver(args, report)
@@ -2357,7 +2625,9 @@ def dispatch(args, program=None):
             binding = receipt_binding(db)
         report = evidence.inspect_batch(snapshot, context, alive, VERSION, args, receipt_status(folder, binding))
         if report["runtime"] and report["runtime"].get("kernel_sha256"):
-            report["kernel_changed"] = report["runtime"]["kernel_sha256"] != kernel_digest()
+            client = getattr(args, "client_identity", None)
+            kernel = client["kernel_sha256"] if client else kernel_digest()
+            report["kernel_changed"] = report["runtime"]["kernel_sha256"] != kernel
         if notice:
             current = report["tasks"][notice]
             report["notification"] = dict(task=notice, state=current,
@@ -2390,14 +2660,10 @@ def dispatch(args, program=None):
                         Path(profile[1]).resolve() == HERE.parent / "skill" and
                         (Path(profile[1]) / "SKILL.md").is_file(), f"{host}: check the installed profile and skill")
         report = guidance.init(args.action, args.host)
-        display.emit(args, display.render(args, report))
-        if args.action == "check" and not report["installed"]:
-            return 1
-        return
+        return deliver(args, report, int(args.action == "check" and not report["installed"]))
     if args.command == "usage":
         import reporting
-        display.emit(args, display.render(args, reporting.usage(args.file, unique_fields)))
-        return
+        return deliver(args, reporting.usage(args.file, unique_fields))
     if args.command in ("normalize", "schema", "explain", "validate-result", "audit", "export", "handoff", "reconcile"):
         report = report_command(args)
         folder = ROOT.resolve() / ("b-" + args.batch) if args.command in ("audit", "export") and args.batch else None
@@ -2436,6 +2702,20 @@ def dispatch(args, program=None):
     if args.command in ("list", "prune", "stats", "gain"):
         if args.command == "list":
             positive(args.limit, 10000, "--limit")
+        if args.command == "stats":
+            if args.deadline:
+                require(args.workload, "--deadline requires --workload")
+                args.deadline = deadline_time(args.deadline)
+            if args.roots:
+                require(not args.by_project, "--roots does not disclose project names")
+            result = history(ROOT.resolve(), args, read_batch, audit=receipt if args.audit else None)
+            code = 0
+            if args.audit:
+                if result["unresolved"]:
+                    code = 3
+                elif not result["batches"] or result["audits"].get("failed") or not result["inventory_complete"]:
+                    code = 1
+            return deliver(args, result, code)
         return deliver(args, history(ROOT.resolve(), args, read_batch))
     if args.command == "recover" and args.results:
         require(len(args.ids) == 1, "recover --results requires exactly one task ID")
@@ -2447,6 +2727,8 @@ def dispatch(args, program=None):
         require(args.file, "--resume-from requires a plan")
     if args.command == "run" and not inline and args.expect_plan is not None:
         require(args.file is None, "use --expect-plan only when rejoining without a plan file")
+    if args.command == "run" and args.light:
+        require(args.file is not None, "select --light at submission, not when rejoining")
     if args.command == "run" and args.encoding is not None:
         require(args.file is not None, "select --encoding at submission, not when rejoining")
     if args.command in ("run", "submit", "wait_any", "cancel"):
@@ -2469,8 +2751,10 @@ def dispatch(args, program=None):
         else:
             spec, source = load_plan(args)
             bind_shards(spec, folder, args.resume_from)
+        require(not any(t.get("retry_of") == args.batch for t in spec["tasks"]), "retry requires a new batch ID")
         args.monitor = any(t.get("stall_warn") for t in spec["tasks"])
-        data = submit(folder, spec, source, args.encoding, context=context, audit=getattr(args, "audit", False))
+        data = submit(folder, spec, source, args.encoding, context=context, audit=getattr(args, "audit", False),
+                      light=getattr(args, "light", False))
         args.registration = dict(registered=True, batch=args.batch, execution=data["execution"],
                                  plan_id=context["identity"]["plan_id"], recovery=f"ltr inspect {args.batch}")
         data.update(memory_limit(spec))
@@ -2489,9 +2773,9 @@ def dispatch(args, program=None):
             require(args.match and "\n" not in args.match and "\r" not in args.match, "expected one search line")
         regular_file(folder / "state.db", message="unknown batch")
         with closing(connect(folder, readonly=True, committed=True)) as db:
-            row = db.execute("SELECT * FROM task WHERE id=?", (args.task,)).fetchone()
+            row = db.execute("SELECT id,state,ended,detail FROM task WHERE id=?", (args.task,)).fetchone()
             require(row, "unknown task")
-            task = task_info(row, folder, True)
+            task = unpack_task(row, True)
         data.update(reporting.logs(folder, args, task))
     elif args.command != "submit":
         start = time.monotonic()
@@ -2530,7 +2814,7 @@ def dispatch(args, program=None):
         if data.get("receipt_error"):
             data["registered"] = True
         if args.brief:
-            data = evidence.brief(data, getattr(args, "query_line", None))
+            data = evidence.brief(data, getattr(args, "query_line", None), quick=getattr(args, "quick", False))
     code = 0
     if (data.get("timed_out") or data.get("owner_unverified") or data.get("state") in ("owner_unverified", "unrecovered")
             or (args.command == "cancel" and args.wait and data.get("active"))):

@@ -6,7 +6,7 @@
 
 O LTR coordena compilações, testes, processamento de dados e simulações. Tarefas independentes são executadas em paralelo. Cada etapa aguarda a aprovação dos pré-requisitos. A linha de comando e a habilidade do Codex compartilham o registro local.
 
-**[Baixar para Windows · v1.4.1](https://github.com/CHOCH2R/ltr/releases/download/v1.4.1/ltr-1.4.1-windows.zip)** · [Notas da versão](https://github.com/CHOCH2R/ltr/releases/latest) · [Testes e validação](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [Licença MIT](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[Baixar para Windows · v1.4.2](https://github.com/CHOCH2R/ltr/releases/download/v1.4.2/ltr-1.4.2-windows.zip)** · [Notas da versão](https://github.com/CHOCH2R/ltr/releases/latest) · [Testes e validação](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [Licença MIT](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
 ![As tarefas começam juntas. quick termina em cerca de um segundo e slow em cinco.](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
@@ -31,7 +31,7 @@ Requer **Windows 10/11 (x64)**, **CPython 3.11+ de 64 bits** (`py -3` ou `python
 Prefere Git? Uma linha no PowerShell:
 
 ```powershell
-git clone --depth 1 --branch v1.4.1 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.4.2 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
 A instalação inicial pelo código-fonte usa o Codex por padrão. Para escolher outro ambiente, use [`.\install.cmd --host`](../README.md#global-codex-instructions)
@@ -45,7 +45,7 @@ python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 
 ## Duas tarefas em paralelo
 
-**Guia rápido** · [v1.4.1](../README.md#command-reference) · [`inspect` / `--param` / `--matrix` / `compare`](../README.md#repeated-experiments)
+**Guia rápido** · [v1.4.2](../README.md#command-reference) · [`inspect` / `--param` / `--matrix` / `compare`](../README.md#repeated-experiments)
 
 Use eventos intermediários apenas em sessões persistentes. Em caso de dúvida, mantenha `ltr run demo-1 example.json --brief` em execução até o fim.
 
@@ -75,7 +75,7 @@ Se as duas tarefas já tiverem acabado, a primeira espera traz ambas juntas. Ree
 
 O terminal mostra texto e a saída redirecionada gera uma linha JSON. Escolha o formato com `--format text` ou `--format json`. Os erros vão para `stderr`. Rodando direto do código-fonte? Troque `ltr` por `python -I -S -B -X utf8 runner.py` (o estado padrão fica em `.ltr`).
 
-[Referência de comandos e campos em inglês · 1.4.1](../README.md#command-reference)
+[Referência de comandos e campos em inglês · 1.4.2](../README.md#command-reference)
 
 ```powershell
 ltr run demo-3 example.json --brief
@@ -111,7 +111,7 @@ Com `source_truncated:true`, parte do registro original foi descartada. Uma busc
 | `ltr handoff --project NAME --output FILE`, `ltr reconcile FILE` | Transferir o projeto e comparar alterações |
 | `ltr cancel BATCH ID --grace 15 --wait` | Pedir cancelamento e aguardar o término * |
 
-\* v1.4.1 · `.\install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
+\* v1.4.2 · `.\install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
 
 `limits.json` · Limita os recursos compartilhados (`cpu_slots`, `memory_mb`, `resources`).
 

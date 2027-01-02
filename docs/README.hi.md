@@ -6,7 +6,7 @@
 
 LTR बिल्ड, परीक्षण, डेटा प्रोसेसिंग और सिमुलेशन का क्रम तय करता है। स्वतंत्र कार्य साथ चलते हैं। आश्रित कार्य तभी शुरू होते हैं जब उनकी पूर्व शर्तें पूरी हों। CLI और Codex स्किल एक ही स्थानीय रिकॉर्ड का उपयोग करते हैं।
 
-**[Windows के लिए डाउनलोड करें · v1.4.1](https://github.com/CHOCH2R/ltr/releases/download/v1.4.1/ltr-1.4.1-windows.zip)** · [रिलीज़ नोट्स](https://github.com/CHOCH2R/ltr/releases/latest) · [टेस्ट और सत्यापन](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT लाइसेंस](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[Windows के लिए डाउनलोड करें · v1.4.2](https://github.com/CHOCH2R/ltr/releases/download/v1.4.2/ltr-1.4.2-windows.zip)** · [रिलीज़ नोट्स](https://github.com/CHOCH2R/ltr/releases/latest) · [टेस्ट और सत्यापन](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT लाइसेंस](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
 ![दोनों टास्क एक साथ शुरू होते हैं। quick लगभग 1 सेकंड में और slow 5 सेकंड में पूरा होता है।](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
@@ -31,7 +31,7 @@ LTR बिल्ड, परीक्षण, डेटा प्रोसेस�
 Git पसंद है? PowerShell में यह एक कमांड चलाएँ:
 
 ```powershell
-git clone --depth 1 --branch v1.4.1 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.4.2 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
 स्रोत से पहली बार इंस्टॉल करने पर Codex चुना जाता है। दूसरे होस्ट के लिए विकल्प [`.\install.cmd --host`](../README.md#global-codex-instructions)
@@ -47,7 +47,7 @@ python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 
 ## दो कार्य एक साथ चलाना
 
-**संक्षिप्त मार्गदर्शिका** · [v1.4.1](../README.md#command-reference) · [`inspect` / `--param` / `--matrix` / `compare`](../README.md#repeated-experiments)
+**संक्षिप्त मार्गदर्शिका** · [v1.4.2](../README.md#command-reference) · [`inspect` / `--param` / `--matrix` / `compare`](../README.md#repeated-experiments)
 
 बीच के परिणाम केवल स्थायी सत्र में लें। संदेह होने पर `ltr run demo-1 example.json --brief` को पूरा होने दें।
 
@@ -77,7 +77,7 @@ ltr summary demo-1 --brief
 
 टर्मिनल में पढ़ने योग्य टेक्स्ट मिलता है और आउटपुट रीडायरेक्ट करने पर एक पंक्ति में JSON मिलता है। प्रारूप `--format text` या `--format json` से चुनें। त्रुटियाँ `stderr` पर आती हैं। सोर्स फ़ोल्डर से बिना इंस्टॉल किए चलाने के लिए `ltr` की जगह `python -I -S -B -X utf8 runner.py` लिखें (सोर्स चेकआउट में डिफ़ॉल्ट स्टेट फ़ोल्डर `.ltr` होता है)।
 
-[कमांड और फ़ील्ड का अंग्रेज़ी संदर्भ · 1.4.1](../README.md#command-reference)
+[कमांड और फ़ील्ड का अंग्रेज़ी संदर्भ · 1.4.2](../README.md#command-reference)
 
 ```powershell
 ltr run demo-3 example.json --brief
@@ -113,7 +113,7 @@ ltr run demo-3 --brief
 | `ltr handoff --project NAME --output FILE`, `ltr reconcile FILE` | परियोजना सौंपें और बदलाव जाँचें |
 | `ltr cancel BATCH ID --grace 15 --wait` | रद्द करने का अनुरोध करके समाप्ति की प्रतीक्षा करें * |
 
-\* v1.4.1 · `.\install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
+\* v1.4.2 · `.\install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
 
 `limits.json` · साझा संसाधनों की सीमा तय करता है (`cpu_slots`, `memory_mb`, `resources`).
 

@@ -8,6 +8,8 @@ import stat
 import sys
 
 
+USAGE_SCOPES = ("container", "guest_process", "accelerator")
+ACCOUNTING_METRICS = {s + "." + k for s in USAGE_SCOPES for k in ("cpu_ms", "peak_bytes", "busy_ms")}
 RESULT_KEY = re.compile(r"[a-zA-Z0-9_.-]{1,64}")
 RESULT_FIELDS = {"status": "success or failed. Failed requires a false check. Any false check rejects either status", "metrics": "up to 128 finite numbers",
                  "checks": "up to 128 booleans, all true for acceptance", "artifacts": "distinct declared relative paths"}
@@ -161,6 +163,14 @@ class Result:
         require(key not in self.doc["metrics"], "duplicate metric")
         self.doc["metrics"][key] = value
 
+    def usage(self, scope, *, cpu_ms=None, peak_bytes=None, busy_ms=None):
+        """Record worker-supplied observations without adding them to Job counters."""
+        require(scope in USAGE_SCOPES, "invalid resource scope")
+        for key, value in (("cpu_ms", cpu_ms), ("peak_bytes", peak_bytes), ("busy_ms", busy_ms)):
+            if value is not None:
+                require(type(value) in (int, float) and 0 <= value <= sys.maxsize, "invalid resource measurement")
+                self.metric(scope + "." + key, value)
+
     def artifact(self, path):
         self.doc["artifacts"].append(Path(path).as_posix() if isinstance(path, os.PathLike) else str(path))
 
@@ -262,6 +272,9 @@ class Shards:
             self.directory(key).mkdir()
             self.pending.append(key)
         self.reused = tuple(self.done)
+        if self.reused:
+            with (self.root / "reuse.json").open("xb") as stream:
+                stream.write(json.dumps(self.reused).encode())
 
     def directory(self, key):
         require(key in self.graph, "unknown shard")
@@ -295,3 +308,155 @@ class Shards:
                 os.fsync(stream.fileno())
             marker.rename(directory / "commit.json")
         self.done[key] = hashlib.sha256(raw).hexdigest()
+
+
+def cgroup_usage(directory="/sys/fs/cgroup"):
+    """Linux cgroup v2 counters. CPU is cumulative and peak covers the cgroup lifetime."""
+    root = Path(directory)
+    stats = dict(line.split() for line in (root / "cpu.stat").read_text().splitlines())
+    return dict(cpu_ms=int(stats["usage_usec"]) / 1000, peak_bytes=int((root / "memory.peak").read_text()))
+
+
+LAUNCHED_STATES = frozenset(("running", "checking", "succeeded", "failed", "needs_input", "timeout",
+                             "invalid_result", "check_failed", "log_limit"))
+
+
+def execution_facts(tasks):
+    """Unknown launch and cleanup facts must never authorize another execution."""
+    started = [t for t in tasks if t.get("pid") or type(t.get("exit_code")) is int]
+    uncertain = any(t["state"] in ("interrupted", "cleanup_error") or t.get("owner_unverified")
+                    or t.get("owner_exited") or (t["state"] in LAUNCHED_STATES and not t.get("pid"))
+                    for t in tasks)
+    exited = None
+    if any(t.get("tree_exited") is False for t in started):
+        exited = False
+    elif started and not uncertain and all(t.get("tree_exited") is True for t in started):
+        exited = True
+    return dict(execution_started=True if started else None if uncertain else False,
+                started_tasks=len(started), tree_exited=exited)
+
+
+class Receipt:
+    """Read execution facts from a saved snapshot. This does not re-audit files."""
+    def __init__(self, doc):
+        require(isinstance(doc, dict) and doc.get("schema") == "ltr.receipt/1", "unsupported receipt schema")
+        tasks = doc.get("tasks")
+        require(isinstance(tasks, list) and tasks and all(isinstance(t, dict) and isinstance(t.get("id"), str)
+                and isinstance(t.get("state"), str) for t in tasks), "invalid receipt tasks")
+        states = [t["state"] for t in tasks]
+        require(len({t["id"] for t in tasks}) == len(tasks) and isinstance(doc.get("summary"), dict)
+                and doc["summary"].get("counts") == {s: states.count(s) for s in set(states)},
+                "receipt task counts disagree")
+        self.raw = doc
+        self.runtime = doc.get("runtime") or {}
+        require(isinstance(self.runtime, dict), "invalid receipt runtime")
+        self.revision = self.runtime.get("receipt_revision", 2 if "build_id" in self.runtime else 1)
+        self.legacy = self.revision == 1
+        require(type(self.revision) is int and self.revision in (1, 2), "unsupported receipt revision")
+        self.missing_evidence = [k for k in ("supervisor", "kernel_sha256", "plan_schema",
+                                 "build_id", "scheduler_protocol") if not self.runtime.get(k)]
+        if not self.legacy and "receipt_revision" not in self.runtime:
+            self.missing_evidence.append("receipt_revision")
+        facts = execution_facts(tasks)
+        self.execution_started = facts["execution_started"]
+        self.tree_exited = facts["tree_exited"]
+        codes = [t.get("exit_code") for t in tasks]
+        self.execution_succeeded = (False if any(code is not None and code != 0 for code in codes)
+                                    else True if all(type(code) is int for code in codes) else None)
+        checks = [t.get("verification", {}).get("business_checks") for t in tasks]
+        self.validation_succeeded = (False if "failed" in checks else True if "passed" in checks and
+                                     set(checks) <= {"passed", "not_declared"} else None)
+        for task in tasks:
+            if task.get("pid") or "exit_code" in task or task["state"] in LAUNCHED_STATES:
+                for field in ("pid", "born", "tree_exited", "exit_code"):
+                    value = task.get(field)
+                    if (type(value) is not (bool if field == "tree_exited" else int)
+                            or (field in ("pid", "born") and value <= 0)):
+                        self.missing_evidence.append(task["id"] + "." + field)
+        self.recovery_required = (any(s in ("queued", "running", "checking", "interrupted", "cleanup_error")
+                                      for s in states) or any(t.get("temp_unverified") for t in tasks)
+                                  or self.execution_started is None
+                                  or (self.execution_started and self.tree_exited is not True)
+                                  or (not self.legacy and bool(self.missing_evidence)))
+
+
+def load_receipt(path, *, sha256=None):
+    raw = Path(path).read_bytes()
+    require(sha256 is None or hashlib.sha256(raw).hexdigest() == sha256, "receipt digest mismatch")
+    return Receipt(json.loads(raw, object_pairs_hook=unique_fields))
+
+
+class Job:
+    """A client for one stable batch. Reconnecting never submits another plan."""
+    def __init__(self, name, options, process=None):
+        self.name, self.options, self.process = name, options, process
+        self.result = None
+
+    def _call(self, command, *options, plan=None):
+        import subprocess
+        run = subprocess.run([*self.options, command, self.name, *options, "--format", "json"],
+                             input=json.dumps(plan).encode() if plan else None, capture_output=True)
+        if not run.stdout:
+            raise RuntimeError(run.stderr.decode("utf8", "replace"))
+        return dict(json.loads(run.stdout), cli_exit_code=run.returncode)
+
+    def inspect(self):
+        return self._call("inspect")
+
+    def wait(self):
+        if self.result is None:
+            if self.process is None:
+                self.result = self._call("run", "--brief")
+            else:
+                output, err = self.process.communicate()
+                if not output:
+                    raise RuntimeError(err.decode("utf8", "replace"))
+                self.result = dict(json.loads(output), cli_exit_code=self.process.returncode)
+        return self
+
+    def verify(self):
+        return self._call("audit", "--strict")
+
+
+def recover(name, *, home=None, cli="ltr"):
+    require(isinstance(name, str) and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", name), "invalid batch ID")
+    home = home if home is not None else os.getenv("LTR_HOME")
+    return Job(name, [cli] if home is None else [cli, "--home-dir", home])
+
+
+def run_many(name, commands, *, parallel=2, home=None, cli="ltr", project=None):
+    """Group independent short argv arrays into one supervised batch."""
+    require(isinstance(commands, dict) and commands, "expected a mapping from task IDs to argv arrays")
+    tasks = [dict(id=key, argv=argv, timeout=None, reserve_memory_mb=2048) for key, argv in commands.items()]
+    plan = dict(tasks=tasks, parallel=parallel)
+    if project is not None:
+        plan["project"] = project
+    return recover(name, home=home, cli=cli)._call("run", "-", "--light", "--brief", plan=plan)
+
+
+def submit(name, command, *, inputs=(), outputs=(), cpu=None, memory=None, timeout=None, deadline=None,
+           audit=False, process_audit=False, home=None, cli="ltr", project=None, exclusive=(),
+           min_host_free=None, disk_free=None, priority=None, estimate=None, workload=None, light=False):
+    """Start a whole-batch go client. Keep it alive and call wait() before the host exits."""
+    import subprocess
+    require(isinstance(command, (list, tuple)) and command, "command requires an argv array")
+    job = recover(name, home=home, cli=cli)
+    argv = [*job.options, "go", name]
+    for flag, values in (("--input", inputs), ("--artifact", outputs), ("--exclusive", exclusive)):
+        require(isinstance(values, (tuple, list)), f"{flag} requires a sequence")
+        for value in values:
+            argv.extend((flag, value))
+    for flag, value in (("--cpu", cpu), ("--memory", memory), ("--task-timeout", timeout),
+                        ("--deadline", deadline), ("--project", project), ("--min-host-free", min_host_free),
+                        ("--disk-free", disk_free), ("--priority", priority), ("--estimate", estimate),
+                        ("--workload", workload)):
+        if value is not None:
+            argv.extend((flag, str(value)))
+    if audit:
+        argv.append("--audit")
+    if process_audit:
+        argv.append("--process-audit")
+    if light:
+        argv.append("--light")
+    job.process = subprocess.Popen([*argv, "--", *command], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    return job

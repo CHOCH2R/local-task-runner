@@ -224,6 +224,9 @@ def stats(d):
                      f"Under 10s  {t.get('under_10s', 0)}/{t.get('timed_batches', 0)} timed")
         if t.get("under_10s", 0) * 2 > d["batches"] and t["single_task_batches"] * 2 > d["batches"]:
             lines.append("Consider grouping related short tasks into one plan.")
+    lines.append(f"Worker wall union  {duration(d['measured_wall_union_seconds'])}  |  "
+                 f"Peak concurrency  {d['peak_concurrency']}  |  Unresolved  {d['unresolved']}")
+    details(lines, {k: d[k] for k in ("estimate", "reported_usage", "audits", "inventory_complete") if k in d})
     table(lines, ("Group", "Batches", "Tasks", "Passed", "Active", "Uncollected", "Wall"),
           ((k, v["batches"], v["tasks"], v["succeeded"], v["active"], v["uncollected"],
             duration(v.get("wall_seconds"))) for k, v in d["groups"].items()))
@@ -427,7 +430,12 @@ def render(args, data):
             sys.stdout.reconfigure(encoding="utf-8")
         return json.dumps(data, separators=(",", ":"), ensure_ascii=args.command != "logs")
     cmd = args.command
-    if cmd in ("inspect", "resources", "capabilities", "storage", "archive", "seal"):
+    if cmd == "resources":
+        lines = [f"Pool  {data['root']}  |  Host available  {data['available_mb']} MiB  |  Floor  {data['min_free_mb']} MiB"]
+        table(lines, ("Resource", "Capacity", "Reserved", "Available", "Waiting"),
+              ((k, r["capacity"], r["used"], r["available"], r["waiting"]) for k, r in data["resources"].items()))
+        details(lines, {k: data[k] for k in ("holders", "queue", "observed_pids") if data.get(k)})
+    elif cmd in ("inspect", "capabilities", "storage", "archive", "seal"):
         lines = []
         details(lines, {k: v for k, v in data.items() if k not in ("skipped", "new_execution")})
     elif cmd == "compare":
@@ -526,22 +534,25 @@ def render(args, data):
                         ("batch", "state", "seconds", "tasks", "verified", "checks_required", "checks_passed", "failures",
                          "host_job", "client_job", "cwd_changed", "execution")})
     elif cmd == "logs":
-        flags = [k for k in ("scan_limited", "more_lines", "clipped") if data[k]]
-        lines = [f"{data['batch']} / {data['task']} / {data['stream']}  (untrusted, {size(data['file_bytes'])})"]
-        if data["source_truncated"]:
-            flags.insert(0, "source_truncated")
-        if data.get("source_status"):
-            flags.insert(0, "source " + data["source_status"])
-        if data.get("decode_loss"):
-            flags.append(f"decode_loss ({data['encoding']}). Matches may be missing. Check --encoding")
-        if data.get("replacement_character"):
-            flags.append("replacement character")
-        if flags:
-            lines.append("Partial excerpt  " + ", ".join(flags))
-        if args.match is not None:
-            lines.append("Filtered by literal match")
-        excerpt = data["text"].replace("\r\n", "\n").removesuffix("\n")
-        lines.extend(excerpt.split("\n") if data["text"] else ["(empty excerpt)"])
+        batch = data["batch"]
+        lines = []
+        for entry in data.get("streams", {"one": data}).values():
+            flags = [k for k in ("scan_limited", "more_lines", "clipped") if entry[k]]
+            lines.append(f"{batch} / {entry['task']} / {entry['stream']}  (untrusted, {size(entry['file_bytes'])})")
+            if entry["source_truncated"]:
+                flags.insert(0, "source_truncated")
+            if entry.get("source_status"):
+                flags.insert(0, "source " + entry["source_status"])
+            if entry.get("decode_loss"):
+                flags.append(f"decode_loss ({entry['encoding']}). Matches may be missing. Check --encoding")
+            if entry.get("replacement_character"):
+                flags.append("replacement character")
+            if flags:
+                lines.append("Partial excerpt  " + ", ".join(flags))
+            if args.match is not None:
+                lines.append("Filtered by literal match")
+            excerpt = entry["text"].replace("\r\n", "\n").removesuffix("\n")
+            lines.extend(excerpt.split("\n") if entry["text"] else ["(empty excerpt)"])
     elif cmd == "prune":
         action = "Preview only - eligible" if data["dry_run"] else "Deleted"
         lines = [f"{action}  {quantity(data['files'], 'log file')}  ({size(data['bytes'])})"]

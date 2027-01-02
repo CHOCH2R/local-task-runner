@@ -102,8 +102,17 @@ TASK_FIELDS = {
     "cpu_slots": "integer 1..1048576, default 1, explicit value requires limits.json",
     "exclusive": "array of shared lock IDs, default []",
     "exclusive_cwd": "boolean, reserve the working directory, default false",
+    "process_audit": "boolean, collect best-effort private Job process identities and exits",
+    "min_host_free_mb": "physical memory required immediately before launch in MiB",
+    "min_disk_free_mb": "free MiB required on state and work volumes for launch only",
+    "priority": "high, normal (default) or low, for competing admissions",
+    "deadline": "ISO 8601 timestamp with UTC offset, latest start minus estimated_seconds",
+    "estimated_seconds": "positive runtime estimate for deadline admission, not a timeout",
+    "workload": "ID for historical runtime and memory estimates",
+    "retry_of": "prior batch ID for explicit retry accounting",
     "checkpoint": "optional fresh path for cooperative cancellation",
     "stall_warn": "seconds without observed worker output before an advisory event",
+    "watch_dirs": "relative directories for direct-entry activity notifications, requires stall_warn",
     "watch": "relative activity files in addition to stdout, stderr and artifacts",
     "conditions": "fixed experiment metadata, a map of names to strings for baseline comparisons",
     "shards": "map of shard IDs to prerequisite lists for ltr.Shards. Bind worker code and data as inputs",
@@ -240,6 +249,17 @@ def report_tasks(data):
     return tasks
 
 
+def deadline_time(value):
+    from datetime import datetime
+    require(isinstance(value, str), "deadline requires an ISO timestamp with UTC offset")
+    timestamp = datetime.fromisoformat(value)
+    require(timestamp.tzinfo is not None, "deadline requires a UTC offset, e.g. 2027-02-03T09:20:00+08:00")
+    return timestamp.timestamp()
+
+
+PRIORITY = {"high": 0, "normal": 1, "low": 2}
+
+
 def ordered_tasks(data):
     require(isinstance(data, dict), "expected a plan object")
     require("parameters" not in data, "parameters must be expanded before validation")
@@ -284,11 +304,26 @@ def ordered_tasks(data):
         for field in ("queue_timeout", "check_timeout", "stall_warn"):
             if field in t:
                 positive(t[field], 31536000, f"{t['id']}.{field}")
-        if "watch" in t:
-            require("stall_warn" in t and isinstance(t["watch"], list) and t["watch"],
-                    "watch requires a list of activity files and stall_warn")
-            for path in t["watch"]:
-                artifact_path(path, "watch")
+        require(type(t.get("process_audit", False)) is bool, "process_audit must be boolean")
+        require(t.get("priority", "normal") in PRIORITY, "expected high, normal or low priority")
+        if "workload" in t:
+            name(t["workload"])
+        if "retry_of" in t:
+            name(t["retry_of"])
+        if "deadline" in t:
+            deadline_time(t["deadline"])
+        if "estimated_seconds" in t:
+            require("deadline" in t, "estimated_seconds requires deadline")
+            positive(t["estimated_seconds"], 31536000, "estimated_seconds")
+        for field in ("min_host_free_mb", "min_disk_free_mb"):
+            if field in t:
+                positive(t[field], 2**40, field)
+        for field in ("watch", "watch_dirs"):
+            if field in t:
+                require("stall_warn" in t and isinstance(t[field], list) and t[field],
+                        f"{field} requires a list of activity paths and stall_warn")
+                for path in t[field]:
+                    artifact_path(path, field)
         if "conditions" in t:
             conditions = t["conditions"]
             require(isinstance(conditions, dict) and 1 <= len(conditions) <= 64 and
@@ -352,6 +387,11 @@ def command_plan(args, argv):
     if args.memory_mb is not None:
         data["memory_mb"] = args.memory_mb
     for task in tasks:
+        if args.process_audit:
+            task["process_audit"] = True
+        for field in ("min_host_free_mb", "min_disk_free_mb", "deadline", "estimated_seconds", "priority", "retry_of", "workload"):
+            if getattr(args, field) is not None:
+                task[field] = getattr(args, field)
         if args.cwd is not None:
             task["cwd"] = args.cwd
         if args.no_task_timeout or (args.quick and args.task_timeout is None):
@@ -367,7 +407,7 @@ def command_plan(args, argv):
                              ("queue_timeout", args.queue_timeout), ("cpu_slots", args.cpu_slots)):
             if value is not None:
                 task[field] = value
-        for field in ("exclusive", "inputs", "input_manifests", "watch"):
+        for field in ("exclusive", "inputs", "input_manifests", "watch", "watch_dirs"):
             values = getattr(args, field)
             if values:
                 task[field] = [v.replace("{id}", task["id"]) if args.stages else v for v in values]

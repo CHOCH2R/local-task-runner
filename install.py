@@ -67,9 +67,49 @@ def private_directory(path, rollback):
                    check=True, stdout=subprocess.DEVNULL)
 
 
+def native_launcher(interpreter):
+    """Prefer an existing x64 MSVC toolchain. Installation never downloads one."""
+    programs = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
+    locator = programs / "Microsoft Visual Studio/Installer/vswhere.exe"
+    kits = programs / "Windows Kits/10"
+    if not locator.is_file() or not kits.is_dir():
+        return None
+    compilers = subprocess.check_output([locator, "-latest", "-products", "*", "-utf8",
+                                         "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-find",
+                                         r"VC\Tools\MSVC\**\bin\Hostx64\x64\cl.exe"]).decode("utf-8-sig").splitlines()
+    sdks = [p.name for p in (kits / "Include").glob("10.*") if re.fullmatch(r"10(?:\.\d+)+", p.name)
+            and (p / "um/windows.h").is_file() and (p / "ucrt/stdio.h").is_file()
+            and (kits / "Lib" / p.name / "um/x64/kernel32.lib").is_file()
+            and (kits / "Lib" / p.name / "ucrt/x64/libucrt.lib").is_file()]
+    if not compilers or not sdks:
+        return None
+    compiler = Path(sorted(compilers)[-1])
+    msvc = compiler.parents[3]
+    sdk = max(sdks, key=lambda s: tuple(map(int, s.split("."))))
+    version, = re.findall(r'^VERSION = "([0-9.]+)"$', (SOURCE / "runner.py").read_text(encoding="utf8"), re.M)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp)
+        config = f'#define PYTHON L{json.dumps(interpreter, ensure_ascii=False)}\n#define VERSION "{version}"\n'
+        (path / "config.h").write_text(config, encoding="utf8")
+        include = [msvc / "include", *(kits / "Include" / sdk / k for k in ("um", "shared", "ucrt"))]
+        libs = [msvc / "lib/x64", *(kits / "Lib" / sdk / k / "x64" for k in ("um", "ucrt"))]
+        env = dict(os.environ, INCLUDE=os.pathsep.join(map(str, include)), LIB=os.pathsep.join(map(str, libs)),
+                   PATH=os.pathsep.join((str(compiler.parent), str(SYSTEM))))
+        for key in ("CL", "_CL_", "LINK", "_LINK_"):
+            env.pop(key, None)
+        build = subprocess.run([compiler, "/nologo", "/utf-8", "/O1", "/MT", "/W4", "/WX", "/I.", "/Feltr.exe",
+                                SOURCE / "launcher.c", "/link", "/Brepro"], cwd=path, env=env,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        require(build.returncode == 0, build.stdout.decode(errors="replace"))
+        return (path / "ltr.exe").read_bytes()
+
+
 @cache
 def launcher(interpreter):
-    """Build a console entry point using the Windows .NET Framework compiler."""
+    """Build a console entry point using the available Windows compiler."""
+    native = native_launcher(interpreter)
+    if native is not None:
+        return native
     compiler = SYSTEM.parent / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     require(compiler.is_file(), "Windows .NET Framework compiler missing. Run runner.py directly.")
     # Preserve the original argument tail. Parsing and joining argv here would
@@ -218,7 +258,43 @@ def check_launchers(bin_dir, path, kind, managed):
                 raise ValueError(f"another ltr command exists at {launcher}")
 
 
-def run(action, root, key, host=None, state_dir=None):
+def session_hook(path, launcher_path, prior, enable, rollback=None):
+    """Manage one native Antigravity definition. Refuse to adopt hand-written hooks."""
+    from ltr import unique_fields
+    key = "local-task-runner"
+    command = f'"{launcher_path.parent.resolve() / launcher_path.name}" ps --session-start'
+    entry = {"SessionStart": [dict(type="command", command=command, timeout=5)]}
+    before = guidance.read(path)
+    raw = before if before is not None else b"{}"
+    hooks = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_fields)
+    require(isinstance(hooks, dict), "expected a JSON hook object")
+    if prior:
+        require(hooks.get(key) == entry, f"missing or modified LTR hook in {path}")
+    else:
+        require(key not in hooks, f"unmanaged LTR hook in {path}")
+    if bool(prior) == enable:
+        return prior
+    added = json.dumps({key: entry}, separators=(",", ":")).encode()[1:-1]
+    index = raw.rindex(b"}")
+    if enable:
+        after = raw[:index] + (b"," if hooks else b"") + added + raw[index:]
+    else:
+        del hooks[key]
+        suffix = (b"," if hooks else b"") + added
+        if not hooks and prior == "created":
+            after = None
+        elif raw[:index].endswith(suffix):
+            after = raw[:index - len(suffix)] + raw[index:]
+        else:
+            after = json.dumps(hooks, indent=2).encode() + b"\n"
+    guidance.mkdir(path.parent, rollback)
+    require(guidance.read(path) == before, "hooks changed during installation")
+    replace(path, after)
+    rollback.callback(replace, path, before)
+    return ("created" if before is None else "added") if enable else None
+
+
+def run(action, root, key, host=None, state_dir=None, session_start=None):
     target = root / "skill"
     marker = root / MARKER
     content = files(root) if action == "install" else {}
@@ -307,7 +383,17 @@ def run(action, root, key, host=None, state_dir=None):
         require(state.is_absolute(), "expected an absolute state directory")
         parent = next((p for p in (state, *state.parents) if os.path.lexists(p)), None)
         require(parent and parent.is_dir(), "state directory or its existing ancestor is not a directory")
+    prior_hook = metadata.get("session_start")
+    require(prior_hook in (None, "created", "added") and (not prior_hook or "antigravity" in prior),
+            "unexpected session hook metadata")
+    require(session_start is None or action == "install", "set session hook preferences at install time")
+    enabled = bool(prior_hook and "antigravity" in hosts) if session_start is None else session_start
+    require(not enabled or "antigravity" in hosts, "--session-start requires the Antigravity host")
+    if prior_hook or enabled:
+        hook_path = homes["antigravity"] / "config/hooks.json"
     if action == "check":
+        if enabled:
+            session_hook(hook_path, root / "bin/ltr.exe", prior_hook, True)
         require("bin/ltr.exe" in managed, "legacy launcher. Run install to upgrade")
         require(all(linked.values()) and matches and managed, "missing installation, skill or user PATH")
         for h in hosts:
@@ -331,8 +417,8 @@ def run(action, root, key, host=None, state_dir=None):
     require(len(updated) < 32767, "user PATH is too long")
     hashes = {} if removing else {k: hashlib.sha256(v).hexdigest() for k, v in content.items()}
     profiles = {h: [str(homes[h]), str(paths[h])] for h in hosts}
-    new = json.dumps(dict(files=hashes, path_added=added and not removing,
-                          hosts=hosts, profiles=profiles, state_dir=metadata.get("state_dir"))).encode()
+    new = dict(files=hashes, path_added=added and not removing, hosts=hosts, profiles=profiles,
+               state_dir=metadata.get("state_dir"))
     with ExitStack() as rollback:
         if not exists:
             require(not any(linked.values()) and not matches, "install path already referenced")
@@ -363,7 +449,9 @@ def run(action, root, key, host=None, state_dir=None):
         for h in selected:
             if h in hosts or "app/guidance.py" in managed:
                 instructions.append(guidance.update("install" if h in hosts else "uninstall", rollback, h))
-        replace(marker, new)
+        if enabled or prior_hook:
+            new["session_start"] = session_hook(hook_path, root / "bin/ltr.exe", prior_hook, enabled, rollback)
+        replace(marker, json.dumps(new).encode())
         rollback.callback(replace, marker, old)
         if updated != path:
             require(current == read_path(key), "user PATH changed during installation")
@@ -383,6 +471,8 @@ def run(action, root, key, host=None, state_dir=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["install", "check", "uninstall"], nargs="?", default="install")
+    parser.add_argument("--session-start", action=argparse.BooleanOptionalAction,
+                        help="enable or remove the Antigravity current-directory status hook")
     parser.add_argument("--state-dir", type=Path, help="persistent default state directory (does not move batches)")
     parser.add_argument("--root", type=Path, default=DEFAULT)
     parser.add_argument("--host", choices=(*guidance.HOSTS, "all", "cli"),
@@ -392,6 +482,6 @@ if __name__ == "__main__":
         say(f"Python {sys.version.split()[0]} x64 at {sys.executable}")
         rights = winreg.KEY_READ | (winreg.KEY_SET_VALUE if args.action != "check" else 0)
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, rights) as registry:
-            run(args.action, args.root, registry, args.host, args.state_dir)
+            run(args.action, args.root, registry, args.host, args.state_dir, args.session_start)
     except (ValueError, TypeError, OSError, KeyError, subprocess.CalledProcessError) as exc:
         sys.exit(f"ltr setup: {exc}")

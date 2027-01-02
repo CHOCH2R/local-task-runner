@@ -305,6 +305,48 @@ class Integration(unittest.TestCase):
         self.assertEqual({r["id"]: r["state"] for r in self.run_cli("recover")["tasks"]},
                          dict(fast="succeeded", tree="succeeded", slow="timeout", next="blocked"))
 
+    def test_private_process_audit_and_aggregate(self):
+        import ltr
+        code = ("import subprocess,sys,json; subprocess.check_call([sys.executable,'-S','-c','pass']);"
+                "open('report','w').write(json.dumps(dict(status='success',metrics={'container.cpu_ms':41})))")
+        result = self.run_cli("go", "--process-audit", "--workload", "build", "--light", "--audit",
+                              "--result", "report", "--", sys.executable, "-S", "-c", code)
+        self.assertTrue(result["tree_exited"])
+        self.assertNotIn("records", result["process_tree"])
+        data = ltr.load_receipt(self.folder / "receipt.json")
+        self.assertTrue(data.execution_succeeded)
+        self.assertIsNone(data.validation_succeeded)
+        self.assertFalse(data.recovery_required)
+        damaged = json.loads((self.folder / "receipt.json").read_bytes())
+        del damaged["tasks"][0]["pid"]
+        self.assertTrue(ltr.Receipt(damaged).recovery_required)
+        self.assertIn("main.pid", ltr.Receipt(damaged).missing_evidence)
+        task = data.raw["tasks"][0]
+        tree = task["process_tree"]
+        self.assertEqual(tree["total_processes"], task["processes"])
+        self.assertGreaterEqual(task["processes"], 2)
+        root = next(r for r in tree["records"] if r["pid"] == task["pid"])
+        self.assertEqual((root["born"], root["exit_code"]), (task["born"], 0))
+        self.assertEqual(Path(root["image"]).name.lower(), Path(sys.executable).name.lower())
+        self.assertFalse((self.root / ".usage/b-test.db").exists())
+        (self.root / "roots.json").write_text(json.dumps({"public": str(self.root)}))
+        totals = self.run_cli("stats", "--roots", "roots.json", "--workload", "build", "--audit")
+        self.assertEqual(totals["reported_usage"]["container.cpu_ms"], dict(samples=1, value=41))
+        self.assertEqual(totals["estimate"]["seconds"]["p90"], task["seconds"])
+        self.assertNotIn(str(self.root), str(totals))
+
+    def test_admission_deadline_and_completion_cursor(self):
+        plan = dict(tasks=[task("late", "raise AssertionError", deadline="2000-01-01T00:00:00Z"),
+                           task("child", "raise AssertionError", after=["late"])])
+        self.run_cli("run", "-", "--brief", data=plan, error=True)
+        view = self.run_cli("inspect")
+        self.assertIs(view["execution_started"], False)
+        self.assertEqual(view["dispatch"], "expired")
+        self.assertEqual(self.run_cli("events", "--once")["sequence"], 1)
+        second = self.run_cli("events", "--after-seq", "1", "--once")
+        self.assertEqual((second["event"], second["sequence"]), ("blocked", 2))
+        self.assertEqual(self.run_cli("events", "--after-seq", "2")["event"], "drained")
+
     def test_observation_preserves_sealed_bytes(self):
         self.env["LTR_HOME"] = str(self.root / "state")
         self.folder = self.root / "state/b-test"
@@ -363,6 +405,7 @@ for k in s.pending:
         self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
         self.wait_for_supervisor(self.root / "b-retry")
         self.assertEqual(json.loads(proc.stdout)["completed_shards"], 4)
+        self.assertEqual(self.run_cli("stats")["totals"]["reused_shards"], 1)
         self.assertCountEqual((self.root / "b-retry/t-scan/stdout.log").read_text().splitlines(), ["a", "c", "d"])
         self.assertEqual((root / "s-a/data").read_bytes(), b"\0")
 
@@ -502,6 +545,17 @@ for k in s.pending:
         second.release("b")
         self.assertTrue(third.acquire("c", lock))
         third.release("c")
+        with closing(coordination.Pool(self.folder, limits, tasks=[dict(id="urgent", priority="high")])) as urgent:
+            self.assertTrue(first.acquire("a", lock))
+            second.begin_round()
+            self.assertFalse(second.acquire("b", lock))
+            self.assertFalse(urgent.acquire("urgent", lock))
+            first.release("a")
+            self.assertFalse(second.acquire("b", lock))
+            self.assertTrue(urgent.acquire("urgent", lock))
+            urgent.release("urgent")
+            self.assertTrue(second.acquire("b", lock))
+            second.release("b")
 
     def test_cross_batch_output_reservation(self):
         extended = "\\\\?\\" + str(self.root)
@@ -664,6 +718,13 @@ for k in s.pending:
         self.assertEqual((full["total"], full["uncollected"]), (1, 1))
         calls = self.run_cli("gain", "--batch", "test")["by_command"]
         self.assertEqual((calls["summary"]["calls"], calls["logs"]["calls"]), (2, 1))
+        bundled = b'["summary","test","--brief"]\n["logs","test","one"]\n["gain","--batch","test"]\n'
+        out = subprocess.check_output([sys.executable, "-I", "-S", "-B", ROOT / "runner.py",
+                                       "query", "--batch-size", "8", "--status"],
+                                      cwd=self.root, env=self.env, input=bundled, timeout=15)
+        rows = list(map(json.loads, out.splitlines()))
+        self.assertEqual([r["line"] for r in rows], [1, 2, 3])
+        self.assertEqual(rows[-1]["result"]["by_command"]["logs"]["calls"], 2)
 
         request = b'\r\n["summary","test","--format","text"]\n["audit","test","--strict"]\n\n'
         p = subprocess.run([sys.executable, "-I", "-S", "-B", ROOT / "runner.py", "query", "--status"],
@@ -678,6 +739,17 @@ for k in s.pending:
                                          input=b'["logs","test","one","--max-tokens","512"]')
         self.assertLessEqual(len(result.rstrip()), 512)
         self.assertTrue(json.loads(result)["result"]["clipped"])
+
+        commands = [["go", "test", "--", sys.executable, "-c", "pass"], ["collect", "test", "one"],
+                    ["summary", "test", "--brief"]]
+        p = subprocess.run([sys.executable, "-I", "-S", "-B", ROOT / "runner.py", "session"],
+                           cwd=self.root, env=self.env, input="\n".join(map(json.dumps, commands)).encode(),
+                           capture_output=True, timeout=15)
+        self.assertEqual(p.returncode, 1)
+        conflict, ack, status = map(json.loads, p.stdout.splitlines())
+        self.assertEqual(conflict["error"], "batch_conflict")
+        self.assertEqual(ack["result"]["tasks"][0]["id"], "one")
+        self.assertEqual(status["result"].get("uncollected", 0), 0)
 
     def test_report_contract(self):
         file = self.root / "result"
@@ -1050,6 +1122,10 @@ for k in s.pending:
         self.assertTrue(out.endswith(b"\r\n"))
         cost = self.run_cli("gain")["returned_bytes"] - gain["returned_bytes"]
         self.assertEqual(cost, len(out.removesuffix(b"\r\n")))
+        both = self.run_cli("logs", "read", "--stream", "both")
+        for stream in ("stdout", "stderr"):
+            self.assertEqual(dict(batch=both["batch"], **both["streams"][stream]),
+                             self.run_cli("logs", "read", "--" + stream))
 
     def test_checkpoint_cancel_blocks_dependents(self):
         gate = ("import os,time,pathlib\np=pathlib.Path\np('{marker}').touch()\n"

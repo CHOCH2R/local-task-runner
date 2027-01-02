@@ -6,7 +6,7 @@
 
 LTR mengatur kompilasi, pengujian, pemrosesan data, dan simulasi. Tugas independen berjalan paralel. Tahap berikutnya dimulai setelah semua prasyaratnya lulus pemeriksaan. CLI dan keterampilan Codex menggunakan catatan lokal yang sama.
 
-**[Unduh untuk Windows · v1.4.1](https://github.com/CHOCH2R/ltr/releases/download/v1.4.1/ltr-1.4.1-windows.zip)** · [Catatan rilis](https://github.com/CHOCH2R/ltr/releases/latest) · [Hasil pengujian & validasi](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [Lisensi MIT](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[Unduh untuk Windows · v1.4.2](https://github.com/CHOCH2R/ltr/releases/download/v1.4.2/ltr-1.4.2-windows.zip)** · [Catatan rilis](https://github.com/CHOCH2R/ltr/releases/latest) · [Hasil pengujian & validasi](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [Lisensi MIT](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
 ![Kedua tugas mulai bersamaan. quick selesai sekitar 1 detik, slow berlanjut hingga 5 detik.](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
@@ -31,7 +31,7 @@ Membutuhkan **Windows 10/11 (x64)**, **CPython 3.11+ 64-bit** (`py -3` atau `pyt
 Lebih suka Git? Satu baris di PowerShell:
 
 ```powershell
-git clone --depth 1 --branch v1.4.1 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.4.2 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
 Instalasi pertama dari kode sumber memilih Codex secara bawaan. Untuk memilih host lain, gunakan [`.\install.cmd --host`](../README.md#global-codex-instructions)
@@ -47,7 +47,7 @@ python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 
 ## Dua tugas paralel
 
-**Panduan singkat** · [v1.4.1](../README.md#command-reference) · [`inspect` / `--param` / `--matrix` / `compare`](../README.md#repeated-experiments)
+**Panduan singkat** · [v1.4.2](../README.md#command-reference) · [`inspect` / `--param` / `--matrix` / `compare`](../README.md#repeated-experiments)
 
 Gunakan hasil sementara hanya dalam sesi yang tetap aktif. Jika ragu, biarkan `ltr run demo-1 example.json --brief` berjalan hingga selesai.
 
@@ -77,7 +77,7 @@ Kalau keduanya sudah selesai lebih dulu, tunggu pertama langsung mengembalikan k
 
 Terminal menampilkan teks, sedangkan keluaran yang dialihkan berupa satu baris JSON. Pilih format dengan `--format text` atau `--format json`. Kesalahan dikirim ke `stderr`. Menjalankan langsung dari source checkout? Ganti `ltr` dengan `python -I -S -B -X utf8 runner.py` (folder state default berubah ke `.ltr`).
 
-[Referensi perintah dan kolom dalam bahasa Inggris · 1.4.1](../README.md#command-reference)
+[Referensi perintah dan kolom dalam bahasa Inggris · 1.4.2](../README.md#command-reference)
 
 ```powershell
 ltr run demo-3 example.json --brief
@@ -113,7 +113,7 @@ Jika `source_truncated:true` muncul, sebagian log asli telah dibuang. Hasil penc
 | `ltr handoff --project NAME --output FILE`, `ltr reconcile FILE` | Serahkan proyek dan bandingkan perubahan |
 | `ltr cancel BATCH ID --grace 15 --wait` | Minta pembatalan dan tunggu hingga selesai * |
 
-\* v1.4.1 · `.\install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
+\* v1.4.2 · `.\install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
 
 `limits.json` · Membatasi sumber daya bersama (`cpu_slots`, `memory_mb`, `resources`).
 

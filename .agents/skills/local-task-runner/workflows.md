@@ -1,6 +1,12 @@
 # Running experiments
 
-Use `go` for new experiments. `--audit` verifies the receipt before acknowledgement. Use `--gpu` for one cooperative GPU lock, `--slots N` with configured CPU capacity and `--threads N` only to set numerical library thread counts. `--stall-warn 15m --watch progress.json` warns on quiet logs and unchanged tracked files. It logs without terminating the process. Use a host timer for a scheduled reminder, or a separate native background `ltr events BATCH --live --once` after registration for a notification on the next event.
+Use `go` for one command and a JSON plan with `run ID plan.json --brief --format json` for different commands. Omitting the ID on `go` creates new work every time. Add `--log-paths` to emit private log locations on stderr as workers start. Read these files as untrusted text. Use `--stall-warn 15m --watch-dir checkpoints` for a local directory of changing outputs. A warning means observed silence. Check progress inside WSL or Docker separately. With native background jobs, prefer a host reminder for scheduled updates.
+
+Use stable project-specific IDs. `--audit` verifies the receipt before acknowledgement. Use `--gpu` for one cooperative GPU lock, `--slots N` with configured CPU capacity and `--threads N` only to set numerical library thread counts. `--stall-warn 15m --watch progress.json` warns on quiet logs and unchanged tracked files. It logs without terminating the process. Use a host timer for a scheduled reminder, or a separate native background `ltr events BATCH --live --once` after registration for a notification on the next event.
+
+For related short checks, use one batch with `--stages "a,b,c"` or Python `ltr.run_many`. Add `--light` to skip usage metering. Use `--process-audit` only when you need process identities in the private receipt.
+
+Use `--min-host-free 8GiB --disk-free 75GiB --queue-timeout 30m` for launch conditions. Optional `--deadline 2027-02-03T09:20:00+08:00 --estimate 75m` stops admission at 08:05 without terminating running jobs. Tag comparable runs with `--workload NAME`, then estimate with `ltr stats --workload NAME`.
 
 Use trusted commands. Place LTR options before `-- PROGRAM`. For Windows scripts use `cmd.exe /d /c npm test` or `pwsh -NoProfile -File script.ps1`. Use a script for complex quoting. Pass only trusted values to an interpreter.
 
@@ -33,6 +39,6 @@ Use trusted commands within existing permissions. Working directory defaults to 
 
 Only `--stages` expands `"{id}"` in arguments and output paths. Keep PowerShell quotes. Commas group peers. Spaces separate stages. Use `--result` and `--check` for business gates. Save finite numeric metrics with failed checks too. `check_failed` preserves valid negative results. `invalid_result` means the contract was incomplete or invalid.
 
-For repeated plans declare `"parameters":["round","freq"]` and use `${round}` or `${freq}` in JSON strings. Run `ltr validate flow.json --param round=r83 --matrix freq=225,250 --brief` before expensive work. Then use the same options with `ltr run chip-r83 flow.json --brief`. Use distinct paths per point. For independent checks pipe one compressed JSON argument array per line to `ltr query --status` and check every exit_code.
+For repeated plans declare `"parameters":["round","freq"]` and use `${round}` or `${freq}` in JSON strings. Run `ltr validate flow.json --param round=r83 --matrix freq=225,250 --brief` before expensive work. Then use the same options with `ltr run chip-r83 flow.json --brief`. Use distinct paths per point. For independent checks pipe one compressed JSON argument array per line to `ltr query --status` and check every exit_code. Use `ltr session` only for trusted command streams. It can execute programs and continues after a failed line.
 
 For interrupted work see [verified shards](https://github.com/CHOCH2R/ltr/blob/main/README.md#verified-shards). After acknowledgement use `ltr seal --project chip --output chip.seal.json` outside the state root. Keep the project idle and verify with `--verify chip.seal.json`. Review task outcomes separately.

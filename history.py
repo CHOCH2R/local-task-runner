@@ -1,8 +1,9 @@
 """Read-only batch inventory and conservative log retention for Local Task Runner."""
 from collections import Counter, defaultdict
-from contextlib import closing
+from contextlib import closing, nullcontext
 from functools import partial
 import hashlib
+import json
 import math
 import os
 from pathlib import Path
@@ -328,7 +329,45 @@ def start_meter(folder, tasks, encoding=None):
         meter_warning(folder)
 
 
-def record_usage(folder, command, line, wait_ms):
+class StreamMeter:
+    """Reuse only the current usage writer, never task data or an open transaction."""
+    def __init__(self, batch_size=1):
+        self.db = None
+        self.path = None
+        self.batch_size = batch_size
+        self.pending = []
+        self.folder = None
+
+    def flush(self):
+        if not self.pending:
+            return
+        packet, self.pending = self.pending, []
+        try:
+            with self.db:
+                self.db.executemany("INSERT INTO call(command,returned,wait_ms) VALUES (?,?,?)",
+                                    [row for row, _ in packet])
+        except sqlite3.Error:
+            meter_warning(self.folder)
+        for _, line in packet:
+            print(line)
+
+    def writer(self, path):
+        if self.path != path:
+            self.close()
+            self.db = sqlite3.connect(database_uri(path, "rw"), uri=True, timeout=5)
+            self.db.execute("PRAGMA journal_mode=WAL").fetchone()
+            self.db.execute("PRAGMA synchronous=FULL")
+            self.path = path
+        return self.db
+
+    def close(self):
+        self.flush()
+        if self.db is not None:
+            self.db.close()
+            self.db = self.path = None
+
+
+def record_usage(folder, command, line, wait_ms, writer=None):
     if os.getenv("LTR_NO_METER") == "1":
         return
     path = meter_path(folder)
@@ -340,9 +379,15 @@ def record_usage(folder, command, line, wait_ms):
         raise OSError("linked gain database")
     size = len(line.encode("utf-8"))
     # A lost reply cannot be reconstructed. Allow competing collectors to commit.
-    with closing(sqlite3.connect(database_uri(path, "rw"), uri=True, timeout=5)) as db, db:
+    connection = (nullcontext(writer.writer(path)) if writer else
+                  closing(sqlite3.connect(database_uri(path, "rw"), uri=True, timeout=5)))
+    with connection as db, db:
         encoding = meter_encoding(db)
         if encoding is None:
+            if writer and writer.batch_size > 1:
+                writer.folder = folder
+                writer.pending.append(((command, size, wait_ms), line))
+                return True
             db.execute("INSERT INTO call(command,returned,wait_ms) VALUES (?,?,?)",
                        (command, size, wait_ms))
             return
@@ -682,7 +727,45 @@ def report_batches(root, args, read_batch, skipped, pending, cutoff):
                     yield from merge(pool.map(partition, chunks))
 
 
-def history(root, args, read_batch):
+def state_roots(path):
+    from coordination import output_identity
+    from ltr import unique_fields
+    entries = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_fields)
+    if not isinstance(entries, dict) or not entries:
+        raise ValueError("--roots requires a nonempty object of named absolute state paths")
+    roots, seen = [], set()
+    for key, value in entries.items():
+        if not key or not isinstance(value, str) or not Path(value).is_absolute():
+            raise ValueError("each named root must be an absolute directory")
+        root = Path(value).resolve(strict=True)
+        if not root.is_dir() or output_identity(root) in seen:
+            raise ValueError("expected distinct state directories")
+        seen.add(output_identity(root))
+        roots.append(root)
+    return roots
+
+
+def coverage(intervals):
+    """Sweep measured worker lifetimes as half-open intervals on this host."""
+    total = previous = count = peak = 0
+    for point, change in sorted(intervals):
+        if count:
+            total += point - previous
+        count += change
+        peak = max(count, peak)
+        previous = point
+    return round(total, 3), peak
+
+
+def percentiles(values):
+    if not values:
+        return {"samples": 0}
+    values.sort()
+    return dict(samples=len(values), **{f"p{p}": round(values[math.ceil(len(values) * p / 100) - 1], 3)
+                                      for p in (50, 90, 95)})
+
+
+def history(root, args, read_batch, *, audit=None):
     skipped = Counter()
     pending = []
     since = getattr(args, "since", None)
@@ -691,7 +774,8 @@ def history(root, args, read_batch):
         batches = inventory(root, partial(read_batch, project=args.project), skipped)
     else:
         reader = partial(read_batch, report=args.command, project=args.project)
-        batches = report_batches(root, args, reader, skipped, pending, cutoff)
+        roots = state_roots(args.roots) if args.command == "stats" and args.roots else [root]
+        batches = (entry for home in roots for entry in report_batches(home, args, reader, skipped, pending, cutoff))
     if args.command in ("list", "ps"):
         items = [batch for _, batch, _ in batches]
         items.sort(key=lambda b: (b["started"] or 0, b["batch"]), reverse=True)
@@ -726,7 +810,25 @@ def history(root, args, read_batch):
     states, counts, totals = Counter(), Counter(), Counter()
     peak = 0
     groups = defaultdict(Counter)
-    for _, batch, tasks in batches:
+    owners, intervals = set(), []
+    forecasts = {k: [] for k in ("seconds", "peak_bytes", "queue_seconds", "run_plus_queue_seconds")}
+    audits, reported, usage_samples = Counter(), Counter(), Counter()
+    unresolved = 0
+    for folder, batch, tasks in batches:
+        if batch["identity"] in owners:
+            skipped["duplicate_supervisor"] += 1
+            continue
+        owners.add(batch["identity"])
+        if batch.get("supervisor_cpu_ms") is not None:
+            totals["supervisor_cpu_ms"] += batch["supervisor_cpu_ms"]
+            totals["supervisor_samples"] += 1
+        unresolved += int(batch["active"] or batch["state"] in ("owner_unverified", "unrecovered"))
+        if audit:
+            try:
+                verified = audit(folder, audit=True)["strict_complete"]
+                audits["passed" if verified else "failed"] += 1
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError, sqlite3.Error):
+                audits["failed"] += 1
         if args.daily or args.by_project:
             group = groups[group_key(batch, args)]
             group.update(batches=1, tasks=len(tasks), succeeded=batch["counts"].get("succeeded", 0),
@@ -751,6 +853,30 @@ def history(root, args, read_batch):
             if task["ended"] is None:
                 continue
             peak = max(peak, task.get("peak_bytes", 0))
+            if "seconds" in task:
+                duration = task["seconds"]
+                for threshold in (5, 10, 30, 180):
+                    totals[f"tasks_under_{threshold}s"] += duration < threshold
+                if "retry_of" in task:
+                    totals["retry_tasks"] += 1
+                    totals["retry_seconds"] += duration
+                    totals["retry_cpu_ms"] += task.get("cpu_ms", 0)
+                if task.get("launched") and duration:
+                    start = task["launched"]
+                    intervals.extend(((start, 1), (start + duration, -1)))
+                if args.workload and task.get("workload") == args.workload and task["state"] == "succeeded":
+                    for field in ("seconds", "peak_bytes", "queue_seconds"):
+                        if field in task:
+                            forecasts[field].append(task[field])
+                    if "queue_seconds" in task:
+                        forecasts["run_plus_queue_seconds"].append(duration + task["queue_seconds"])
+            for field, value in task["usage"].items():
+                usage_samples[field] += 1
+                if field.endswith(".peak_bytes"):
+                    reported[field] = max(reported[field], value)
+                else:
+                    reported[field] += value
+            totals["reused_shards"] += task.get("reused_shards", 0)
             for key in ("cpu_ms", "seconds", "queue_seconds", "stdout_bytes", "stderr_bytes"):
                 totals[key] += task.get(key, 0)
             totals["measured_tasks"] += "seconds" in task
@@ -762,8 +888,21 @@ def history(root, args, read_batch):
     for key, samples in (("seconds", "measured_tasks"), ("queue_seconds", "queue_samples"),
                          ("delivery_seconds", "delivery_samples")):
         averages[key] = round(totals[key] / totals[samples], 3) if totals[samples] else None
+    union, concurrency = coverage(intervals)
+    details = dict(roots=len(roots), unresolved=unresolved,
+                   inventory_complete=not bool(skipped.keys() - {"outside_window"}),
+                   measured_wall_union_seconds=union, peak_concurrency=concurrency,
+                   interval_samples=len(intervals) // 2, cpu_scope="windows_job_tree",
+                   reported_usage={k: dict(samples=usage_samples[k], value=v) for k, v in reported.items()})
+    if audit:
+        details["audits"] = audits
+    if args.workload:
+        estimate = {k: percentiles(values) for k, values in forecasts.items()}
+        if args.deadline and forecasts["run_plus_queue_seconds"]:
+            estimate["p90_fits_deadline"] = time.time() + estimate["run_plus_queue_seconds"]["p90"] <= args.deadline
+        details["estimate"] = dict(workload=args.workload, **estimate)
     return dict(batches=states.total(), batch_states=states, tasks=counts.total(), task_states=counts,
-                averages=averages,
+                averages=averages, **details,
                 groups={k: {fk: round(fv, 3) if isinstance(fv, float) else fv for fk, fv in v.items()}
                         for k, v in sorted(groups.items())},
                 max_task_peak_bytes=peak, totals={k: round(v, 3) for k, v in totals.items()},

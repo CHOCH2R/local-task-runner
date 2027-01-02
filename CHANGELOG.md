@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.4.2] - 2027-01-02
+
+### Execution and recovery
+
+- Use `go --process-audit` for optional Windows Job identity and lifecycle evidence. The receipt distinguishes observed process identities, event coverage and tree exit.
+- Inspect build and contract versions, read current and historical receipts with `ltr.load_receipt`, or submit and recover batches through the Python API.
+- Resume completion events with `events --after-seq`. Follow worker logs via `--log-paths`, `logs --stdout` and `logs --stream both`. Track checkpoint activity with `--watch-dir`.
+- Windows measurements cover the host process tree. WSL and container workloads can report guest metrics separately. Silence warnings alone cannot establish guest inactivity.
+
+### Scheduling and accounting
+
+- Use soft memory reservations, host memory and disk admission thresholds, priority and deadline-aware dispatch. A launch cutoff leaves running workers alone.
+- Inspect shared capacity, aggregate statistics across explicitly listed roots and estimate queue and runtime percentiles by workload. Compare wall-clock coverage with cumulative task time.
+- Group short checks with `--stages` or the Python API. Use `--light` to skip usage metering on new batches while retaining supervision and receipts.
+
+### Client and installation
+
+- Reuse a client with `session` for trusted requests. For offline read-only reports use `query --status --batch-size 32`. Interactive queries still reply one at a time by default.
+- Use a native launcher when existing x64 MSVC and Windows SDK tools are available. The .NET launcher remains available on systems without them.
+- Reuse your existing installation root and host selection. Add `--session-start` to opt into Antigravity's directory-specific activity reminder. Remove it with `--no-session-start`.
+- Use a new batch ID for a retest. After a lost response, inspect the original ID before taking further action.
+
 ## [1.4.1] - 2026-12-30
 
 ### Added
@@ -119,6 +141,7 @@ See [measured outcomes and limitations](VALIDATION.md) including the agent plann
 - Declare a matching host or group limit for `cpu_slots`. Previously this request could have no effect. Remove duplicate input aliases and resolve collisions between artifacts, reports and checkpoints before submitting.
 - Rejoin existing work without the plan file. A fresh execution needs a fresh batch ID. Use strict audit for evidence coverage and check task outcomes separately.
 
+[1.4.2]: https://github.com/CHOCH2R/ltr/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/CHOCH2R/ltr/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/CHOCH2R/ltr/compare/v1.3.4...v1.4.0
 [1.3.4]: https://github.com/CHOCH2R/ltr/compare/v1.3.2...v1.3.4

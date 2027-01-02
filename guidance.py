@@ -8,8 +8,9 @@ import tempfile
 
 START = b"<!-- LTR_START -->"
 END = b"<!-- LTR_END -->"
-TRIGGERS = b"""- Use local-task-runner on Windows for local GPU work, shared quotas, recovery, artifact gates,
-  or training, builds and simulations expected to take 3+ minutes. Skip simple commands and remote compute."""
+TRIGGERS = b"""- Use local-task-runner for local GPU, shared quotas, gates, supervision or recovery (especially long experiments).
+  Pass shared limits to subagents. Use native tools for ordinary CPU, self-managed WSL or remote jobs without these needs.
+  ltr go new-id -- python task.py (add --gpu before -- for GPU). No default hard RAM/time limit. After disconnect use ltr inspect ID."""
 RULES = {
     "codex": TRIGGERS + b"\n  Keep the full call alive. Continue the same shell session without model polling.",
     "antigravity": TRIGGERS + b"\n  Run the full LTR call as one native background task and await completion notification.",
@@ -22,7 +23,7 @@ SEPARATOR = b"<!-- LTR_JOIN -->"
 MANUAL = re.compile(
     rb"(?<![/\\])\blocal-task-runner\b(?![/\\])|\b(?:ltr\.(?:cmd|exe)|(?-i:ltr)|ltr(?=[ \t]+(?:--|go|exec|run|submit|wait_any|cancel|recover|collect)\b))[ \t]+(?:--[\w-]+|exec|run|submit|wait_any|collect|"
     rb"cancel|summary|recover|validate(?:-result)?|logs|list|stats|gain|usage|prune|audit|export|"
-    rb"handoff|reconcile|schema|explain|normalize|host|query|init|inspect|compare|storage|archive|resources|capabilities|go|ps|seal|events)\b", re.I)
+    rb"handoff|reconcile|schema|explain|normalize|host|query|session|init|inspect|compare|storage|archive|resources|capabilities|go|ps|seal|events)\b", re.I)
 
 
 def mkdir(path, rollback):

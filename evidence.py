@@ -9,7 +9,7 @@ import stat
 from coordination import output_identity
 import winjob
 from history import inventory, linked
-from ltr import require
+from ltr import execution_facts, require
 
 
 EXPLANATIONS = {
@@ -182,10 +182,17 @@ def decisions(rows):
             return "reported_only"
         return "unverified"
 
-    info = dict(process=outcome("exit_code"), artifacts=outcome("artifacts"),
+    info = dict(**execution_facts(rows), process=outcome("exit_code"), artifacts=outcome("artifacts"),
                 acceptance=outcome("business_checks"))
+    for field in ("artifact_files_declared", "artifact_files_passed"):
+        if any(field in r for r in rows):
+            info[field] = sum(r.get(field, 0) for r in rows)
+    guests = sorted({r["guest"] for r in rows if r.get("guest")})
+    if guests:
+        info.update(telemetry_scope="windows_bridge" if all(r.get("guest") for r in rows) else "mixed_windows_jobs",
+                    guests=guests, guest_activity="unknown")
     if len(rows) == 1:
-        for field in ("completed_shards", "pending_shards", "reuse_skipped"):
+        for field in ("completed_shards", "pending_shards", "reuse_skipped", "process_tree", "admission"):
             if field in rows[0]:
                 info[field] = rows[0][field]
         report = rows[0].get("result", {})
@@ -240,9 +247,18 @@ def inspect_batch(snapshot, context, alive, version, args, receipt_state):
     data["checks_required"] = context["checks_required"]
     data["checks_passed"] = summary["verification"]["business_checks"].get("passed", 0)
     if alive is False:
-        data.update(state="unrecovered", active=None)
+        data.update(state="unrecovered", active=None, tree_exited=None)
+        if not data["started_tasks"]:
+            data["execution_started"] = None
     elif alive is None:
         data.update(owner_unverified=True, active=None)
+    data["dispatch"] = ("reconcile" if data["state"] in ("unrecovered", "owner_unverified", "interrupted")
+                        else "running" if data["active"] and data["execution_started"]
+                        else "waiting" if data["active"] else "decision_required" if data.get("needs_input")
+                        else "expired" if any(t.get("error") == "admission_deadline" for t in tasks)
+                        else "reconcile" if receipt_state not in ("verified", "not_requested")
+                        else "audit_pending" if context.get("audit_requested") and not context.get("audit_completed")
+                        else "terminal")
     data["tasks"] = {t["id"]: t["state"] for t in tasks}
     data["uncollected_ids"] = [t["id"] for t in tasks if t["ended"] and not t["consumed"]]
     if data["state"] == "unrecovered":
@@ -257,6 +273,12 @@ def inspect_batch(snapshot, context, alive, version, args, receipt_state):
         actions = ["review_evidence"]
         if data["uncollected"]:
             actions.append("collect_reviewed_ids")
+    if data["dispatch"] == "audit_pending":
+        actions = ["resume_audited_wait"]
+    elif data["dispatch"] == "expired":
+        actions = ["review_deadline", "new_id_for_retest"]
+    elif data["dispatch"] == "reconcile" and receipt_state not in ("verified", "not_requested"):
+        actions.insert(0, "reconcile_receipt")
     if data.get("cwd_changed"):
         actions.insert(0, "confirm_plan_id")
     data.update(next_actions=actions, retest_requires_new_id=True)
@@ -306,15 +328,20 @@ def inspect_batch(snapshot, context, alive, version, args, receipt_state):
     return data
 
 
-def brief(data, query_line=None):
+def brief(data, query_line=None, *, quick=False):
     checks = data["verification"]["business_checks"]
     result = dict(state=data["state"], active=data["active"], tasks=data["total"],
                   seconds=data["resources"]["wall_seconds"])
-    for key in ("exit_code", "peak_bytes", "completed_shards", "pending_shards", "acceptance", "metrics", "failed_checks", "waiting_for", "stall_warnings", "audit", "audit_issues", "next_action", "action_reason", "reuse_skipped", "retry"):
+    for key in ("telemetry_scope", "guests", "guest_activity", "process_tree", "admission", "exit_code", "peak_bytes", "completed_shards", "pending_shards", "acceptance", "metrics", "failed_checks", "waiting_for", "stall_warnings", "audit", "audit_issues", "next_action", "action_reason", "reuse_skipped", "retry"):
         if key in data:
             result[key] = data[key]
-    if data["state"] != "succeeded":
-        result.update(process=data["process"], artifacts=data["artifacts"])
+    if quick or data["state"] != "succeeded" or "process_tree" in data:
+        for key in ("execution_started", "started_tasks", "tree_exited", "process", "artifacts"):
+            result[key] = data[key]
+    if quick or data.get("artifact_files_declared", 0) != data["verification"]["artifacts"].get("passed", 0):
+        for key in ("artifact_files_declared", "artifact_files_passed"):
+            if key in data:
+                result[key] = data[key]
     for name in ("artifacts", "result"):
         counts = data["verification"][name]
         if counts.get("passed"):

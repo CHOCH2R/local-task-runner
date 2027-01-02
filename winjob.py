@@ -177,6 +177,111 @@ class JobStartError(RuntimeError):
         self.born = born
 
 
+find_change = api("FindFirstChangeNotificationW", HANDLE, LPCWSTR, BOOL, DWORD)
+next_change = api("FindNextChangeNotification", BOOL, HANDLE)
+close_change = api("FindCloseChangeNotification", BOOL, HANDLE)
+
+
+class ProcessAudit:
+    """One consumer for this Job's completion port. Notifications can be lost."""
+    def __init__(self, job):
+        self.job = job
+        self.rows = {}
+        self.handles = {}
+        self.incomplete = False
+        self.memory_hit = False
+        self.image = api("QueryFullProcessImageNameW", BOOL, HANDLE, DWORD, LPVOID, LPVOID)
+        self.post = api("PostQueuedCompletionStatus", BOOL, HANDLE, DWORD, SIZE, LPVOID)
+        self.basic = getattr(c.WinDLL("ntdll"), "NtQueryInformationProcess", None)
+        if self.basic:
+            self.basic.argtypes = (HANDLE, DWORD, LPVOID, DWORD, LPVOID)
+        self.thread = threading.Thread(target=self.observe, daemon=True)
+        try:
+            self.thread.start()
+        except RuntimeError as exc:
+            raise JobStartError("process_observer_start_error") from exc
+
+    def identify(self, pid):
+        row = self.rows[pid]
+        handle = check(open_process(0x101000, False, pid))
+        self.handles[pid] = handle
+        member = BOOL()
+        check(in_job(handle, self.job.job, c.byref(member)))
+        if not member.value:
+            row["error"] = "membership_unconfirmed"
+            close(self.handles.pop(pid))
+            return
+        row["born"] = creation_time(handle)
+        # PROCESS_BASIC_INFORMATION has six pointer-sized slots on x64.
+        info = (SIZE * 6)()
+        if self.basic and self.basic(handle, 0, info, c.sizeof(info), None) == 0 and info[4] == pid:
+            row["parent_pid"] = info[5]
+        size = DWORD(32768)
+        path = c.create_unicode_buffer(size.value)
+        check(self.image(handle, 0, path, c.byref(size)))
+        row["image"] = path.value
+
+    def observe(self):
+        msg, key, payload = DWORD(), SIZE(), LPVOID()
+        while dequeue(self.job.port, c.byref(msg), c.byref(key), c.byref(payload), INFINITE):
+            if not key.value:
+                return
+            if msg.value == 10:
+                self.memory_hit = True
+            if msg.value not in (6, 7, 8):  # NEW_PROCESS, EXIT_PROCESS, ABNORMAL_EXIT_PROCESS
+                continue
+            pid = payload.value
+            if not pid or (len(self.rows) >= 1024 and pid not in self.rows):
+                self.incomplete = True
+                continue
+            row = self.rows.setdefault(pid, dict(pid=pid))
+            if msg.value != 6:
+                row.update(exit_tick_ms=ticks(), abnormal=msg.value == 8)
+            elif "entry_tick_ms" in row:
+                self.incomplete = True
+            else:
+                row["entry_tick_ms"] = ticks()
+                try:
+                    self.identify(pid)
+                except OSError as exc:
+                    row["winerror"] = exc.winerror
+        self.incomplete = True
+
+    def stop(self):
+        if self.thread.is_alive():
+            if not self.post(self.job.port, 0, 0, None):
+                close(self.job.port)
+                self.job.port = None
+                self.incomplete = True
+            self.thread.join()
+        for pid, handle in self.handles.items():
+            values = [U64() for _ in range(4)]
+            code = DWORD()
+            if times(handle, *(c.byref(x) for x in values)) and values[1].value:
+                self.rows[pid]["exited"] = values[1].value
+                if exit_code(handle, c.byref(code)):
+                    self.rows[pid]["exit_code"] = code.value
+            close(handle)
+        self.handles.clear()
+
+    def report(self, stats):
+        self.stop()
+        rows = list(self.rows.values())
+        identified = sum("image" in r and "born" in r for r in rows)
+        for r in rows:
+            parent = self.rows.get(r.get("parent_pid"))
+            if parent and "born" in parent and "born" in r and parent["born"] <= r["born"] <= parent.get("exited", 0):
+                r["parent_born"] = parent["born"]
+        complete = (not self.incomplete and len(rows) == identified == stats.total
+                    and self.job.pid in self.rows and all(
+                        "entry_tick_ms" in r and "exit_tick_ms" in r and "exit_code" in r for r in rows))
+        return dict(root_pid=self.job.pid, total_processes=stats.total, active_processes_at_exit=stats.active,
+                    identities_complete=identified == stats.total == len(rows) and not self.incomplete,
+                    exit_events=sum("exit_tick_ms" in r for r in rows),
+                    identified_processes=identified, unresolved_processes=max(0, stats.total - identified),
+                    observation_complete=complete, tree_exited=stats.active == 0, records=rows)
+
+
 class Job:
     def __init__(self, task, folder, log_limit, overflow, queue_deadline):
         self.tmp = folder / "tmp"
@@ -202,7 +307,9 @@ class Job:
             env["LTR_CHECKPOINT"] = os.path.normpath(os.path.join(task["cwd"], task["checkpoint"]))
         self.job = None
         self.job_lock = threading.Lock()
+        self.audit = None
         self.port = None
+        self.watch_dirs = {os.path.join(task["cwd"], p): None for p in task.get("watch_dirs", ())}
         self.readers = []
         self.logs = {}
         self.last_output_tick = 0
@@ -215,6 +322,7 @@ class Job:
         self.guard = self.stop = self.guard_error = None
         created_tmp = False
         try:
+            self.directory_activity()
             self.tmp.mkdir()
             created_tmp = True
             self.job = check(create_job(None, None))
@@ -226,6 +334,8 @@ class Job:
             self.port = check(create_port(-1, None, 0, 1))
             association = CompletionPort(1, self.port)
             check(set_job(self.job, 7, c.byref(association), c.sizeof(association)))
+            if task.get("process_audit"):
+                self.audit = ProcessAudit(self)
             with ExitStack() as writers:
                 stdin = writers.enter_context(open(os.devnull, "rb"))
                 fds = [stdin.fileno()]
@@ -276,6 +386,23 @@ class Job:
                         pass
             raise
 
+    def directory_activity(self):
+        # Directory events cover names, sizes and last writes without scanning
+        # an entire checkpoint tree on every sample. A missing path may appear later.
+        changed = False
+        for path, handle in self.watch_dirs.items():
+            if handle and wait([handle], 0):
+                changed = True
+                if not next_change(handle):
+                    close_change(handle)
+                    self.watch_dirs[path] = handle = None
+            if handle is None:
+                handle = find_change(path, False, 1 | 2 | 8 | 16)
+                if handle and handle != HANDLE(-1).value:
+                    self.watch_dirs[path] = handle
+                    changed = True
+        return changed
+
     def drain(self, fd, path, limit):
         total = 0
         header = b""
@@ -298,6 +425,8 @@ class Job:
                         digest.update(retained[:prefix])
                         suffix.extend(retained[prefix:])
                     total += len(chunk)
+                    if total <= limit:
+                        out.flush()  # Make a worker's flushed progress visible to local host tools.
                     if total > limit and self.overflow == "terminate":
                         self.termination_reason = self.problem = "log_limit"
                         # A late reader can outlive the supervisor's cleanup deadline.
@@ -436,6 +565,11 @@ class Job:
                       launched=time.time() - (time.monotonic() - self.started),
                       cpu_ms=round((stats.user + stats.system) / 10000, 2),
                       peak_bytes=self.query(9, Limits).peak_job, **self.logs)
+        if self.audit:
+            result["process_tree"] = self.audit.report(stats)
+            if self.audit.memory_hit:
+                result["memory_limit_hit"] = True
+            return result
         message, key, payload = DWORD(), SIZE(), LPVOID()
         while dequeue(self.port, c.byref(message), c.byref(key), c.byref(payload), 0):
             if message.value == 10:  # JOB_OBJECT_MSG_JOB_MEMORY_LIMIT
@@ -448,6 +582,12 @@ class Job:
 
     def close(self):
         self.stop_guard()
+        for handle in self.watch_dirs.values():
+            if handle:
+                close_change(handle)
+        self.watch_dirs.clear()
+        if self.audit:
+            self.audit.stop()
         with self.job_lock:
             if self.job:
                 close(self.job)

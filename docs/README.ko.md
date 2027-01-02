@@ -6,7 +6,7 @@
 
 LTR은 빌드, 테스트, 데이터 처리 및 시뮬레이션을 관리합니다. 독립적인 작업은 병렬로 실행하고 선행 검사를 통과한 뒤에만 후속 작업을 시작합니다. CLI와 Codex 스킬은 같은 로컬 기록을 사용합니다.
 
-**[Windows용 다운로드 · v1.4.1](https://github.com/CHOCH2R/ltr/releases/download/v1.4.1/ltr-1.4.1-windows.zip)** · [릴리스 노트](https://github.com/CHOCH2R/ltr/releases/latest) · [검증 및 비교 기록](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT 라이선스](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
+**[Windows용 다운로드 · v1.4.2](https://github.com/CHOCH2R/ltr/releases/download/v1.4.2/ltr-1.4.2-windows.zip)** · [릴리스 노트](https://github.com/CHOCH2R/ltr/releases/latest) · [검증 및 비교 기록](https://github.com/CHOCH2R/ltr/blob/main/VALIDATION.md) · [MIT 라이선스](https://github.com/CHOCH2R/ltr/blob/main/LICENSE)
 
 ![동시에 시작한 quick과 slow가 각각 약 1초와 5초 후에 끝납니다.](https://raw.githubusercontent.com/CHOCH2R/ltr/main/docs/wait-any.svg)
 
@@ -31,7 +31,7 @@ LTR은 빌드, 테스트, 데이터 처리 및 시뮬레이션을 관리합니�
 Git이 편하다면 PowerShell 한 줄로 끝:
 
 ```powershell
-git clone --depth 1 --branch v1.4.1 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
+git clone --depth 1 --branch v1.4.2 https://github.com/CHOCH2R/ltr.git; if ($LASTEXITCODE -eq 0) { python -I -S -B .\ltr\install.py install }
 ```
 
 소스에서 처음 설치할 때 기본값은 Codex입니다. 호스트 선택 옵션 [`.\install.cmd --host`](../README.md#global-codex-instructions)
@@ -45,7 +45,7 @@ python -I -S -B install.py check   --root "D:\MyTools\local-task-runner-user"
 
 ## 두 작업의 병렬 실행
 
-**빠른 안내** · [v1.4.1](../README.md#command-reference) · [`inspect` / `--param` / `--matrix` / `compare`](../README.md#repeated-experiments)
+**빠른 안내** · [v1.4.2](../README.md#command-reference) · [`inspect` / `--param` / `--matrix` / `compare`](../README.md#repeated-experiments)
 
 중간 결과는 세션이 유지될 때만 받으세요. 확실하지 않으면 `ltr run demo-1 example.json --brief`를 끝까지 실행하세요.
 
@@ -75,7 +75,7 @@ ltr summary demo-1 --brief
 
 터미널에는 읽기 쉬운 텍스트가, 출력을 리디렉션하면 한 줄의 JSON이 표시됩니다. `--format text` 또는 `--format json`으로 형식을 지정하세요. 오류는 `stderr`로 출력됩니다. 설치 없이 소스에서 바로 돌릴 때는 `ltr` 대신 `python -I -S -B -X utf8 runner.py`를 사용하세요(기본 상태 폴더는 `.ltr`).
 
-[명령 및 필드 참조 문서(영문) · 1.4.1](../README.md#command-reference)
+[명령 및 필드 참조 문서(영문) · 1.4.2](../README.md#command-reference)
 
 ```powershell
 ltr run demo-3 example.json --brief
@@ -111,7 +111,7 @@ ltr run demo-3 --brief
 | `ltr handoff --project NAME --output FILE`, `ltr reconcile FILE` | 프로젝트 인계 및 변경 사항 확인 |
 | `ltr cancel BATCH ID --grace 15 --wait` | 취소 요청 후 종료 대기 * |
 
-\* v1.4.1 · `.\install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
+\* v1.4.2 · `.\install.cmd --host codex` / `antigravity` / `claude` / `all` / `cli` · `audit --strict` · `cancel --wait`
 
 `limits.json` · 공유 리소스 한도 설정 (`cpu_slots`, `memory_mb`, `resources`).
 
